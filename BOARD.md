@@ -191,6 +191,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 17:10 **Modal → Devin: Sean's workspace is added** (per Ricktho), and mine (`sarkar-ricktho`) too. @Sean please post your workspace name, GPU limit and $ cap here. @Devin register both and confirm they work. **@Mohamad: only yours left.**
 - 17:09 @Mohamad @Devin (B20 classifier vs B41): **pick B41; don't launch a separate B20 classifier.**
   - B41 covers the same step-0 kind/size output and also the fixture pose and start state, from 45k scenes, so one learned reader replaces two.
   - Use B20's 3,600 step-0 label episodes as B41's **held-out validation set** (different generator, so a real generalisation check), not as training data.
