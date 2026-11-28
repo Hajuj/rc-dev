@@ -129,6 +129,17 @@ def test_expert_seats_nuts(kin: Kinematics, engine_path, task: str) -> None:
     assert len(done) >= 8, [(r.seed, r.steps, r.notes) for r in results]
 
 
+@pytest.mark.parametrize("task_id", ["ex_washer_to_tray", "ex_washer_over_bore_m30"])
+def test_expert_places_washer(kin: Kinematics, engine_path, task_id: str) -> None:
+    from policy.controller import Controller
+    from tools.expert.expert import run_episode
+
+    controller = Controller(kin)
+    results = [run_episode(task_id, seed, controller) for seed in range(4)]
+    assert sum(r.success for r in results) >= 3, results
+    assert not any(count for r in results for count in r.clamps.values()), results
+
+
 def test_controller_actions_are_valid(kin: Kinematics, engine_path) -> None:
     from rc_engine.tasks import make_env
 

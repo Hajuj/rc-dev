@@ -42,6 +42,13 @@ class ControllerParams:
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
     settle_before_release_steps: int = 4
+    # Flat washer pinch at the ends of the 2F-140 pads, and controlled placement.
+    washer_grasp_height_m: float = 0.135
+    washer_cart_speed_mps: float = 0.12
+    washer_settle_steps: int = 6
+    washer_carry_clearance_m: float = 0.025
+    washer_tray_clearance_m: float = 0.034
+    washer_bore_clearance_m: float = 0.008
 
 
 DEFAULT_PARAMS = ControllerParams()
