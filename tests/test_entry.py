@@ -237,10 +237,11 @@ def test_fixture_disagreement_waits_for_safe_relook(
     monkeypatch.setattr("policy.perception.fixture.bright_top_face", lambda wrist: wrist[..., 0])
     detected = []
     part = PartEstimate("side", "nut_m30", (0.6, 0.03, TABLE_Z_M), (1., 0., 0., 0.))
+    initial_only = PartEstimate("side", "bolt_m16x50", (0.50, -0.20, TABLE_Z_M), (1., 0., 0., 0.))
 
-    def detect(*_, **views):
-        detected.append(views["fixture"])
-        return [part]
+    def detect(_wrist, _camera, step, **views):
+        detected.append((step, views["fixture"]))
+        return [part, initial_only] if step == 0 else [part]
 
     monkeypatch.setattr("policy.perception.parts.detect_parts", detect)
 
@@ -254,11 +255,15 @@ def test_fixture_disagreement_waits_for_safe_relook(
     assert policy.episode.fixture_looks == 1
     assert policy.episode.scene is None and policy.episode.spec is None
     assert not policy.episode.coarse_parts
+    assert not detected
     assert is_hold(policy.act(dict(obs, step=1)))
-    assert_well_formed(policy.act(dict(obs, step=max(FIXTURE_RETRY_STEPS, 1 + LOOK_SETTLE_STEPS))))
+    recovered_step = max(FIXTURE_RETRY_STEPS, 1 + LOOK_SETTLE_STEPS)
+    assert_well_formed(policy.act(dict(obs, step=recovered_step)))
     assert policy.episode.scene.fixture == learned
-    assert policy.episode.scene.parts == (part,)
-    assert detected == [None, learned]
+    assert [(p.track_id, p.part_id) for p in policy.episode.scene.parts] == [
+        (part.track_id, part.part_id), ("initial_side", initial_only.part_id),
+    ]
+    assert detected == [(recovered_step, learned), (0, learned)]
 
 
 def test_real_controller_plans_from_grounded_scene(
@@ -337,7 +342,7 @@ def test_perception_failure_is_cached(policy: TeamPolicy, monkeypatch: pytest.Mo
 
 @pytest.mark.parametrize("learned", [False, True], ids=["classical", "learned"])
 def test_step_zero_deadline_skips_remaining_perception(
-    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, learned: bool,
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, learned: bool, detected_fixture: FixtureEstimate,
 ) -> None:
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
@@ -345,6 +350,7 @@ def test_step_zero_deadline_skips_remaining_perception(
 
     def slow_fixture(*args):
         clock.now += estimate_s
+        return detected_fixture
 
     steps_detected = []
 
@@ -354,7 +360,6 @@ def test_step_zero_deadline_skips_remaining_perception(
 
     if learned:
         monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=slow_fixture))
-        monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: None)
     else:
         monkeypatch.setattr("policy.perception.fixture.estimate_fixture", slow_fixture)
     monkeypatch.setattr("policy.perception.parts.detect_parts", detect_parts)

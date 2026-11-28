@@ -107,6 +107,7 @@ class EpisodeContext:
     act_s: float = 0.0
     stage_s: dict[str, float] = field(default_factory=dict)
     fixture_frame: _FixtureFrame | None = None
+    initial_fixture_frame: _FixtureFrame | None = None
 
 
 def decode_jpeg(payload: Any) -> Any:
@@ -285,6 +286,7 @@ class TeamPolicy(Policy):
             return cached
         if ACT_BUDGET_S - ep.act_s <= ACT_BUDGET_RESERVE_S:
             ep.fixture_frame = None
+            ep.initial_fixture_frame = None
             chunk = {"type": "action_chunk", "actions": [hold(state.gripper)] * MAX_CHUNK}
             return state.commit(ep.episode_id, step, chunk)
         try:
@@ -304,6 +306,7 @@ class TeamPolicy(Policy):
             actions = []
         except Exception as exc:  # noqa: BLE001 - cache the fail-safe reply as well
             ep.fixture_frame = None
+            ep.initial_fixture_frame = None
             _log(f"act failed, holding: {exc!r}")
             actions = []
         if not actions:
@@ -388,7 +391,7 @@ class TeamPolicy(Policy):
 
     def _perceive(self, ep: EpisodeContext, obs: Mapping[str, Any]) -> None:
         from policy.perception.fixture import estimate_fixture
-        from policy.perception.parts import detect_parts
+        from policy.perception.config import PART_MERGE_RADIUS_M
 
         frame = ep.fixture_frame
         if frame is None:
@@ -419,7 +422,30 @@ class TeamPolicy(Policy):
         fixture = learned if learned is not None else classical
         if learned is not None and classical is not None and _fixture_estimates_disagree(learned, classical):
             fixture = None
-        if not ep.coarse_parts and frame.parts is None:
+        if fixture is None:
+            if ep.initial_fixture_frame is None:
+                ep.initial_fixture_frame = frame
+            with self._act_stage(ep, "recover"):
+                self._recover_fixture(ep, frame.wrist, frame.camera)
+        else:
+            if not ep.coarse_parts:
+                parts = self._detect_fixture_parts(ep, frame, fixture)
+                initial = ep.initial_fixture_frame
+                if initial is not None:
+                    for part in self._detect_fixture_parts(ep, initial, fixture):
+                        if any(math.dist(part.position[:2], p.position[:2]) < PART_MERGE_RADIUS_M for p in parts):
+                            continue
+                        parts += (replace(part, track_id=f"initial_{part.track_id}"),)
+                ep.coarse_parts = parts
+            ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=frame.step)
+            ep.initial_fixture_frame = None
+        ep.fixture_frame = None
+
+    def _detect_fixture_parts(self, ep: EpisodeContext, frame: _FixtureFrame,
+                              fixture: FixtureEstimate) -> tuple[PartEstimate, ...]:
+        from policy.perception.parts import detect_parts
+
+        if frame.parts is None:
             with self._act_stage(ep, "parts"):
                 try:
                     sides = {key: decoded for key, payload in frame.side_images.items()
@@ -435,14 +461,7 @@ class TeamPolicy(Policy):
                 except Exception as exc:  # noqa: BLE001
                     _log(f"part detection failed: {exc!r}")
                     frame.parts = ()
-        if fixture is None:
-            with self._act_stage(ep, "recover"):
-                self._recover_fixture(ep, frame.wrist, frame.camera)
-        else:
-            if not ep.coarse_parts and frame.parts is not None:
-                ep.coarse_parts = frame.parts
-            ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=frame.step)
-        ep.fixture_frame = None
+        return frame.parts
 
     def _recover_fixture(self, ep: EpisodeContext, wrist: Any, camera: Any) -> None:
         import numpy as np
