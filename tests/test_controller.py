@@ -72,6 +72,18 @@ def test_expert_completes_bolt_to_tray(kin: Kinematics, engine_path) -> None:
     assert len(done) >= 8, [(r.seed, r.steps, r.notes) for r in results]
 
 
+@pytest.mark.parametrize("task", ["ex_nut_m24_to_pocket", "ex_nut_m30_to_pocket", "ex_nut_m36_to_pocket"])
+def test_expert_seats_nuts(kin: Kinematics, engine_path, task: str) -> None:
+    """B09 done-when: >= 80% nut -> pocket (flats aligned), flat and on-edge starts, every nut size."""
+    from policy.controller import Controller
+    from tools.expert.expert import run_episode
+
+    controller = Controller(kin)
+    results = [run_episode(task, seed, controller) for seed in range(10)]
+    done = [r for r in results if r.success]
+    assert len(done) >= 8, [(r.seed, r.steps, r.notes) for r in results]
+
+
 def test_controller_actions_are_valid(kin: Kinematics, engine_path) -> None:
     from rc_engine.tasks import make_env
 
