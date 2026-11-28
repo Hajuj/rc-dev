@@ -119,6 +119,29 @@ def test_flux_split_plan_stops_before_a_disallowed_step(kin: Kinematics) -> None
     assert splitter.pending is None
 
 
+def test_flux_hybrid_hands_off_after_approach_timeout(monkeypatch):
+    from types import SimpleNamespace
+
+    from tools.train.flux.modal_rollout import HANDOFF_TIMEOUT_STEPS, HybridRolloutPolicy, TeamPolicy
+
+    def scripted(self, ep, gripper):
+        return ep.episode_id, gripper
+
+    monkeypatch.setattr(TeamPolicy, "_plan", scripted)
+    policy = HybridRolloutPolicy(core=None)
+    ep = SimpleNamespace(episode_id="first", spec=None)
+    policy._live_obs = {"step": HANDOFF_TIMEOUT_STEPS - 1}
+    policy._plan(ep, 1.)
+    assert not policy.handoffs
+    policy._live_obs["step"] = HANDOFF_TIMEOUT_STEPS
+    assert policy._plan(ep, 1.) == ("first", 1.)
+    assert policy.handoffs == {"first": {"step": HANDOFF_TIMEOUT_STEPS, "reason": "approach_timeout"}}
+    policy._live_obs["step"] += 1
+    policy._handoff_at = ("first", policy._live_obs["step"])
+    policy._plan(ep, 1.)
+    assert policy.handoffs["first"]["reason"] == "approach_timeout"
+
+
 def test_flux_probe_counts_engine_force_events_and_pairs_http_timings():
     import io
 

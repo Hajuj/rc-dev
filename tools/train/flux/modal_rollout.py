@@ -29,6 +29,7 @@ ACT_LIMIT_SECONDS = 60.0
 TASKS = ["bolt_to_tray", "ex_bolt_m16_to_tray", "ex_bolt_m24_to_tray"]
 FLUX_FLANGE_SPEED_MPS = 0.25
 HANDOFF_DISTANCE_M = 0.03
+HANDOFF_TIMEOUT_STEPS = 400
 
 
 def governed_actions(kin, start, gripper, plan, *, speed_mps=FLANGE_SPEED_PLAN_MPS,
@@ -213,8 +214,10 @@ class HybridRolloutPolicy(TeamPolicy):
     def _plan(self, ep, observed_gripper):
         episode = ep.episode_id
         obs = self._live_obs
-        if self._handoff_at == (episode, obs["step"]):
+        if episode not in self.handoffs and self._handoff_at == (episode, obs["step"]):
             self.handoffs[episode] = {"step": obs["step"], "reason": "planned_contact_margin"}
+        if episode not in self.handoffs and obs["step"] >= HANDOFF_TIMEOUT_STEPS:
+            self.handoffs[episode] = {"step": obs["step"], "reason": "approach_timeout"}
         if episode not in self.handoffs and ep.spec is not None and ep.spec.placements and ep.scene is not None:
             part = ep.scene.part(ep.spec.placements[0].part_track_id)
             if part is None or part.kit is None:
