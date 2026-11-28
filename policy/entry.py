@@ -22,6 +22,7 @@ from rc_sdk.policy import Policy
 from policy.common.config import (
     CONTROL_HZ, ELBOW_INDEX, HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M,
 )
+from policy.common.kit import SEATS, SeatKind
 from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate, StartState, TaskSpec
 from policy.config import (
     ACT_BUDGET_RESERVE_S, ACT_BUDGET_S, ACT_CALL_LIMIT_S, ACT_STEP0_LIMIT_S, DEFAULT_PARAMS, load_params,
@@ -328,7 +329,10 @@ class TeamPolicy(Policy):
                 return True
             with self._act_stage(ep, "classify"):
                 expected = StartState.LYING if bolt_xy is not None else None
-                if self._classify(ep, obs, ep.look_part, moved=True, expected=expected):
+                found = self._classify(ep, obs, ep.look_part, moved=True, expected=expected)
+                if not found and bolt_xy is None and ep.nut_rechecked:
+                    found = self._classify_topple_endpoint(ep, obs)
+                if found:
                     if bolt_xy is not None:
                         ep.controller.confirm_bolt_regrasp()
                     else:
@@ -347,6 +351,17 @@ class TeamPolicy(Policy):
                 if self._queue_look(ep, xy, PART_LOOK_HEIGHT_M):
                     ep.look_part = replace(part, position=(*xy, part.position[2]))
         return False
+
+    def _classify_topple_endpoint(self, ep: EpisodeContext, obs: Mapping[str, Any]) -> bool:
+        from policy.controller.grasp import topple_push
+
+        placement = ep.spec.placements[ep.controller.state.placement_index]
+        seat = SEATS.get(placement.seat)
+        part = ep.scene.part(placement.part_track_id)
+        if seat is None or seat.kind != SeatKind.HEX_POCKET or part is None or part.kit is None:
+            return False
+        _, end, _ = topple_push(part, part.kit, self.controller_params)
+        return self._classify(ep, obs, replace(part, position=(*end[:2], part.position[2])), moved=True)
 
     # ------------------------------------------------------------ perception
 
