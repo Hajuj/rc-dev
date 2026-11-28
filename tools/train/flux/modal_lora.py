@@ -495,6 +495,7 @@ if modal is not None:
         print(json.dumps(check_window.remote(episode), indent=2))
 
     @app.function(image=job_image, volumes={"/cache": cache, "/data": latent_data}, gpu="B200",
+                  secrets=[modal.Secret.from_name("huggingface")],
                   cpu=8, memory=65536, timeout=1800, single_use_containers=True)
     def encode_windows(manifest: dict[str, Any], cache_id: str, windows: int, seed: int):
         with MemoryPeaks() as memory:
