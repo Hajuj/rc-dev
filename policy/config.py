@@ -23,6 +23,10 @@ J1_RANGE = (HOME_Q[0] - math.pi / 2, HOME_Q[0] + math.pi / 2)
 J3_RANGE = (math.radians(-160.0), math.radians(-30.0))
 SAFETY_BOX_MARGIN_M = 0.02
 SAFETY_JOINT_MARGIN_RAD = math.radians(2.0)
+COSMOS3_JOINT_LEAD_RAD = 0.045
+COSMOS3_FLANGE_LEAD_M = 0.030
+COSMOS3_MAX_AXIS_DELTA_RAD = 0.045
+COSMOS3_LEAD_SHRINK_TRIES = 6
 
 
 @dataclass(frozen=True)

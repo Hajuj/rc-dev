@@ -13,9 +13,12 @@ from PIL import Image
 from rc_sdk.policy import Policy
 
 from policy.common.config import ELBOW_INDEX, HOME_Q, MAX_CHUNK, MAX_STEPS
-from policy.config import FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD
+from policy.config import (
+    COSMOS3_FLANGE_LEAD_M, COSMOS3_JOINT_LEAD_RAD, COSMOS3_LEAD_SHRINK_TRIES, COSMOS3_MAX_AXIS_DELTA_RAD,
+    FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD,
+)
 from policy.controller.motion import limit_flange_speed
-from policy.episode import INITIAL_GRIPPER, EpisodeState, TargetTracker
+from policy.episode import DT, INITIAL_GRIPPER, EpisodeState, TargetTracker
 from policy.kinematics import Kinematics
 from policy.safety import chunk, hold
 
@@ -57,16 +60,48 @@ def _decode(encoded: str) -> np.ndarray:
         return np.array(image.convert("RGB").resize(VIEW_SIZE, Image.Resampling.BILINEAR))
 
 
-def _guarded_delta(plan: TargetTracker, values: np.ndarray) -> np.ndarray:
+def _guarded_delta(plan: TargetTracker, values: np.ndarray, lead: _TrackingLead | None = None) -> np.ndarray:
     start = plan.target
+    if lead is not None:
+        peak = float(np.max(np.abs(values)))
+        if peak > COSMOS3_MAX_AXIS_DELTA_RAD:
+            values = values * (COSMOS3_MAX_AXIS_DELTA_RAD / peak)
     target = start + plan.applied_delta(values)
     target = limit_flange_speed(plan.kin, start, [target], FLANGE_SPEED_PLAN_MPS)[0]
+    if lead is not None:
+        target = lead.shrink(plan, target)
     margin = SAFETY_JOINT_MARGIN_RAD
     if (J1_RANGE[0] + margin <= target[0] <= J1_RANGE[1] - margin
             and J3_RANGE[0] + margin <= target[ELBOW_INDEX] <= J3_RANGE[1] - margin
             and plan.kin.safety_box_margin(target) >= SAFETY_BOX_MARGIN_M):
         return plan.apply(target - start)
     return np.zeros_like(start)
+
+
+class _TrackingLead:
+    """Use the last measured pose for the entire chunk; the arm may not follow a commanded step."""
+
+    def __init__(self, kin: Kinematics, measured: tuple[float, ...]) -> None:
+        self.measured = np.asarray(measured)
+        self.flange = kin.flange_position(measured)
+
+    def shrink(self, plan: TargetTracker, target: np.ndarray) -> np.ndarray:
+        start = plan.target
+        joint_before = np.abs(start - self.measured)
+        joint_limit = np.maximum(joint_before, COSMOS3_JOINT_LEAD_RAD)
+        start_flange = plan.kin.flange_position(start)
+        flange_before = float(np.linalg.norm(start_flange - self.flange))
+        flange_limit = max(flange_before, COSMOS3_FLANGE_LEAD_M)
+        delta = target - start
+        for _ in range(COSMOS3_LEAD_SHRINK_TRIES):
+            candidate = start + plan.applied_delta(delta)
+            if np.all(np.abs(candidate - self.measured) <= joint_limit):
+                flange = plan.kin.flange_position(candidate)
+                if (np.linalg.norm(flange - self.flange) <= flange_limit
+                        and np.linalg.norm(flange - start_flange) <= FLANGE_SPEED_PLAN_MPS * DT):
+                    return candidate
+            delta *= 0.5
+        return start
 
 
 class Cosmos3Policy(Policy):
@@ -126,9 +161,10 @@ class Cosmos3Policy(Policy):
                 if prediction.shape != (MAX_CHUNK, ACTION_WIDTH) or not np.isfinite(prediction).all():
                     raise ValueError("Invalid Cosmos3 prediction")
                 plan = TargetTracker(state.kinematics, state.target)
+                lead = _TrackingLead(plan.kin, joint)
                 steps = []
                 for row in prediction:
-                    delta = tuple(_guarded_delta(plan, row[:-1]).tolist())
+                    delta = tuple(_guarded_delta(plan, row[:-1], lead).tolist())
                     steps.append((delta, float(row[-1])))
                 return state.commit(episode_id, step, chunk(steps))
             except Exception as exc:

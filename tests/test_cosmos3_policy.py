@@ -5,10 +5,11 @@ import numpy as np
 import pytest
 
 from policy.common.config import CONTROL_HZ, HOME_Q, MAX_CHUNK
-from policy.config import FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD
+from policy.config import (COSMOS3_FLANGE_LEAD_M, COSMOS3_JOINT_LEAD_RAD, COSMOS3_MAX_AXIS_DELTA_RAD,
+                           FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD)
 from policy.episode import EpisodeState, TargetTracker
 from policy.kinematics import Kinematics
-from policy.learned.cosmos3_policy import Cosmos3Policy, _guarded_delta
+from policy.learned.cosmos3_policy import Cosmos3Policy, _TrackingLead, _guarded_delta
 from policy.safety import hold, validate_action
 from scripts.selftest import sample_observation
 
@@ -59,7 +60,9 @@ def test_cosmos3_limits_flange_speed_at_each_commanded_target(monkeypatch):
     policy._state = EpisodeState(kin)
     request = np.array([0.05, 0.05, 0.05, 0.05, 0.05, 0.05])
     monkeypatch.setattr(policy, "_predict", lambda *_: np.tile([*request, 0.25], (MAX_CHUNK, 1)))
-    steps = validate_action(policy.act(sample_observation()))
+    obs = sample_observation()
+    obs["proprio"]["joint_pos"] = list(HOME_Q)
+    steps = validate_action(policy.act(obs))
     target = np.array(HOME_Q)
     assert len(steps) == MAX_CHUNK
     assert 0 < np.linalg.norm(steps[0][0]) < np.linalg.norm(request)
@@ -90,3 +93,38 @@ def test_cosmos3_holds_a_step_past_box_margin(monkeypatch):
     monkeypatch.setattr(kin, "safety_box_margin", lambda _: SAFETY_BOX_MARGIN_M - 0.001)
     np.testing.assert_array_equal(_guarded_delta(tracker, np.full(6, 0.01)), np.zeros(6))
     np.testing.assert_array_equal(tracker.target, start)
+
+
+def test_cosmos3_caps_tracking_lead_for_the_entire_chunk(monkeypatch):
+    policy = Cosmos3Policy()
+    kin = Kinematics()
+    policy._state = EpisodeState(kin)
+    obs = sample_observation()
+    obs["proprio"]["joint_pos"] = list(HOME_Q)
+    measured = np.array(HOME_Q)
+    flange = kin.flange_position(measured)
+    request = np.array([0.07, 0.06, 0.02, 0.04, 0.04, 0.04])
+    monkeypatch.setattr(policy, "_predict", lambda *_: np.tile([*request, 0.25], (MAX_CHUNK, 1)))
+
+    steps = validate_action(policy.act(obs))
+    assert len(steps) == MAX_CHUNK
+    initial = np.array(HOME_Q)
+    target = initial.copy()
+    for delta, _ in steps:
+        target += delta
+        assert np.max(np.abs(delta)) <= COSMOS3_MAX_AXIS_DELTA_RAD + 1e-9
+        assert np.max(np.abs(target - measured)) <= COSMOS3_JOINT_LEAD_RAD + 1e-9
+        assert np.linalg.norm(kin.flange_position(target) - flange) <= COSMOS3_FLANGE_LEAD_M + 1e-9
+    assert 0 < np.linalg.norm(target - initial) < np.linalg.norm(request) * MAX_CHUNK
+
+
+def test_cosmos3_does_not_worsen_existing_tracking_lead():
+    kin = Kinematics()
+    start = np.array(HOME_Q)
+    measured = start.copy()
+    measured[0] -= 2 * COSMOS3_JOINT_LEAD_RAD
+    tracker = TargetTracker(kin, start)
+    lead = _TrackingLead(kin, tuple(measured))
+    away = np.array([0.01, 0, 0, 0, 0, 0])
+    np.testing.assert_array_equal(_guarded_delta(tracker, away, lead), np.zeros(6))
+    assert _guarded_delta(tracker, -away, lead)[0] < 0
