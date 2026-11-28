@@ -121,7 +121,9 @@ def publish(run: str, checkpoint: str) -> dict:
     return result
 
 
-@app.function(image=judged.add_local_python_source("policy"), volumes={str(RELEASES): release_volume.read_only()},
+@app.function(image=judged.add_local_python_source("policy")
+              .add_local_file(ROOT / "policy/kinematics_model.xml", "/root/policy/kinematics_model.xml"),
+              volumes={str(RELEASES): release_volume.read_only()},
               block_network=True,
               gpu="H100", cpu=8, memory=49152, timeout=600, max_containers=1)
 def verify(revision: str, images: tuple[bytes, ...]) -> dict:
