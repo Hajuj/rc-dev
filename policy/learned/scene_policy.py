@@ -109,6 +109,7 @@ class ScenePolicy(Policy):
         self.scene_reader: Any = None
         self.goal_reader: Any = None
         self.survey_q: Any = None
+        self.clearance: Any = None             # gripper against forearm and fixture, for look moves
         self.episode: Episode | None = None
         self.call_s: collections.deque[float] = collections.deque(maxlen=5000)
 
@@ -131,6 +132,12 @@ class ScenePolicy(Policy):
         except Exception as exc:  # noqa: BLE001 - a bad config must not stop the policy
             self.controller_params = DEFAULT_PARAMS
             _log(f"controller config unreadable ({exc!r}); using defaults")
+        try:
+            from policy.controller.bolt_clearance import BoltClearance
+
+            self.clearance = BoltClearance(self.controller_params)
+        except Exception as exc:  # noqa: BLE001
+            _log(f"no clearance model ({exc!r}); look moves are checked against the table and safety box only")
         self.scene_reader = SceneReader.load(directory)
         self.goal_reader = GoalReader.load(directory)
         try:
@@ -323,7 +330,8 @@ class ScenePolicy(Policy):
             rotation = np.column_stack([down[:, 0], -down[:, 1], -down[:, 2]])   # camera -z looks down
             up = rotation[:, 1]                                                   # image-up direction on the table
             position = np.array([xy[0] - shift * up[0], xy[1] - shift * up[1], TABLE_Z_M + height_m])
-            result = self.kin.solve_ik(Pose(position, rotation), reference, frame="wrist_camera")
+            result = self.kin.solve_ik(Pose(position, rotation), reference, frame="wrist_camera",
+                                       preserve_wrist_branch=True)
             if not result.ok or float(np.max(np.abs(result.q[:5] - reference[:5]))) > LOOK_MAX_JOINT_OFFSET_RAD:
                 continue
             q = result.q.copy()
@@ -362,7 +370,22 @@ class ScenePolicy(Policy):
                 return None
             actions.append(joint_delta((q - previous).tolist(), self.state.gripper))
             previous = q
+        if not self._clear_of_arm_and_fixture(path):
+            return None
         return actions
+
+    def _clear_of_arm_and_fixture(self, path: list) -> bool:
+        """The gripper stays off the forearm and the fixture along `path` (the controller's own contact model).
+        A look move that folded the gripper into the forearm peaked at 144 N and 0.63 m/s flange speed."""
+        ep = self.episode
+        fixture = None if ep is None else (ep.scene.fixture if ep.scene is not None else ep.fixture)
+        if self.clearance is None or fixture is None:
+            return True
+        try:
+            return bool(self.clearance.clear(path, fixture, self.state.gripper))
+        except Exception as exc:  # noqa: BLE001 - a broken check must not stop the policy: refuse the move
+            _log(f"clearance check failed ({exc!r}); refusing the look move")
+            return False
 
     def _path_actions(self, waypoints: list) -> list[Action] | None:
         """Actions for the legs through `waypoints` from the current target; None unless every leg is safe."""
