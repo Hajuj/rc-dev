@@ -24,6 +24,8 @@ def build_task_packs(out_dir: str | Path, with_tasks: bool = True, with_profile:
                      with_holdout: bool = False, instructions: str | Path | None = None) -> Path:
     """Fill `out_dir` (created, previous JSONs replaced) and return it."""
     out = Path(out_dir)
+    # Read the pool first: it may sit in `out_dir`, whose task JSONs are replaced below.
+    pool = json.loads(Path(instructions).read_text()) if instructions is not None else None
     (out / "profiles").mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.json"):
         old.unlink()
@@ -36,11 +38,11 @@ def build_task_packs(out_dir: str | Path, with_tasks: bool = True, with_profile:
     profile = out / "profiles" / "eval.json"
     if with_profile:
         shutil.copy2(EVAL_PROFILE, profile)
-        if instructions is not None:
+        if pool is not None:
             # Unseen phrasings ride in the eval profile's `instructions` (variation.py), as the organisers' may:
             # an eval-profile episode then draws its instruction from this pool instead of the task's own.
             doc = json.loads(profile.read_text())
-            doc["instructions"] = json.loads(Path(instructions).read_text())
+            doc["instructions"] = pool
             profile.write_text(json.dumps(doc, indent=1))
     elif profile.exists():
         profile.unlink()

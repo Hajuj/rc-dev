@@ -2,8 +2,9 @@
 
     python -m tools.train.goal_reader.train --data runs/<dir>/goal-data --out runs/<dir>/goal-reader-v1 --epochs 12
 
-`--data` holds shards from `tools/datagen/goal_scenes.py`: `train-*` (random legal tasks) for training and `test-*`
-(fixed task files: tasks_extra + public, and the held-out pack) for scoring. The score that matters is the
+`--data` holds shards from `tools/datagen/goal_scenes.py`: `train-*` (random legal tasks) for training, optional
+`val-*` (random tasks kept out of training) to pick the checkpoint, and `test-*` (fixed task files: tasks_extra +
+public, and the held-out pack), which are reported and never used for selection. Without `val-*` the last epoch is kept. The score that matters is the
 **exact goal state**: every seat, the tray contents, standing bolts and washer-on-bolt all right in one sample.
 Writes `<out>/goal_reader.safetensors` + `config.json` (the /weights layout) and `metrics.json`.
 """
@@ -124,9 +125,11 @@ def train(data: Path, out: Path, epochs: int, batch: int, lr: float, workers: in
     device = torch.device(device_name or ("cuda" if torch.cuda.is_available() else
                                           "mps" if torch.backends.mps.is_available() else "cpu"))
     train_set = GoalShards(sorted(p for p in data.glob("train-*") if p.is_dir()), limit)
-    tests = {p.name: GoalShards([p]) for p in sorted(data.glob("test-*")) if p.is_dir()}
+    # `val-*`: shards of random tasks kept out of training; they pick the checkpoint. `test-*` (fixed task files:
+    # proxy and held-out packs) are only reported, so a held-out score never chooses what gets saved.
+    tests = {p.name: GoalShards([p]) for p in sorted([*data.glob("val-*"), *data.glob("test-*")]) if p.is_dir()}
     print(f"[goal_reader] device {device}; train {len(train_set)}; tests { {k: len(v) for k, v in tests.items()} }", flush=True)
-    loader = DataLoader(train_set, batch_size=batch, shuffle=True, num_workers=workers, drop_last=True,
+    loader = DataLoader(train_set, batch_size=batch, shuffle=True, num_workers=workers, drop_last=len(train_set) >= batch,
                         persistent_workers=workers > 0, pin_memory=device.type == "cuda")
     test_loaders = {k: DataLoader(v, batch_size=batch, num_workers=min(workers, 4)) for k, v in tests.items()}
     net = build_net().to(device).to(memory_format=torch.channels_last)
@@ -159,10 +162,11 @@ def train(data: Path, out: Path, epochs: int, batch: int, lr: float, workers: in
                "seconds": round(time.perf_counter() - started), **{k: v for k, v in scores.items()}}
         history.append(row)
         print(f"[goal_reader] {json.dumps(row)}", flush=True)
-        score = min((s["exact"] for s in scores.values()), default=row["train_exact"])
-        if score >= best:  # the checkpoint that is best on its worse test set, not the last one
+        validation = [s["exact"] for name, s in scores.items() if name.startswith("val-")]
+        score = min(validation) if validation else float(epoch)  # no validation shards: keep the last epoch
+        if score >= best:
             best = score
-            save(net, out, {"epoch": epoch, "scores": scores})
+            save(net, out, {"epoch": epoch, "scores": scores, "selected_by": "val-* shards" if validation else "last epoch"})
         (out / "metrics.json").write_text(json.dumps({"history": history, "best_min_exact": best}, indent=1))
     return {"history": history, "best_min_exact": best}
 

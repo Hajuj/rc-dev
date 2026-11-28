@@ -50,15 +50,19 @@ class GoalState:
             else:
                 out.append((occupant, seat, "", ""))
         for kit_id in KIT_IDS:
-            count = self.tray.get(kit_id, 0)
-            standing = kit_id in self.standing
-            out += [(kit_id, "tray", "", "standing" if standing else "")] * count
+            # `standing` records that one bolt of this kit stands; further copies of it lie (see `state_from_goals`).
+            poses = ["standing" if kit_id in self.standing else "", *[""] * (self.tray.get(kit_id, 0) - 1)]
+            out += [(kit_id, "tray", "", pose) for pose in poses[:self.tray.get(kit_id, 0)]]
         out += [(washer, "", bolt, "") for washer, bolt in self.on_bolt.items()]
         return out
 
 
 def state_from_goals(goals: list[Goal] | list[list[str]]) -> GoalState:
-    """Ground-truth goal state for a task's goals given by kit id."""
+    """Ground-truth goal state for a task's goals given by kit id.
+
+    Two limits of the vocabulary, both outside every task we have seen (a task has at most 4 parts): the tray count
+    of one kit part tops out at `TRAY_COUNT_CLASSES - 1` (a third identical part is not represented), and of several
+    identical bolts in the tray only one is recorded as standing."""
     seats = {seat: EMPTY for seat in SEATS}
     tray: dict[str, int] = {}
     standing: list[str] = []

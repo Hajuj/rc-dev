@@ -113,3 +113,18 @@ def test_network_shapes_and_read(tmp_path):
     state = reader.read(frames, frames)
     assert isinstance(state, GoalState) and 0.0 <= state.confidence <= 1.0
     assert reader.read({"wrist": frames["wrist"]}, frames) is None    # a missing view never raises
+
+
+def test_one_standing_twin_does_not_stand_the_other():
+    goals = [("bolt_m16x50", "tray", "", "standing"), ("bolt_m16x50", "tray", "", "")]
+    assert Counter(decode(encode(state_from_goals(goals))).goals()) == Counter(goals)
+
+
+def test_instruction_pool_inside_the_output_folder_survives(tmp_path):
+    from tools.eval.packs import build_task_packs
+
+    pool = tmp_path / "pool.json"
+    pool.write_text(json.dumps({"bolt_to_tray": ["Put it in the tray."]}))
+    build_task_packs(tmp_path, instructions=pool)
+    profile = json.loads((tmp_path / "profiles" / "eval.json").read_text())
+    assert profile["instructions"] == {"bolt_to_tray": ["Put it in the tray."]}
