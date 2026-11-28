@@ -93,3 +93,71 @@ def tray_release(fixture: FixtureEstimate, drop_m: float, axial_grasp: bool,
 
 def tcp_rotation(yaw: float) -> np.ndarray:
     return down_rotation(yaw)
+
+
+# ---------------------------------------------------------------- nuts (B09)
+
+HEX_SYMMETRY = math.pi / 3
+# A pocket's flat normals point along the fixture yaw + 30° (mod 60°) (engine Seat.flat_normal_yaw).
+POCKET_FLAT_OFFSET = math.pi / 6
+
+
+def classify_nut(rot: np.ndarray) -> StartState:
+    """Flat when the nut's axis (body z) is vertical, else standing on a flat."""
+    return StartState.FLAT if abs(rot[2, 2]) > 0.8 else StartState.ON_EDGE
+
+
+def fixture_point(fixture: FixtureEstimate, x_mm: float, y_mm: float, z_mm: float) -> np.ndarray:
+    c, s = math.cos(fixture.yaw), math.sin(fixture.yaw)
+    x, y = x_mm * MM, y_mm * MM
+    return np.array([fixture.position[0] + c * x - s * y, fixture.position[1] + s * x + c * y,
+                     TABLE_Z_M + z_mm * MM])
+
+
+@dataclass(frozen=True)
+class NutGrasp:
+    """Grasp across two opposite flats: TCP y along a flat normal, fingertips `depth` + margin above the nut's
+    bottom so they clear the fixture's top face when the nut sits in a pocket that deep."""
+
+    candidate: GraspCandidate
+    nut_minus_tcp_yaw: float  # nut flat-normal yaw minus TCP yaw, fixed while held
+
+
+def nut_grasp(part: PartEstimate, kit: KitPart, pocket_depth_m: float, params: ControllerParams) -> NutGrasp:
+    rot = quat_to_matrix(part.orientation)
+    nut_yaw = math.atan2(rot[1, 0], rot[0, 0])
+    bottom = part.position[2] - 0.5 * kit.height * MM
+    tcp_z = bottom + params.fingertip_below_tcp_m + pocket_depth_m + params.pocket_fingertip_margin_m
+    # TCP +y on a flat normal: TCP yaw = flat normal yaw - 90°, six equivalent flats.
+    yaws = tuple(nut_yaw - math.pi / 2 + k * HEX_SYMMETRY for k in range(6))
+    candidate = GraspCandidate(np.array([part.position[0], part.position[1], tcp_z]), yaws,
+                               drop_m=tcp_z - bottom)
+    return NutGrasp(candidate, math.pi / 2)
+
+
+def pocket_release(fixture: FixtureEstimate, seat_xy_mm: tuple[float, float], floor_mm: float, drop_m: float,
+                   grasp_yaw_offset: float, params: ControllerParams) -> GraspCandidate:
+    """TCP over the pocket with the held nut's flats on the pocket's flats, its bottom just above the floor."""
+    floor = fixture_point(fixture, seat_xy_mm[0], seat_xy_mm[1], floor_mm)
+    position = floor + np.array([0.0, 0.0, drop_m + params.pocket_release_gap_m])
+    flat = fixture.yaw + POCKET_FLAT_OFFSET
+    yaws = tuple(flat - grasp_yaw_offset + k * HEX_SYMMETRY for k in range(6))
+    return GraspCandidate(position, yaws, drop_m)
+
+
+def topple_push(part: PartEstimate, kit: KitPart, params: ControllerParams) -> tuple[np.ndarray, np.ndarray, float]:
+    """Start and end TCP positions (gripper closed) that push a nut standing on a flat over onto its face.
+
+    The push runs along the nut's axis at `topple_height_frac` of its height, from just outside one face to
+    past the other, so the nut tips onto the far face."""
+    rot = quat_to_matrix(part.orientation)
+    axis = np.array([rot[0, 2], rot[1, 2], 0.0])
+    axis /= max(np.linalg.norm(axis), 1e-9)
+    height = kit.across_flats * MM  # standing on a flat
+    bottom = part.position[2] - 0.5 * height
+    tcp_z = bottom + params.topple_height_frac * height + params.fingertip_below_tcp_m
+    centre = np.array([part.position[0], part.position[1], tcp_z])
+    reach = 0.5 * kit.height * MM + params.topple_standoff_m
+    start = centre - axis * reach
+    end = centre + axis * (reach + params.topple_overtravel_m)
+    return start, end, math.atan2(axis[1], axis[0])

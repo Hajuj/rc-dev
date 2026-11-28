@@ -36,7 +36,7 @@ def stripped_robot_spec() -> mujoco.MjSpec:
         body.iquat = b.iquat.tolist()
         body.inertia = b.inertia.tolist()
     for geom in list(spec.geoms):
-        if geom.type == mujoco.mjtGeom.mjGEOM_MESH:
+        if int(geom.type) == int(mujoco.mjtGeom.mjGEOM_MESH):
             spec.delete(geom)
     for asset in [*spec.meshes, *spec.materials, *spec.textures]:
         spec.delete(asset)
