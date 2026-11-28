@@ -16,7 +16,7 @@ from policy.kinematics import Kinematics, Pose, down_rotation  # noqa: E402
 from policy.safety import validate_action  # noqa: E402
 
 PACK = Path(__file__).resolve().parents[1] / "pack"
-VENUE_PACK = "f864e36"
+VENUE_PACKS = ("f864e36", "a4979fcf")
 
 
 @pytest.fixture(scope="module")
@@ -53,8 +53,8 @@ def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
 @pytest.fixture(scope="module")
 def engine_path():
     published = (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").strip() if (PACK / "PUBLISHED_FROM").is_file() else ""
-    if not published.startswith(VENUE_PACK):
-        pytest.skip(f"needs the venue pack {VENUE_PACK} unzipped in pack/")
+    if not published.startswith(VENUE_PACKS):
+        pytest.skip(f"needs a venue pack {VENUE_PACKS} unzipped in pack/")
     pytest.importorskip("PIL")
     sys.path.insert(0, str(PACK / "engine"))
     yield
@@ -68,6 +68,18 @@ def test_expert_completes_bolt_to_tray(kin: Kinematics, engine_path) -> None:
 
     controller = Controller(kin)
     results = [run_episode("bolt_to_tray", seed, controller) for seed in range(10)]
+    done = [r for r in results if r.success]
+    assert len(done) >= 8, [(r.seed, r.steps, r.notes) for r in results]
+
+
+@pytest.mark.parametrize("task", ["ex_nut_m24_to_pocket", "ex_nut_m30_to_pocket", "ex_nut_m36_to_pocket"])
+def test_expert_seats_nuts(kin: Kinematics, engine_path, task: str) -> None:
+    """B09 done-when: >= 80% nut -> pocket (flats aligned), flat and on-edge starts, every nut size."""
+    from policy.controller import Controller
+    from tools.expert.expert import run_episode
+
+    controller = Controller(kin)
+    results = [run_episode(task, seed, controller) for seed in range(10)]
     done = [r for r in results if r.success]
     assert len(done) >= 8, [(r.seed, r.steps, r.notes) for r in results]
 
