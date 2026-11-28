@@ -149,13 +149,34 @@ def _seed_spec(seeds: list[int]) -> str:
     return f"{seeds[0]}-{seeds[-1]}" if seeds == list(range(seeds[0], seeds[-1] + 1)) else ",".join(map(str, seeds))
 
 
-def results_row(summary: dict[str, dict[str, Any]], config: EvalConfig, meta: dict[str, str], note: str) -> str:
+def results_row(summary: dict[str, dict[str, Any]], config: EvalConfig, meta: dict[str, str], note: str,
+                source: str = "eval (local)") -> str:
     """One docs/results.md ledger row (its column order)."""
     s = summary["ALL"]
     tasks = f"{len(config.tasks)} tasks ({config.profile}{', ' + config.room if config.room else ''})"
-    return (f"| {time.strftime('%a %H:%M')} | {meta['commit']} | eval (local) | {meta['weights']} | {tasks} | "
+    return (f"| {time.strftime('%a %H:%M')} | {meta['commit']} | {source} | {meta['weights']} | {tasks} | "
             f"{_seed_spec(config.seeds)} | {s['completed']}/{s['n']} | {_fmt(s['mean_q'], '.2f')} | "
             f"{_fmt(s['median_steps'], '.0f')} | {_fmt(s['act_p95_ms'], '.0f')} | n/a | – | {note} |")
+
+
+def save_run(rows: list[dict[str, Any]], config: EvalConfig, meta: dict[str, str], label: str, *,
+             record: bool = False, note: str = "", source: str = "eval (local)",
+             extra: dict[str, Any] | None = None) -> Path:
+    """Print the report table, save runs/<HHMM>-<label>/{episodes.json,report.md}, optionally append the ledger row."""
+    summary = summarize(rows)
+    table = report_table(summary, config, meta)
+    out_dir = REPO_ROOT / "runs" / f"{time.strftime('%H%M')}-{label}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    payload = {"config": config.__dict__, "meta": meta, **(extra or {}), "episodes": rows}
+    (out_dir / "episodes.json").write_text(json.dumps(payload))
+    (out_dir / "report.md").write_text(table + "\n")
+    print(table)
+    print(f"\nsaved {out_dir.relative_to(REPO_ROOT)}/episodes.json and report.md")
+    if record:
+        with RESULTS_MD.open("a") as fh:
+            fh.write(results_row(summary, config, meta, note or label, source) + "\n")
+        print(f"appended a row to {RESULTS_MD.relative_to(REPO_ROOT)}")
+    return out_dir
 
 
 def _git_commit() -> str:
@@ -174,6 +195,7 @@ class PolicyServer:
     """Our policy through the SDK server (`python -m rc_sdk`), like the class entry point is served."""
 
     def __init__(self, weights: Path, python: str = sys.executable, port: int = POLICY_PORT) -> None:
+        # One server per engine: the policy keeps one episode's state at a time (policy/episode.py).
         self.weights, self.python, self.port = weights, python, port
         self.proc: subprocess.Popen[bytes] | None = None
 
@@ -239,18 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         rows = run_episodes(args.engine, args.policy or f"http://127.0.0.1:{POLICY_PORT}", config)
 
-    summary = summarize(rows)
-    table = report_table(summary, config, meta)
-    out_dir = REPO_ROOT / "runs" / f"{time.strftime('%H%M')}-{args.label}"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "episodes.json").write_text(json.dumps({"config": config.__dict__, "meta": meta, "episodes": rows}))
-    (out_dir / "report.md").write_text(table + "\n")
-    print(table)
-    print(f"\nsaved {out_dir.relative_to(REPO_ROOT)}/episodes.json and report.md")
-    if args.record:
-        with RESULTS_MD.open("a") as fh:
-            fh.write(results_row(summary, config, meta, args.note or args.label) + "\n")
-        print(f"appended a row to {RESULTS_MD.relative_to(REPO_ROOT)}")
+    save_run(rows, config, meta, args.label, record=args.record, note=args.note)
     return 0
 
 
