@@ -241,3 +241,25 @@ def test_drop_recovery_tries_block_height_when_table_look_cannot_queue(policy, m
     assert heights == [RELOOK_HEIGHT_M, BLOCK_LOOK_HEIGHT_M]
     assert ep.look_purpose == DROP_BLOCK_LOOK and ep.relooks == 1
     assert controller.drop_recovery_xy is not None and controller.state.placement_index == 0
+
+
+def test_controller_notes_are_logged_once_and_restart_with_a_new_list(capsys: pytest.CaptureFixture[str]) -> None:
+    from types import SimpleNamespace
+
+    from policy.learned.scene_policy import Episode, log_new_notes
+
+    controller = SimpleNamespace(state=SimpleNamespace(notes=["pregrasp: no safe path"]))
+    ep = Episode("ep-notes", controller)
+    log_new_notes(ep)
+    log_new_notes(ep)  # nothing new: no second line
+    controller.state.notes.append("skipping failed bolt")
+    log_new_notes(ep)
+    controller.state = SimpleNamespace(notes=[])  # a reset controller state starts a fresh list
+    log_new_notes(ep)
+    controller.state.notes.append("verify: nut not seated")
+    log_new_notes(ep)
+    lines = [line for line in capsys.readouterr().out.splitlines() if "controller:" in line]
+    assert lines == ["[scene_policy] ep-notes: controller: pregrasp: no safe path",
+                     "[scene_policy] ep-notes: controller: skipping failed bolt",
+                     "[scene_policy] ep-notes: controller: verify: nut not seated"]
+    log_new_notes(Episode("no-controller"))  # never raises without a controller
