@@ -85,6 +85,8 @@ class MockEngineExchange:
                             "method": method,
                             "path": self.path,
                             "cookie": self.headers.get("Cookie"),
+                            "origin": self.headers.get("Origin"),
+                            "referer": self.headers.get("Referer"),
                             "body": body,
                         }
                     )
@@ -249,8 +251,12 @@ def test_happy_path_live_submit_polls_and_logs(tmp_path: Path, mock_ee: MockEngi
     posts = mock_ee.posts()
     assert len(posts) == 1
     assert posts[0]["cookie"] == TEST_COOKIE
+    assert posts[0]["origin"] == mock_ee.base_url
+    assert posts[0]["referer"] == f"{mock_ee.base_url}/"
     assert posts[0]["path"] == f"{SESSION_API}submissions"
     assert mock_ee.requests[0]["path"] == "/api/auth/session"
+    assert mock_ee.requests[0]["origin"] is None
+    assert mock_ee.requests[0]["referer"] is None
     assert mock_ee.requests[1]["path"] == f"{SESSION_API}submission-cooldown"
     assert mock_ee.requests[2]["path"] == f"{SESSION_API}rules"
     assert posts[0]["body"] == {

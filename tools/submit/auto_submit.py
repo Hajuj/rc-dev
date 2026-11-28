@@ -627,6 +627,10 @@ class EngineExchangeClient:
             "Accept": "application/json",
             "User-Agent": "rc-dev-auto-submit/1.0",
         }
+        if method == "POST":
+            base = urllib.parse.urlsplit(self.auth.base_url)
+            origin = f"{base.scheme}://{base.netloc}"
+            headers.update({"Origin": origin, "Referer": f"{origin}/"})
         data: bytes | None = None
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
