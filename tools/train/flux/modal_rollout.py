@@ -104,7 +104,7 @@ class SplitPlan:
     def __init__(self):
         self.pending = None
 
-    def actions(self, obs, kin, target, gripper, predict, allowed=None):
+    def actions(self, obs, kin, target, gripper, predict, allowed=None, *, chunk_len=CHUNK_SIZE):
         key = (obs["episode_id"], obs["step"])
         plan = None
         if self.pending is not None and self.pending[0] == key:
@@ -114,9 +114,9 @@ class SplitPlan:
             plan = predict()
             if plan.shape != (HORIZON, 7) or not np.isfinite(plan).all():
                 raise ValueError("invalid FLUX action plan")
-        actions = governed_actions(kin, target, gripper, plan[:CHUNK_SIZE],
+        actions = governed_actions(kin, target, gripper, plan[:chunk_len],
                                    speed_mps=FLUX_FLANGE_SPEED_MPS, allowed=allowed)
-        if len(actions) == CHUNK_SIZE and len(plan) > CHUNK_SIZE:
+        if chunk_len == CHUNK_SIZE and len(actions) == CHUNK_SIZE and len(plan) > CHUNK_SIZE:
             self.pending = (key[0], key[1] + CHUNK_SIZE), plan[CHUNK_SIZE:]
         return actions
 
@@ -246,8 +246,9 @@ class HybridRolloutPolicy(TeamPolicy):
                         return self.core.predict(*policy_inputs(obs), decode_jpegs(obs["images"]))
 
                     try:
+                        chunk_len = min(CHUNK_SIZE, HANDOFF_TIMEOUT_STEPS - obs["step"])
                         actions = self.split.actions(obs, self.kin, self.state.target, self.state.gripper,
-                                                     predict, allowed)
+                                                     predict, allowed, chunk_len=chunk_len)
                     except Exception as exc:
                         self.core.errors += 1
                         if self.core.errors <= 3:

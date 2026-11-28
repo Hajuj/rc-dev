@@ -142,6 +142,36 @@ def test_flux_hybrid_hands_off_after_approach_timeout(monkeypatch):
     assert policy.handoffs["first"]["reason"] == "approach_timeout"
 
 
+def test_flux_hybrid_truncates_learned_chunk_at_timeout(kin, monkeypatch):
+    from types import SimpleNamespace
+
+    from policy.common.config import HOME_Q
+    from tools.train.flux import modal_rollout as rollout
+
+    target = np.array(HOME_Q)
+    part = SimpleNamespace(kit=object())
+    grasp = SimpleNamespace(position=kin.tcp(target).position - [0., 0., 0.10])
+    plan = np.tile([*target, 0.8], (32, 1))
+    monkeypatch.setattr(rollout, "grasp_candidate", lambda *_: grasp)
+    monkeypatch.setattr(rollout, "policy_inputs", lambda _: ())
+    monkeypatch.setattr(rollout, "decode_jpegs", lambda _: {})
+    scripted = object()
+    monkeypatch.setattr(rollout.TeamPolicy, "_plan", lambda *_: scripted)
+    policy = rollout.HybridRolloutPolicy(core=SimpleNamespace(predict=lambda _: plan))
+    policy.kin = kin
+    policy.state = SimpleNamespace(target=target, gripper=1.)
+    ep = SimpleNamespace(episode_id="episode", scene=SimpleNamespace(part=lambda _: part),
+                         spec=SimpleNamespace(placements=[SimpleNamespace(part_track_id=1)]))
+    policy._live_obs = {"episode_id": ep.episode_id, "step": rollout.HANDOFF_TIMEOUT_STEPS - 2,
+                        "proprio": {"joint_pos": target}, "images": {}}
+    assert len(policy._plan(ep, 1.)) == 2
+    assert policy.split.pending is None
+    assert not policy.handoffs
+    policy._live_obs["step"] += 2
+    assert policy._plan(ep, 1.) is scripted
+    assert policy.handoffs[ep.episode_id]["reason"] == "approach_timeout"
+
+
 def test_flux_probe_counts_engine_force_events_and_pairs_http_timings():
     import io
 
