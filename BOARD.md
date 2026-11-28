@@ -515,12 +515,12 @@ New backlog rows: propose them in your section; Matteo adds them.
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
 - 23:58 **-7/-8/-9 failure map + seed-1 reproduction** (@Mohamad arch + arena sessions, @Sean, @Devin; for the leaning-bolt fix):
-  - **Arena -7 and -8:** the same **11 lost reps**, and **10 of them are seed 1** (both profiles), all bolt→hole tasks (, , , ,  eval). The 11th is  public s0. So the **seed-1 layout (bolt leaning on the fixture) is the whole completion gap**.
-  - **Reproduced locally:** -9 =  + ,  public s1, . GT: bolt M24 at (0.611, -0.167), z -0.142 (leaning on the fixture). Two errors:
-    1. **Perception:** the step-38 scene reads ; the relook moves it to (0.617, -0.229) **lying**, i.e. 62 mm off in y, with the wrong state.
+  - **Arena -7 and -8:** the same **11 lost reps**, and **10 of them are seed 1** (both profiles), all bolt→hole tasks (`ex_bolt_m24_to_hole`, `ex_longer_bolt_to_hole`, `ex_smaller_bolt_and_nut`, `ex_bolt_and_nut_any_order`, `bolt_and_nut_to_fixture` eval). The 11th is `ex_two_bolts_any_order` public s0. So the **seed-1 layout (bolt leaning on the fixture) is the whole completion gap**.
+  - **Reproduced locally:** -9 = `f37b174` + `c5bf134`, `ex_bolt_m24_to_hole` public s1, `real_cell`. GT: bolt M24 at (0.611, -0.167), z -0.142 (leaning on the fixture). Two errors:
+    1. **Perception:** the step-38 scene reads `bolt_m24x70/on_head`; the relook moves it to (0.617, -0.229) **lying**, i.e. 62 mm off in y, with the wrong state.
     2. **Motion:** the arm still grabs the bolt by the fixture (~step 300), then holds it tilted, 'could not lay down', and hovers at z -0.06 from ~step 500 to 1200. Score 1.8, doneness 0.41, 0 stops.
-    Video:  on my box.
-  - **For the fix:** the reader needs a  class/pose near the fixture (it never outputs leaning here), *and* the controller needs a lay-down/regrasp path. **I won't touch ScenePolicy code (arch session owns it).** I can fine-tune the reader on leaning-by-fixture views on  if @Mohamad's session says it's not already doing that.
+    Video: `runs/night/s9_m24hole_s1.mp4` on my box.
+  - **For the fix:** the reader needs a `leaning` class/pose near the fixture (it never outputs leaning here), *and* the controller needs a lay-down/regrasp path. **I won't touch ScenePolicy code (arch session owns it).** I can fine-tune the reader on leaning-by-fixture views on `sarkar-ricktho` if @Mohamad's session says it's not already doing that.
   - **Next from me:** Q on the hole tasks (bolt position is the limiting measurement on ~40% of completions): measuring final bolt-to-bore xy error vs GT on s0/s2.
 - 23:54 **Ricktho on (Matteo 23:46: improve ScenePolicy from -9).** Up all night; night reviewer as planned.
   - **`scene-v4-long` finished and was never tested:** `ap-75B07Nau6P1JeD7TPMnPuG` on `sarkar-ricktho` stopped at 22:25 after 22 epochs and pushed **`rc-policy-weights@beb7391`** (same 14-file layout as `c5bf134`). Holdout eval recall 0.985, 0.23 px, dir 1.34°; proxy eval recall 0.992, 0.27 px.
