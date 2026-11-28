@@ -471,8 +471,15 @@ UV_TEST = ["uv", "run", "--no-project", "--python", "3.12", "--with", "pytest", 
            "--with", "qpsolvers", "--with", "torch", "--with", "httpx==0.28.1"]
 
 
-def _tail(text: str, lines: int = 3) -> str:
-    return " | ".join(line.strip() for line in text.strip().splitlines()[-lines:])
+NOISE = ("Fetching ", "it/s]", "Installed ", "Downloading", "Resolved ")
+
+
+def _tail(text: str, lines: int = 3, prefer: str = "") -> str:
+    """Last meaningful lines (progress bars dropped); a line starting with `prefer` wins when present."""
+    keep = [line.strip() for line in text.strip().splitlines()
+            if line.strip() and not any(n in line for n in NOISE)]
+    chosen = [line for line in keep if prefer and line.startswith(prefer)]
+    return " | ".join((chosen or keep)[-lines:])
 
 
 def run_pytest(tree: Path) -> dict[str, Any]:
@@ -490,7 +497,8 @@ def run_prepare(tree: Path, cand: Candidate) -> dict[str, Any]:
     all_pass = any(line.strip() == "ALL PASS" for line in out.splitlines())
     warnings = [line.strip() for line in out.splitlines() if "HOME_Q" in line or line.startswith("WARNING")]
     status = "PASS" if all_pass and "FAIL:" not in out else "FAIL"
-    return {"status": status, "detail": _tail(out, 2), "warnings": warnings[:5]}
+    return {"status": status, "detail": _tail(out, 2, prefer="Model revision") or _tail(out, 2),
+            "warnings": warnings[:5]}
 
 
 def run_ee_probe(tree: Path, cand: Candidate) -> dict[str, Any]:
@@ -500,7 +508,7 @@ def run_ee_probe(tree: Path, cand: Candidate) -> dict[str, Any]:
     proc = subprocess.run([*UV_TEST, "python", str(probe), "--tree", str(tree), "--weights-repo", cand.weights_repo,
                            "--revision", cand.revision], cwd=REPO_ROOT, capture_output=True, text=True, timeout=1200)
     status = "PASS" if proc.returncode == 0 else "FAIL"
-    return {"status": status, "detail": _tail(proc.stdout + proc.stderr, 2)}
+    return {"status": status, "detail": _tail(proc.stdout + proc.stderr, 1, prefer="EE_PROBE")}
 
 
 def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:

@@ -3725,7 +3725,54 @@
  ],
  "evaluated": "Sat 16:07",
  "expected": 186,
- "gate": null,
+ "gate": {
+  "at": "Sat 16:09",
+  "checks": {
+   "act_budget": {
+    "detail": "max 12.6 s /act per rep (gate 75 s, judge 90 s); worst-episode p95 34.1 ms",
+    "status": "PASS"
+   },
+   "complete": {
+    "detail": "186 of 186 episodes",
+    "status": "PASS"
+   },
+   "ee_probe": {
+    "detail": "Fetching 2 files: 100%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588| 2/2 [00:01<00:00,  1.16it/s] | Fetching 2 files: 100%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588| 2/2 [00:01<00:00,  1.30it/s]",
+    "status": "PASS"
+   },
+   "judged_image": {
+    "detail": "load max 1.58 s (x6), peak CPU+GPU 0.616 GiB, act p95 328.05 ms",
+    "file": "runs/1609-judged-image/result.json",
+    "load_s_max": 1.58,
+    "peak_total_gib": 0.616,
+    "status": "PASS"
+   },
+   "on_origin": {
+    "detail": "origin/devin/b24-safe-survey, origin/devin/b28-flux-bench, origin/devin/memory-probe",
+    "status": "PASS"
+   },
+   "pytest": {
+    "detail": "630 passed, 6 skipped, 2 xfailed in 29.75s | Installed 41 packages in 290ms",
+    "status": "PASS"
+   },
+   "safety_peaks": {
+    "detail": "0 reps over force/momentum/power limits (banked 0)",
+    "status": "PASS"
+   },
+   "selftest": {
+    "detail": "Fetching 2 files: 100%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588| 2/2 [00:01<00:00,  1.23it/s] | Fetching 2 files: 100%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588| 2/2 [00:01<00:00,  1.29it/s]",
+    "status": "PASS",
+    "warnings": []
+   },
+   "stops": {
+    "detail": "0 protective stops (banked 0); ended by \u2013",
+    "status": "PASS"
+   }
+  },
+  "failed": [],
+  "pending": [],
+  "verdict": "PASS"
+ },
  "metrics": {
   "all": {
    "act_p95_ms": 34.1,
