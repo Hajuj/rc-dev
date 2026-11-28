@@ -1,15 +1,20 @@
+import json
+
 import numpy as np
 import pytest
 
 from tools.train.flux.modal_bench import (
     CAMERAS,
     RGB_SHAPE,
+    copy_compile_cache,
+    copy_offline_weights,
     decode_jpegs,
     droid_observation,
     encode_jpegs,
     estimate_act_seconds,
+    load_offline_frames,
 )
-from tools.train.flux.modal_lora import DATASET, DATASET_REV, HORIZON, PACK, approved_sources, window_starts
+from tools.train.flux.modal_lora import DATASET, DATASET_REV, HORIZON, PACK, approved_sources, validate_run, window_starts
 
 
 @pytest.fixture
@@ -78,3 +83,50 @@ def test_lora_windows_never_include_another_episode():
     assert window_starts(ids, [7, 8, 9]) == [0, 1, 2 * HORIZON + 2]
     with pytest.raises(ValueError, match="approved"):
         window_starts(ids, [7, 9])
+
+
+def test_offline_copy_is_self_contained_and_excludes_hub_metadata(tmp_path):
+    source, target = tmp_path / "source", tmp_path / "weights"
+    source.mkdir()
+    blob = tmp_path / "blob"
+    blob.write_text("weights")
+    (source / "model.safetensors").symlink_to(blob)
+    (source / ".cache").mkdir()
+    copy_offline_weights(source, target)
+    blob.unlink()
+    assert (target / "model.safetensors").read_text() == "weights"
+    assert not (target / "model.safetensors").is_symlink() and not (target / ".cache").exists()
+
+
+def test_offline_frame_fixture_checks_episode_and_retains_batch_dimensions(tmp_path):
+    (tmp_path / "frames.json").write_text(json.dumps({"episode": 2, "sample_indices": [0, 5]}))
+    np.savez(tmp_path / "frames.npz", state=np.arange(16).reshape(2, 8), task=["first", "second"])
+    observations, _ = load_offline_frames(tmp_path, 2, 2)
+    assert observations[1]["task"] == ["second"]
+    assert observations[1]["state"].shape == (1, 8)
+    with pytest.raises(ValueError, match="requested"):
+        load_offline_frames(tmp_path, 0, 2)
+
+
+def test_organiser_only_lora_is_limited_to_the_approved_pilot():
+    manifest = {"real_done": [0, 3]}
+    assert validate_run(manifest, "pilot", 25, "mohamad-go") == [(DATASET, DATASET_REV, [0, 3])]
+    with pytest.raises(ValueError, match="25 updates"):
+        validate_run(manifest, "pilot", 26, "mohamad-go")
+    with pytest.raises(ValueError, match="approval"):
+        validate_run(manifest, "pilot", 25, "")
+
+
+def test_compile_cache_requires_payload_that_fits_scratch(tmp_path, monkeypatch):
+    source, dest = tmp_path / "source", tmp_path / "scratch"
+    artifacts = source / "inductor" / "fxgraph"
+    artifacts.mkdir(parents=True)
+    with pytest.raises(ValueError, match="nonempty"):
+        copy_compile_cache(source, dest)
+    (artifacts / "graph").write_bytes(b"abc")
+    monkeypatch.setattr("tools.train.flux.modal_bench.SCRATCH_LIMIT_BYTES", 2)
+    with pytest.raises(ValueError, match="found 3 bytes"):
+        copy_compile_cache(source, dest)
+    monkeypatch.setattr("tools.train.flux.modal_bench.SCRATCH_LIMIT_BYTES", 3)
+    assert copy_compile_cache(source, dest) == 3
+    assert (dest / "inductor" / "fxgraph" / "graph").read_bytes() == b"abc"

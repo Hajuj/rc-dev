@@ -6,6 +6,7 @@ import base64
 import gc
 import json
 import resource
+import shutil
 import subprocess
 import threading
 from importlib.metadata import version
@@ -44,6 +45,20 @@ GPU_TIMEOUT_S = 1200
 CPU_TIMEOUT_S = 600
 STAGE_TIMEOUT_S = 1800
 WEIGHTS_ROOT = Path("/cache/weights")
+OFFLINE_STAGE = Path("/cache/b28-offline")
+OFFLINE_MOUNT = Path("/snapshot")
+OFFLINE_GPU_TIMEOUT_S = 300
+CACHE_GPU_TIMEOUT_S = 600
+SCRATCH = Path("/scratch")
+SCRATCH_LIMIT_BYTES = 8_000_000_000
+OFFLINE_ENV = {
+    "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+    "HF_HOME": "/scratch/hf", "RC_WEIGHTS_DIR": str(OFFLINE_MOUNT / "weights"),
+    "TMPDIR": str(SCRATCH), "XDG_CACHE_HOME": "/scratch/cache", "PYTHONDONTWRITEBYTECODE": "1",
+    "TORCHINDUCTOR_CACHE_DIR": "/scratch/inductor", "TRITON_CACHE_DIR": "/scratch/triton",
+    "TORCHINDUCTOR_FX_GRAPH_CACHE": "1",
+    "TORCHINDUCTOR_BUNDLE_TRITON_INTO_FX_GRAPH_CACHE": "0",
+}
 GIB = 1024**3
 
 
@@ -149,6 +164,111 @@ def load_real_frames(episode: int, count: int) -> tuple[list[dict[str, Any]], di
     }
 
 
+def copy_offline_weights(source: Path, dest: Path) -> None:
+    shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".cache"))
+
+
+def stage_offline_snapshot(episode: int, frames: int) -> dict[str, Any]:
+    started = perf_counter()
+    for variant in VARIANTS:
+        dest = OFFLINE_STAGE / "weights" / variant
+        if not dest.is_dir():
+            temp = dest.with_name(dest.name + ".incomplete")
+            if temp.exists():
+                shutil.rmtree(temp)
+            copy_offline_weights(WEIGHTS_ROOT / variant, temp)
+            temp.rename(dest)
+    observations, info = load_real_frames(episode, frames)
+    arrays = {key: np.concatenate([sample[key] for sample in observations]) for key in
+              ("state", *(f"images.{camera}" for camera in CAMERAS))}
+    arrays["task"] = np.asarray([sample["task"][0] for sample in observations])
+    np.savez(OFFLINE_STAGE / "frames.npz", **arrays)
+    (OFFLINE_STAGE / "frames.json").write_text(json.dumps(info))
+    return {**info, "offline_staging_s": perf_counter() - started}
+
+
+def load_offline_frames(root: Path, episode: int, frames: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    info = json.loads((root / "frames.json").read_text())
+    if info["episode"] != episode or len(info["sample_indices"]) != frames:
+        raise ValueError("offline inputs don't match the requested episode and frame count")
+    with np.load(root / "frames.npz", allow_pickle=False) as data:
+        return [
+            {key: [str(data[key][i])] if key == "task" else data[key][i:i + 1]
+             for key in data.files} for i in range(frames)
+        ], info
+
+
+def deny_hub_calls() -> list[str]:
+    import huggingface_hub
+    from huggingface_hub import file_download
+
+    attempts = []
+
+    def deny(name: str):
+        def denied(*_args: Any, **_kwargs: Any) -> Any:
+            attempts.append(name)
+            raise RuntimeError(f"unexpected Hugging Face Hub call in the offline benchmark: {name}")
+        return denied
+
+    huggingface_hub.hf_hub_download = file_download.hf_hub_download = deny("hf_hub_download")
+    huggingface_hub.snapshot_download = deny("snapshot_download")
+    huggingface_hub.HfApi.model_info = deny("model_info")
+    huggingface_hub.HfApi.dataset_info = deny("dataset_info")
+    return attempts
+
+
+def directory_bytes(root: Path) -> int:
+    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.is_symlink())
+
+
+def copy_compile_cache(source: Path, dest: Path) -> int:
+    source, dest = source / "inductor", dest / "inductor"
+    files = []
+    for file in source.rglob("*"):
+        if file.is_file() and not file.is_symlink():
+            rel = file.relative_to(source)
+            if rel.parts[0] == "fxgraph" or file.suffix == ".py":
+                files.append(rel)
+    total = sum((source / rel).stat().st_size for rel in files)
+    if not 0 < total <= SCRATCH_LIMIT_BYTES:
+        raise ValueError(f"compiler cache must be nonempty and at most 8 GB; found {total} bytes")
+    for rel in files:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / rel, target)
+    return total
+
+
+def offline_benchmark(
+    variant: str, episode: int, frames: int, warmup: int, calls: int, compile_model: bool,
+    memory_limit_gib: float | None, offload_text: bool,
+) -> dict[str, Any]:
+    attempts = deny_hub_calls()
+    result = benchmark(variant, episode, frames, warmup, calls, compile_model, memory_limit_gib, offload_text, True)
+    if attempts:
+        raise RuntimeError(f"offline Hub calls attempted: {attempts}")
+    return {**result, "hub_calls": len(attempts), "network_blocked": True}
+
+
+def benchmark_compile_cache(variant: str, replay: bool) -> dict[str, Any]:
+    from torch._dynamo.utils import counters
+
+    source = OFFLINE_MOUNT / "weights" / variant / "compile-cache"
+    started = perf_counter()
+    payload_size = copy_compile_cache(source, SCRATCH) if replay else None
+    copy_s = perf_counter() - started
+    result = offline_benchmark(variant, 0, 4, 4, 1, True, None, False)
+    scratch_size = directory_bytes(SCRATCH)
+    if scratch_size > SCRATCH_LIMIT_BYTES:
+        raise ValueError(f"/scratch used {scratch_size} bytes, over the 8 GB limit")
+    if not replay and result["inference_failure"] is None:
+        payload_size = copy_compile_cache(SCRATCH, source)
+    return {**result, "cache_replay": replay, "cache_payload_bytes": payload_size,
+            "cache_copy_s": copy_s if replay else None, "scratch_bytes_after_warmup": scratch_size,
+            "fx_graph_cache_hits": counters["inductor"]["fxgraph_cache_hit"],
+            "fx_graph_cache_misses": counters["inductor"]["fxgraph_cache_miss"]}
+
+
 def encode_jpegs(observation: dict[str, Any]) -> dict[str, bytes]:
     from PIL import Image
 
@@ -237,7 +357,7 @@ class MemoryPeaks:
 
 def benchmark(
     variant: str, episode: int, frames: int, warmup: int, calls: int, compile_model: bool,
-    memory_limit_gib: float | None, offload_text: bool,
+    memory_limit_gib: float | None, offload_text: bool, offline: bool = False,
 ) -> dict[str, Any]:
     import torch
     from safetensors.torch import load_file
@@ -253,7 +373,7 @@ def benchmark(
 
     started = perf_counter()
     natten_version = version("natten")
-    root = WEIGHTS_ROOT / variant
+    root = (OFFLINE_MOUNT / "weights" if offline else WEIGHTS_ROOT) / variant
     if not root.is_dir():
         raise FileNotFoundError(f"{root} is missing; run ::stage_main first")
 
@@ -292,7 +412,9 @@ def benchmark(
         gc.collect()
         torch.cuda.empty_cache()
         model, warm_load_s = timed_load()
-        observations, dataset_info = load_real_frames(episode, frames)
+        observations, dataset_info = (
+            load_offline_frames(OFFLINE_MOUNT, episode, frames) if offline else load_real_frames(episode, frames)
+        )
         jpegs = [encode_jpegs(obs) for obs in observations]
         batches = [{**obs, **decode_jpegs(encoded)} for obs, encoded in zip(observations, jpegs, strict=True)]
         decode_ms = []
@@ -367,6 +489,7 @@ def benchmark(
         "compute_capability": torch.cuda.get_device_capability(),
         "torch": str(torch.__version__),
         "compiled": compile_model,
+        "offline": offline,
         "text_encoder_offload": offload_text,
         "natten_version": natten_version,
         "natten_backend": "flex-fna",
@@ -443,6 +566,16 @@ if modal is not None:
     def stage_main() -> None:
         print(json.dumps(download_weights.remote(), indent=2))
 
+    @stage_app.function(image=base_image, volumes={"/cache": cache}, cpu=2, memory=8192, timeout=CPU_TIMEOUT_S)
+    def prepare_offline(episode: int, frames: int) -> dict[str, Any]:
+        info = stage_offline_snapshot(episode, frames)
+        cache.commit()
+        return info
+
+    @stage_app.local_entrypoint()
+    def offline_stage_main(episode: int = 0, frames: int = 4) -> None:
+        print(json.dumps(prepare_offline.remote(episode, frames), indent=2))
+
     @app.function(
         image=flux_image,
         volumes={"/cache": cache},
@@ -458,6 +591,49 @@ if modal is not None:
     ) -> dict[str, Any]:
         return benchmark(variant, episode, frames, warmup, calls, compile_model, memory_limit_gib, offload_text)
 
+    @app.function(
+        image=flux_image,
+        env=OFFLINE_ENV,
+        volumes={OFFLINE_MOUNT: cache.with_mount_options(read_only=True, sub_path="/b28-offline")},
+        gpu=GPUS[0], cpu=8, memory=65536, timeout=OFFLINE_GPU_TIMEOUT_S,
+        single_use_containers=True, block_network=True,
+    )
+    def check_offline_gpu(
+        variant: str, episode: int, frames: int, warmup: int, calls: int, compile_model: bool,
+        memory_limit_gib: float | None, offload_text: bool,
+    ) -> dict[str, Any]:
+        return offline_benchmark(variant, episode, frames, warmup, calls, compile_model, memory_limit_gib, offload_text)
+
+    @app.function(
+        image=flux_image, env=OFFLINE_ENV,
+        volumes={OFFLINE_MOUNT: cache.with_mount_options(sub_path="/b28-offline")},
+        gpu=GPUS[0], cpu=8, memory=65536, timeout=CACHE_GPU_TIMEOUT_S,
+        single_use_containers=True, block_network=True,
+    )
+    def prime_cache(variant: str) -> dict[str, Any]:
+        result = benchmark_compile_cache(variant, replay=False)
+        cache.commit()
+        return result
+
+    @app.function(
+        image=flux_image, env=OFFLINE_ENV,
+        volumes={OFFLINE_MOUNT: cache.with_mount_options(read_only=True, sub_path="/b28-offline")},
+        gpu=GPUS[0], cpu=8, memory=65536, timeout=CACHE_GPU_TIMEOUT_S,
+        single_use_containers=True, block_network=True,
+    )
+    def replay_cache(variant: str) -> dict[str, Any]:
+        return benchmark_compile_cache(variant, replay=True)
+
+    @app.local_entrypoint()
+    def cache_main(variant: str, eager_p95_ms: float):
+        if variant not in VARIANTS or not np.isfinite(eager_p95_ms) or eager_p95_ms <= 1000:
+            raise ValueError("cache trial requires a DROID variant with measured eager p95 above 1000 ms")
+        for worker in (prime_cache, replay_cache):
+            result = worker.remote(variant)
+            print(json.dumps(result, indent=2), flush=True)
+            if result["inference_failure"]:
+                raise RuntimeError(f"compiled caching trial failed for {variant}")
+
     @app.local_entrypoint()
     def main(
         gpu: str = GPUS[0],
@@ -469,6 +645,7 @@ if modal is not None:
         compile_model: bool = False,
         memory_limit_gib: float = 0.0,
         offload_text: bool = False,
+        offline: bool = False,
     ) -> None:
         if episode < 0 or min(frames, warmup, calls) < 1:
             raise ValueError("episode must be nonnegative and frames, warmup, calls positive")
@@ -477,7 +654,9 @@ if modal is not None:
         if gpu not in GPUS or variant not in {"all", "both", *BENCH_VARIANTS}:
             raise ValueError(f"choose GPU from {GPUS} and variant from {(*BENCH_VARIANTS, 'both', 'all')}")
         selected = BENCH_VARIANTS if variant == "all" else tuple(VARIANTS) if variant == "both" else (variant,)
-        worker = check_gpu.with_options(gpu=gpu)
+        if offline and ("base" in selected or compile_model):
+            raise ValueError("offline snapshot is staged for eager DROID variants only")
+        worker = (check_offline_gpu if offline else check_gpu).with_options(gpu=gpu)
         pending = {
             name: worker.spawn(name, episode, frames, warmup, calls, compile_model,
                                memory_limit_gib or None, offload_text)

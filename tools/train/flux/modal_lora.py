@@ -10,7 +10,10 @@ from typing import Any
 
 import numpy as np
 
-from tools.train.flux.modal_bench import CAMERAS, DATASET, DATASET_REV, RGB_SHAPE, WEIGHTS_ROOT, modal
+from tools.train.flux.modal_bench import (
+    CAMERAS, DATASET, DATASET_REV, GIB, OFFLINE_STAGE, RGB_SHAPE, WEIGHTS_ROOT, MemoryPeaks,
+    _percentiles, decode_jpegs, deny_hub_calls, encode_jpegs, estimate_act_seconds, load_offline_frames, modal,
+)
 
 PACK = "a4979fcf6edbb147c6e76ac9f7c1f22112e00589"
 HZ = 20
@@ -19,26 +22,40 @@ WIDTH = 7
 RANK = 16
 ACCUMULATION = 4
 MAX_UPDATES = 400
+PILOT_UPDATES = 25
+PILOT_TIMEOUT_S = 1400
 DROID = "action_prediction_droid"
 UR12E = "action_prediction_ur12e"
 
 
 def approved_sources(manifest: dict[str, Any]) -> list[tuple[str, str, list[int]]]:
-    if manifest.get("b20_pack_revision") != PACK:
-        raise ValueError(f"B20 must be regenerated on pack {PACK}")
-    b20_repo, b20_rev = manifest["b20_repo"], manifest["b20_revision"]
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", b20_repo) or not re.fullmatch(r"[0-9a-f]{40}", b20_rev):
-        raise ValueError("B20 requires a Hub dataset and its exact commit SHA")
-    if b20_repo == DATASET:
-        raise ValueError("B20 and organiser data must be separate sources")
+    inputs = [(DATASET, DATASET_REV, "real_done")]
+    b20_fields = {"b20_pack_revision", "b20_repo", "b20_revision", "b20_done"}
+    if not b20_fields.isdisjoint(manifest):
+        if manifest.get("b20_pack_revision") != PACK:
+            raise ValueError(f"B20 must be regenerated on pack {PACK}")
+        b20_repo, b20_rev = manifest["b20_repo"], manifest["b20_revision"]
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", b20_repo) or not re.fullmatch(r"[0-9a-f]{40}", b20_rev):
+            raise ValueError("B20 requires a Hub dataset and its exact commit SHA")
+        if b20_repo == DATASET:
+            raise ValueError("B20 and organiser data must be separate sources")
+        inputs.insert(0, (b20_repo, b20_rev, "b20_done"))
     sources = []
-    for repo, rev, key in ((b20_repo, b20_rev, "b20_done"), (DATASET, DATASET_REV, "real_done")):
+    for repo, rev, key in inputs:
         episodes = manifest[key]
         if not isinstance(episodes, list) or not episodes or any(type(e) is not int or e < 0 for e in episodes):
             raise ValueError(f"{key} must list manually verified successful training episode IDs")
         if len(set(episodes)) != len(episodes):
             raise ValueError(f"duplicate episode IDs in {key}")
         sources.append((repo, rev, episodes))
+    return sources
+
+
+def validate_run(manifest: dict[str, Any], run_id: str, updates: int, approval: str) -> list[tuple[str, str, list[int]]]:
+    sources = approved_sources(manifest)
+    limit = PILOT_UPDATES if len(sources) == 1 else MAX_UPDATES
+    if approval != "mohamad-go" or not 1 <= updates <= limit or not re.fullmatch(r"[\w-]+", run_id):
+        raise ValueError(f"requires approval, a valid run ID, and 1–{limit} updates")
     return sources
 
 
@@ -105,15 +122,18 @@ def normalization(arrays: list[np.ndarray]) -> dict[str, list[float]]:
     return dict(zip(("q01", "q99"), bounds.tolist(), strict=True))
 
 
-def build_policy(stats: dict[str, Any], seed: int):
+def build_policy(stats: dict[str, Any], seed: int, *, train_vae_compile: bool = False):
     import torch
     from torch import nn
-    from flux_action.config import PolicyConfig
-    from flux_action.models.text_encoder import load_text_encoder
-    from flux_action.models.video_vae import load_video_vae
-    from flux_action.models.wiring import fresh_head_state_dict
-    from flux_action.policy import FluxActionPolicy
     from safetensors import safe_open
+    try:
+        from flux_action.config import PolicyConfig
+        from flux_action.models.text_encoder import load_text_encoder
+        from flux_action.models.video_vae import VideoVAE, load_video_vae
+        from flux_action.models.wiring import fresh_head_state_dict
+        from flux_action.policy import FluxActionPolicy
+    except ImportError as exc:
+        raise RuntimeError("the LoRA job requires the pinned FLUX Action loader") from exc
 
     root = WEIGHTS_ROOT / "bf16"
     package = root / "droid"
@@ -125,7 +145,16 @@ def build_policy(stats: dict[str, Any], seed: int):
                   compile_model=False, video_loss_weight=0, action_channel_weights=None, **stats)
     cfg = PolicyConfig(**config)
     cfg.validate_training()
-    vae = load_video_vae(cfg.video_vae_id)
+    class FrozenVAE(VideoVAE):
+        def encode(self, video):
+            if train_vae_compile:
+                torch.compiler.cudagraph_mark_step_begin()
+            with torch.autocast("cuda", enabled=False):
+                return super().encode(video)
+
+    vae = FrozenVAE(load_video_vae(cfg.video_vae_id).module)
+    if train_vae_compile:
+        vae.module.compile_encoder()
     text = load_text_encoder(cfg.text_encoder_id)
     policy = FluxActionPolicy(cfg, video_vae=vae, text_encoder=text, _restore=True)
     heads = fresh_head_state_dict(policy.dit.hidden_size, UR12E, WIDTH, seed,
@@ -170,11 +199,68 @@ def write_checkpoint(policy, optimizer, run: Path, step: int, seed: int, manifes
 
     path = run / f"step-{step:04d}"
     path.mkdir()
-    save_file({name: param.detach().cpu().contiguous() for name, param in policy.named_parameters()
+    save_file({name: param.detach().cpu().contiguous() for name, param in policy.state_dict(keep_vars=True).items()
                if param.requires_grad}, str(path / "adapter_and_head.safetensors"))
     torch.save(optimizer.state_dict(), path / "optimizer.pt")
     (path / "run.json").write_text(json.dumps({"step": step, "seed": seed, "config": policy.config.to_dict(),
                                              "training_sources": manifest}, indent=2))
+
+
+def benchmark_checkpoint(path: Path, calls: int) -> dict[str, Any]:
+    import torch
+    from safetensors.torch import load_file
+
+    report = json.loads((path / "run.json").read_text())
+    stats = {key: report["config"][key] for key in ("state_normalization", "action_normalization")}
+    observations, _ = load_offline_frames(OFFLINE_STAGE, 0, 4)
+    jpegs = [encode_jpegs(obs) for obs in observations]
+    batches = [
+        {
+            "task": obs["task"],
+            "state": np.concatenate((obs["state"][:, :6], obs["state"][:, -1:]), axis=1),
+            **decode_jpegs(encoded),
+        }
+        for obs, encoded in zip(observations, jpegs, strict=True)
+    ]
+
+    def predict(batch: dict[str, Any]) -> None:
+        processed = {key: torch.from_numpy(val).to("cuda") if isinstance(val, np.ndarray) else val
+                     for key, val in batch.items()}
+        actions = policy.predict_action_chunk(processed)
+        if actions.shape != (1, HORIZON, WIDTH) or not torch.isfinite(actions).all().item():
+            raise ValueError("checkpoint did not return a finite 32×7 action plan")
+
+    with MemoryPeaks() as memory, torch.inference_mode():
+        torch.cuda.reset_peak_memory_stats()
+        started = perf_counter()
+        policy, _ = build_policy(stats, report["seed"])
+        weights = load_file(str(path / "adapter_and_head.safetensors"), device="cuda")
+        expected = {name for name, param in policy.named_parameters() if param.requires_grad}
+        if set(weights) != expected:
+            raise ValueError(f"adapter/head checkpoint key mismatch: {sorted(expected ^ set(weights))}")
+        policy.load_state_dict(weights, strict=False)
+        del weights
+        policy.eval()
+        policy.config.single_frame_encode = True
+        torch.cuda.synchronize()
+        load_s = perf_counter() - started
+        started = perf_counter()
+        for batch in batches:
+            predict(batch)
+        warmup_s = perf_counter() - started
+        latency, jpeg = [], []
+        for index in range(calls):
+            started = perf_counter()
+            predict(batches[index % len(batches)])
+            latency.append((perf_counter() - started) * 1000)
+            started = perf_counter()
+            decode_jpegs(jpegs[index % len(jpegs)])
+            jpeg.append((perf_counter() - started) * 1000)
+    plans = _percentiles(latency)
+    return {"gpu": torch.cuda.get_device_name(), "load_s": load_s, "warmup_s": warmup_s, "actions": [32, 7],
+            "eager_16_ms": plans, "act_estimate_s": estimate_act_seconds({16: plans}, _percentiles(jpeg)),
+            "peak_cuda_gib": torch.cuda.max_memory_allocated() / GIB,
+            "sampled_combined_gib": memory.combined_gib, "memory_sampling_error": str(memory.error) if memory.error else None}
 
 
 if modal is not None:
@@ -200,20 +286,22 @@ if modal is not None:
     def train(manifest: dict[str, Any], run_id: str, updates: int, seed: int,
               approval: str) -> dict[str, Any]:
         import torch
-        from flux_action.training.distributed import apply_activation_checkpointing
+        try:
+            from flux_action.training.distributed import apply_activation_checkpointing
+        except ImportError as exc:
+            raise RuntimeError("the LoRA job requires the pinned FLUX Action trainer") from exc
 
-        if approval != "mohamad-go" or not 1 <= updates <= MAX_UPDATES or not re.fullmatch(r"[\w-]+", run_id):
-            raise ValueError("requires Mohamad's approval, a valid run ID, and 1–400 updates")
+        approved = validate_run(manifest, run_id, updates, approval)
         run = Path("/out") / run_id
         run.mkdir(exist_ok=False)
         torch.manual_seed(seed)
         rng = np.random.default_rng(seed)
-        sources = [load_source(*source) for source in approved_sources(manifest)]
+        sources = [load_source(*source) for source in approved]
         stats = {
             "state_normalization": normalization([arrays["observation.state"] for _, _, arrays in sources]),
             "action_normalization": normalization([arrays["action"] for _, _, arrays in sources]),
         }
-        policy, adapters = build_policy(stats, seed)
+        policy, adapters = build_policy(stats, seed, train_vae_compile=True)
         adapter_params = [p for module in adapters for p in module.parameters() if p.requires_grad]
         head_params = [p for name, p in policy.named_parameters() if p.requires_grad and
                        name.startswith(("dit.emb_in.", "dit.final_layer."))]
@@ -223,27 +311,48 @@ if modal is not None:
         started = perf_counter()
         for step in range(1, updates + 1):
             optimizer.zero_grad(set_to_none=True)
+            losses = []
             for micro in range(ACCUMULATION):
-                dataset, starts, arrays = sources[0 if micro < 3 else 1]
+                dataset, starts, arrays = sources[0 if micro < 3 else -1]
                 batch = make_window(dataset, arrays, int(rng.choice(starts)))
                 with torch.autocast("cuda", dtype=torch.bfloat16):
                     loss, _ = policy(batch)
                 if not torch.isfinite(loss).item():
                     raise ValueError(f"non-finite loss at update {step}")
+                losses.append(loss.detach())
                 (loss / ACCUMULATION).backward()
             torch.nn.utils.clip_grad_norm_(adapter_params + head_params, 1.0, error_if_nonfinite=True)
             optimizer.step()
             if step == 25 or step % 100 == 0 or step == updates:
                 write_checkpoint(policy, optimizer, run, step, seed, manifest)
                 checkpoints.commit()
-                print(json.dumps({"step": step, "loss": float(loss.detach()), "seconds": perf_counter() - started,
-                                  "peak_gpu_gib": torch.cuda.max_memory_allocated() / 1024**3}), flush=True)
+            print(json.dumps({"step": step, "loss": float(torch.stack(losses).mean()), "seconds": perf_counter() - started,
+                              "peak_gpu_gib": torch.cuda.max_memory_allocated() / 1024**3}), flush=True)
         return {"run": run_id, "updates": updates, "seconds": perf_counter() - started}
 
     @app.local_entrypoint()
     def launch(manifest: str, run_id: str, approval: str = "", updates: int = 25, seed: int = 42):
-        if approval != "mohamad-go" or not 1 <= updates <= MAX_UPDATES or not re.fullmatch(r"[\w-]+", run_id):
-            raise ValueError("requires Mohamad's approval, a valid run ID, and 1–400 updates")
         data = json.loads(Path(manifest).read_text())
-        approved_sources(data)
-        print(json.dumps(train.remote(data, run_id, updates, seed, approval), indent=2))
+        sources = validate_run(data, run_id, updates, approval)
+        worker = train.with_options(timeout=PILOT_TIMEOUT_S) if len(sources) == 1 else train
+        print(json.dumps(worker.remote(data, run_id, updates, seed, approval), indent=2))
+
+    @app.function(image=job_image,
+                  env={"HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+                       "HF_HOME": "/scratch/hf"},
+                  volumes={"/cache": cache.with_mount_options(read_only=True),
+                           "/out": checkpoints.with_mount_options(read_only=True)},
+                  gpu="RTX-PRO-6000", cpu=8, memory=65536, timeout=300, block_network=True,
+                  single_use_containers=True)
+    def check_checkpoint(run_id: str, calls: int):
+        attempts = deny_hub_calls()
+        result = benchmark_checkpoint(Path("/out") / run_id / "step-0025", calls)
+        if attempts:
+            raise RuntimeError(f"offline Hub calls attempted: {attempts}")
+        return {**result, "hub_calls": len(attempts), "network_blocked": True}
+
+    @app.local_entrypoint()
+    def checkpoint_main(run_id: str, calls: int = 12):
+        if not re.fullmatch(r"[\w-]+", run_id) or calls < 1:
+            raise ValueError("a valid run ID and positive call count are required")
+        print(json.dumps(check_checkpoint.remote(run_id, calls), indent=2))

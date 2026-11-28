@@ -32,8 +32,9 @@ allocating GPUs. Each GPU variant has a fresh, single-use container and is cappe
 at 8 CPUs / 64 GiB. At Modal's November 28 rates, a single three-variant pass on L40S,
 RTX PRO 6000, B200 and H100 plus CPU staging costs at most $18.88 at the compute timeouts,
 excluding startup, image build and storage. Check current rates before launching; use `--offload-text` to
-measure a separate diagnostic with the text encoder offloaded to CPU. **Do not launch training
-until Mohamad's go is relayed.** The benchmark does not establish rollout or submission viability.
+measure a separate diagnostic with the text encoder offloaded to CPU. Approval covers only
+the 25-update organiser-only pilot; the full run still waits for Mohamad's go.
+The benchmark does not establish rollout or submission viability.
 
 The report separates staging, first load from the volume, warm reload from those same local paths,
 and first inference warmup. It measures both a 16-target
@@ -99,6 +100,45 @@ combined). No GPU training or weight re-upload.
 | [Early RTX PRO 6000 BF16](https://modal.com/apps/matteo-marelli122/main/ap-Tm6njEPc1drWUtKkcfhg8n) | 0.0003 |
 | **Benchmark and staging total** | **6.31** |
 
+### Offline eager follow-up (RTX PRO 6000)
+
+The staged Volume snapshot mirrors `/weights`; both the video VAE and text encoder
+resolve by local path. Run `modal_bench.py::offline_stage_main`, then
+`modal_bench.py --offline --gpu RTX-PRO-6000 --variant both`. Each variant uses a
+fresh container, a read-only snapshot, blocked networking and Hub-call traps.
+First load includes Volume I/O. Warmup is four calls and excluded from p50/p95.
+
+| DROID variant | First / warm load / warmup (s) | 16 returned p50 / p95 (ms) | 32 returned p50 / p95 (ms) | Projected 16 / 32 `/act` p95 (s) | Combined peak (GiB) | Hub calls |
+|---|---:|---:|---:|---:|---:|---:|
+| BF16 | 26.58 / 14.11 / 22.46 | 1342.5 / 1371.5 | 1343.4 / 1353.8 | 103.11 / 51.57 | 84.31 | 0 |
+| FP8r | 24.26 / 11.03 / 22.77 | 1578.2 / 1605.8 | 1579.3 / 1584.2 | 120.69 / 60.33 | 73.47 | 0 |
+
+Both eager variants miss the pack's 90 s budget at the legal 16-action cap even
+before transport and safety checks. FP8r warms up about 10× faster than the earlier
+compiled FP8r run, but eager FP8r is not a drop-in budget fit. The 32-action projection
+is diagnostic only.
+
+Offline staging took 110.40 s and cost $0.00531. The two eager variants cost
+$0.28429 together in [one Modal app](https://modal.com/apps/matteo-marelli122/main/ap-jKGRNgq9tquGJLZI7Vy3y0).
+Both eager variants met the condition for a compile-cache trial. The diagnostic
+`modal_bench.py::cache_main` warms a fresh offline container, stages only FX cache
+entries and generated Python (no native binaries or Triton cache), and copies that
+payload from a read-only snapshot into `/scratch` in another fresh offline container.
+It reports cache hits and checks that the copied payload and observed scratch usage
+fit 8 GB; this is not a rehearsal of the judge's tmpfs quota.
+
+| DROID variant | Cold / replay warmup (s) | Cache copy (s) | Payload (MB) | Replay scratch (MB) | FX graph hits / misses on replay |
+|---|---:|---:|---:|---:|---:|
+| BF16 | 211.34 / 194.21 | 41.13 | 10.53 | 388.08 | 97 / 0 |
+| FP8r | 242.10 / 207.09 | 26.61 | 14.11 | 393.54 | 97 / 0 |
+
+Including the snapshot copy, BF16 was 24.00 s slower and FP8r was only 8.40 s
+faster than their respective cold warmups. Both replays reported zero Hub calls
+with networking blocked. Do not rely on this cache for a material startup
+improvement. The [BF16 cache app](https://modal.com/apps/matteo-marelli122/main/ap-qTy60RkOYEIxCXGZ1ZYsrg)
+cost $0.61626; the [FP8r cache app](https://modal.com/apps/matteo-marelli122/main/ap-Zw1vEfEirIMShqKYAs3Xl7)
+cost $0.80586 including a preempted worker. Follow-up benchmark total: $1.71.
+
 ## Observation and action adapter
 
 - Feed current `wrist`, `left`, `right` RGB at 640×360 to `images.wrist`, `images.left`,
@@ -146,7 +186,7 @@ combined). No GPU training or weight re-upload.
   before executing FLUX deltas. The latency benchmark does not execute actions, so
   protective-stop counts are not applicable.
 
-## Proposed pilot for Mohamad's approval
+## Organiser-only pilot and proposed full run
 
 **Start from DROID BF16, not base BF16 or FP8r.** B200 BF16 returned finite robot actions;
 its compiled 16-return p95 was 405 ms, with a 31.0 s p95 projection over 75 calls.
@@ -156,7 +196,8 @@ DROID supplies a trained action stream to transfer, even though its embodiment-s
 projections must be replaced. The stock prepared inference backend and its memory/timing
 are not assurances for the new geometry. FP8r is serving-only here.
 
-**Data gate.** Pair `w3joe/reality-check-dataset` at `v3.0` with B20 expert episodes
+**Data gate.** The organiser-only pilot uses only `w3joe/reality-check-dataset` at
+`v3.0` with at most 25 updates. For the separately approved full run, pair it with B20 expert episodes
 regenerated on practice pack `a4979fcf`, pinned by dataset commit. Only verified successful
 episodes enter training. For B20 require the engine's `done` result; for organiser takes
 without an outcome field, verify completion from the trajectory, otherwise exclude it.
@@ -193,11 +234,24 @@ training uses one forward over the complete 33-frame video window; memory, decod
 checkpoint recomputation and training kernels are different. With 15 min for setup,
 decode slack and checkpointing, budget ~64 min / **~$7.60** at $7.1404/h
 (B200 $6.25, eight CPUs $0.0473 each, 64 GiB $0.008/GiB-h). A 25-update pilot
-is ~18 min / ~$2.15 with the same allowance. The two-hour per-job timeout caps
-listed compute at ~$14.29 per run, excluding storage and image build. Before approving
+is ~18 min / ~$2.15 with the same allowance. The pilot has a 1,400-second timeout
+(~$2.78 listed compute); the full run's two-hour timeout caps listed compute at ~$14.29,
+excluding storage and image build. Before approving
 400 updates, use measured pilot steps and peak VRAM; stop if the extrapolation exceeds
 two hours, loss is non-finite or shows no learning, or VRAM has less than 10% headroom.
 Do not reserve 8×H100 unless a later sharded run is demonstrably needed and re-costed.
+
+**Pilot outcome.** Both B200 attempts used only organiser v3.0 episodes 0–3, selected
+using the published conversion provenance and sampled success labels. Neither
+reached an optimizer update. The [first attempt](https://modal.com/apps/matteo-marelli122/main/ap-sQ2Wy9d3i4oNJfKR4UPTpl)
+failed in NATTEN because Q/K were FP32 and V was BF16. Disabling autocast for the
+frozen VAE got the [second attempt](https://modal.com/apps/matteo-marelli122/main/ap-iHkfloJ8sAHkLZq8YCCfWm)
+past that error; the full-window VAE's FlexAttention mask construction then tried
+to allocate **1,180.97 GiB** on the 178.36 GiB B200, including with encoder compilation
+enabled. The v13 image ships no native NATTEN kernels (pack KSI-030). The two apps cost
+`$0.15569` and `$0.21576`. No loss trend, saved checkpoint or eager checkpoint result
+exists. Fix the training-side video encoding before a further run; the offline
+single-frame serving benchmark is not evidence that full-window training fits.
 
 **Rollout go/no-go.** On pack `a4979fcf`, run paired scripted vs hybrid policies on
 at least ten seeds per task per profile across public, held-out task compositions
