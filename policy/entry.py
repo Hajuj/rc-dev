@@ -125,9 +125,11 @@ def _missing_instructed_part(instruction: str, scene: SceneEstimate) -> bool:
         return True
 
     kits = [part.kit for part in scene.parts if part.kit is not None]
+    by_kind: collections.Counter[Any] = collections.Counter()
     by_task_kind: collections.Counter[Any] = collections.Counter()
     by_kind_metric: collections.Counter[tuple[Any, int]] = collections.Counter()
     for kit in kits:
+        by_kind[kit.kind] += 1
         if kit.task_part:
             by_task_kind[kit.kind] += 1
         by_kind_metric[(kit.kind, kit.metric)] += 1
@@ -138,7 +140,8 @@ def _missing_instructed_part(instruction: str, scene: SceneEstimate) -> bool:
             for kit in kits
         )
 
-    required_kind: collections.Counter[Any] = collections.Counter()
+    required_total: collections.Counter[Any] = collections.Counter()
+    required_task: collections.Counter[Any] = collections.Counter()
     for step in program.steps:
         part_ref = step.part
         if not part_ref.pronoun and part_ref.kind is not None:
@@ -150,18 +153,24 @@ def _missing_instructed_part(instruction: str, scene: SceneEstimate) -> bool:
                 return True
             if (part_ref.plural or part_ref.size or part_ref.near) and by_task_kind[part_ref.kind] < 2:
                 return True
+            required_total[part_ref.kind] += 1
             if part_ref.metric is None and part_ref.length_mm is None:
-                required_kind[part_ref.kind] += 1
+                required_task[part_ref.kind] += 1
         on_ref = step.on
         if on_ref is not None and not on_ref.pronoun and on_ref.kind is not None:
             if on_ref.metric is not None and by_kind_metric[(on_ref.kind, on_ref.metric)] == 0:
                 return True
             if on_ref.length_mm is not None and not _has_length(on_ref.kind, on_ref.length_mm):
                 return True
-            if on_ref.metric is None and on_ref.length_mm is None and required_kind[on_ref.kind] < 1:
-                required_kind[on_ref.kind] = 1
+            if required_total[on_ref.kind] < 1:
+                required_total[on_ref.kind] = 1
+            if on_ref.metric is None and on_ref.length_mm is None and required_task[on_ref.kind] < 1:
+                required_task[on_ref.kind] = 1
 
-    return any(by_task_kind[kind] < count for kind, count in required_kind.items())
+    return (
+        any(by_kind[kind] < count for kind, count in required_total.items())
+        or any(by_task_kind[kind] < count for kind, count in required_task.items())
+    )
 
 
 def decode_jpeg(payload: Any) -> Any:
