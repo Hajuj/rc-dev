@@ -88,8 +88,8 @@ def normalise(text: str) -> str:
     t = re.sub(r"\bm\s*(\d+)\s*(?:x|by)\s*(\d+)\b", r"m\1x\2", t)
     t = re.sub(r"\bm\s+(\d+)\b", r"m\1", t)
     t = re.sub(r"(\d+(?:\.\d+)?)\s*-?\s*(?:mm|millimet(?:re|er)s?)\b", r"\1mm", t)
-    t = re.sub(r"\bwith (?:a |the )?(greater|larger|shorter|smaller|lesser) distance\b",
-               lambda m: "farther" if m[1] in C.MAX_WORDS else "nearer", t)
+    t = re.sub(r"\bwith (?:a |the )?(greater|larger|shorter|smaller|lesser) distance (?:to|from)\b",
+               lambda m: "farther from" if m[1] in C.MAX_WORDS else "nearer to", t)
     t = _POSSESSIVE_SEAT.sub(lambda m: f"{_POSS}{m.group(1)} its ", t)
     t = re.sub(r"\b(\w+)'s\b", r"\1", t)
     t = t.replace("'", "")

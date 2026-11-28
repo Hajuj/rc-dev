@@ -343,3 +343,4 @@
 {"text":"With the bolt upright in the tray, place the washer over the largest hole.","scene":{"bolt":["bolt_m30x100",0.75,-0.13],"washer":["washer_m33",0.53,-0.34]},"expected":[["washer","bore_m30","",""]],"ordered":false}
 {"text":"Don't move the nut until after you place the bolt.","scene":{"nut":["nut_m24",0.75,-0.13],"bolt":["bolt_m24x70",0.53,-0.34]},"expected":[["bolt","bore_m24","",""],["nut","hex_m24","",""]],"ordered":true}
 {"text":"With the bolt upright, fit the washer over the shank.","scene":{"bolt":["bolt_m30x100",0.75,-0.13],"washer":["washer_m33",0.53,-0.34]},"expected":[["washer","","bolt",""]],"ordered":false}
+{"text":"Bring the nut with the greater distance to the robot into the tray.","scene":{"closer":["nut_m24",0.53,-0.13],"farther":["nut_m36",0.75,-0.34]},"expected":[["farther","tray","",""]],"ordered":false}
