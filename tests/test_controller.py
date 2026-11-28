@@ -87,3 +87,20 @@ def test_controller_actions_are_valid(kin: Kinematics, engine_path) -> None:
     for action in actions:
         (values, _gripper), = validate_action(action)
         assert max(abs(v) for v in values) <= MAX_JOINT_STEP_RAD
+
+
+@pytest.mark.parametrize("size", [24, 30, 36])
+@pytest.mark.parametrize(("seed", "start"), [(0, "on_edge"), (2, "flat")])
+def test_expert_seats_nut_in_hex_pocket(kin: Kinematics, engine_path, size: int, seed: int, start: str) -> None:
+    from rc_engine.packs import load_packs
+    from rc_engine.tasks import builtin_catalog
+
+    from policy.controller import Controller
+    from tools.expert.expert import run_episode
+
+    catalog = builtin_catalog()
+    load_packs(PACK.parent / "tools" / "tasks_extra", catalog)
+    result = run_episode(f"ex_nut_m{size}_to_pocket", seed, Controller(kin), make_env=catalog.make)
+    assert result.starts == {"nut": start}
+    assert result.success, result
+    assert (result.clamped_steps, result.tcp_scaled_steps, result.elbow_scaled_steps) == (0, 0, 0)

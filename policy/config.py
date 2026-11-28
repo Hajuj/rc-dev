@@ -29,6 +29,18 @@ class ControllerParams:
     max_grasp_retries: int = 2
     # Release: part bottom this far above the tray floor
     release_clearance_m: float = 0.015
+    # Nut pocket
+    nut_cart_speed_mps: float = 0.20
+    nut_max_joint_step_rad: float = 0.035
+    nut_pick_fraction: float = 0.30       # grip this fraction of nut thickness above its centre
+    nut_release_below_rim_m: float = 0.003
+    nut_flatten_angle_rad: float = 1.40
+    nut_flatten_release_height_m: float = 0.080  # keeps the sideways wrist off the table
+    nut_pose_settle_steps: int = 18
+    nut_flatten_settle_steps: int = 45
+    nut_verify_height_m: float = 0.003
+    nut_verify_centre_slack_m: float = 0.001
+    nut_verify_tilt_rad: float = 0.175
 
 
 DEFAULT_PARAMS = ControllerParams()
