@@ -25,8 +25,8 @@ from . import config as C
 @dataclass(frozen=True)
 class SeatOccupancy:
     seat_id: str
-    filled: float      # fraction of visible seat samples that look like grey PLA
-    visible: float     # fraction of seat samples that land inside the image
+    filled: float      # grey PLA fraction of the supporting band, or upper bound for ruling out occupancy
+    visible: float     # in-frame fraction of the supporting band, or lower bound for ruling out occupancy
     part_id: str = ""    # kit id when different from the seat's default part
 
 
@@ -101,10 +101,11 @@ def _pocket_score(mask: np.ndarray, camera: Camera, fixture: FixtureEstimate,
         samples = _annulus_samples_local(seat, nut.metric, nut.across_flats, seat.floor_z + nut.height)
         filled, visible = _sample_score(mask, camera, fixture, samples)
         scores.append((filled, visible, nut.part_id))
-    filled, visible, part_id = max(scores, key=lambda s: (s[1] >= C.GOAL_MIN_VISIBLE, s[0], s[1]))
-    if visible < C.GOAL_MIN_VISIBLE or filled < C.GOAL_FILLED_MIN or part_id == seat.part_id:
-        part_id = ""
-    return filled, visible, part_id
+    supported = [score for score in scores if score[0] >= C.GOAL_FILLED_MIN and score[1] >= C.GOAL_MIN_VISIBLE]
+    if supported:
+        filled, visible, part_id = max(supported, key=lambda score: score[0])
+        return filled, visible, part_id if part_id != seat.part_id else ""
+    return max(score[0] for score in scores), min(score[1] for score in scores), ""
 
 
 def goal_occupancy(goal_bgr: np.ndarray, camera: Camera, fixture: FixtureEstimate) -> GoalDiff:

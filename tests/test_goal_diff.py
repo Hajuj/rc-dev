@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -42,6 +43,14 @@ def _circle(seat_id: str, r_mm: float, n: int = 6) -> np.ndarray:
     cx, cy = SEATS[seat_id].xy
     k = np.arange(n) * 2 * math.pi / n
     return np.column_stack([cx + r_mm * np.cos(k), cy + r_mm * np.sin(k)]) / 1000.0
+
+
+def _draw_nut(image: np.ndarray, fixture: FixtureEstimate, cam: Camera, seat_id: str, part_id: str) -> None:
+    seat = SEATS[seat_id]
+    nut = KIT[part_id]
+    z = (seat.floor_z + nut.height) / 1000.0
+    cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, nut.across_flats / math.sqrt(3)), z)], PART_BGR)
+    cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, nut.metric / 2, 48), z)], POCKET_BGR)
 
 
 def render(fixture: FixtureEstimate, cam: Camera, filled: set[str]) -> np.ndarray:
@@ -92,16 +101,36 @@ def test_seated_nut_is_detected_despite_its_open_centre(seat_id: str, part_id: s
     fixture = POSES[1]
     cam = camera_over(fixture)
     image = render(fixture, cam, set())
-    seat = SEATS[seat_id]
-    nut = KIT[part_id]
-    z = (seat.floor_z + nut.height) / 1000.0
-    cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, nut.across_flats / math.sqrt(3)), z)], PART_BGR)
-    cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, nut.metric / 2, 48), z)], POCKET_BGR)
+    _draw_nut(image, fixture, cam, seat_id, part_id)
     diff = goal_occupancy(image, cam, fixture)
     assert diff.filled_seats() == {seat_id}
     nut_track = PartEstimate("nut", part_id, (0.8, -0.3, -0.18), IDENTITY)
     scene = SceneEstimate(fixture, (nut_track,))
     assert reconcile(TaskSpec(()), diff, scene).placements == (Placement("nut", seat_id, SeatKind.HEX_POCKET),)
+
+
+def test_clipped_nut_rim_does_not_mark_bound_pocket_empty() -> None:
+    fixture = POSES[0]
+    cam = replace(camera_over(fixture), width=64, position=np.array([0.614865, -0.06835, 0.528]))
+    image = render(fixture, cam, set())
+    _draw_nut(image, fixture, cam, "hex_m30", "nut_m30")
+    _draw_nut(image, fixture, cam, "hex_m36", "nut_m36")
+    diff = goal_occupancy(image, cam, fixture)
+    assert "hex_m30" not in diff.empty_seats()
+    assert diff.filled_seats() == {"hex_m36"}
+    scene = SceneEstimate(fixture, (PartEstimate("nut", "nut_m30", (0.8, -0.3, -0.18), IDENTITY),))
+    spec = TaskSpec((Placement("nut", "hex_m30", SeatKind.HEX_POCKET),))
+    assert reconcile(spec, diff, scene).placements == spec.placements
+
+
+def test_equally_supported_rings_prefer_the_larger_nut() -> None:
+    fixture = POSES[0]
+    cam = replace(camera_over(fixture), width=64, position=np.array([0.547472, -0.06835, 0.528]))
+    diff = goal_occupancy(render(fixture, cam, {"hex_m36"}), cam, fixture)
+    assert diff.filled_seats() == {"hex_m36"}
+    assert diff.seats["hex_m36"].visible < 1.0
+    scene = SceneEstimate(fixture, (PartEstimate("nut", "nut_m36", (0.8, -0.3, -0.18), IDENTITY),))
+    assert reconcile(TaskSpec(()), diff, scene).placements == (Placement("nut", "hex_m36", SeatKind.HEX_POCKET),)
 
 
 def test_open_washer_counts_as_filled_and_reconciles_without_adding_a_bolt() -> None:
