@@ -236,8 +236,13 @@ def test_fixture_disagreement_waits_for_safe_relook(
     monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=lambda *_: next(estimates)))
     monkeypatch.setattr("policy.perception.fixture.bright_top_face", lambda wrist: wrist[..., 0])
     detected = []
-    monkeypatch.setattr("policy.perception.parts.detect_parts",
-                        lambda *_, **views: detected.append(views["fixture"]) or [])
+    part = PartEstimate("side", "nut_m30", (0.6, 0.03, TABLE_Z_M), (1., 0., 0., 0.))
+
+    def detect(*_, **views):
+        detected.append(views["fixture"])
+        return [part]
+
+    monkeypatch.setattr("policy.perception.parts.detect_parts", detect)
 
     def look(ep, xy, height):
         ep.look_actions.append(joint_delta([0.01, 0, 0, 0, 0, 0], 1.0))
@@ -248,9 +253,11 @@ def test_fixture_disagreement_waits_for_safe_relook(
     assert not is_hold(policy.act(obs))
     assert policy.episode.fixture_looks == 1
     assert policy.episode.scene is None and policy.episode.spec is None
+    assert not policy.episode.coarse_parts
     assert is_hold(policy.act(dict(obs, step=1)))
     assert_well_formed(policy.act(dict(obs, step=max(FIXTURE_RETRY_STEPS, 1 + LOOK_SETTLE_STEPS))))
     assert policy.episode.scene.fixture == learned
+    assert policy.episode.scene.parts == (part,)
     assert detected == [None, learned]
 
 

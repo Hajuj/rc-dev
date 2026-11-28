@@ -401,11 +401,12 @@ class TeamPolicy(Policy):
                     raise
                 except Exception as exc:  # noqa: BLE001
                     _log(f"part detection failed: {exc!r}")
-            ep.coarse_parts = parts
         if fixture is None:
             with self._act_stage(ep, "recover"):
                 self._recover_fixture(ep, wrist, camera)
             return
+        if not ep.coarse_parts:
+            ep.coarse_parts = parts
         ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=step)
 
     def _recover_fixture(self, ep: EpisodeContext, wrist: Any, camera: Any) -> None:
