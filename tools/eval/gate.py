@@ -58,6 +58,7 @@ class Arm:
     name: str  # "candidate" or "baseline"
     commit: str  # full sha
     revision: str  # model repo revision (full or prefix)
+    image: str = "scripted"
 
 
 @dataclass(frozen=True)
@@ -176,7 +177,8 @@ def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int
     and profile, its tasks and seeds cover the requested ones, and at most MAX_CACHED_MISSING of those episodes are
     missing (an infra error lost a shard). The comparison only pairs episodes both arms have."""
     config, meta = payload.get("config", {}), payload.get("meta", {})
-    if not str(meta.get("weights", "")).endswith("@" + arm.revision[:7]):
+    if (meta.get("image", "scripted") != arm.image
+            or not str(meta.get("weights", "")).endswith("@" + arm.revision[:7])):
         return False
     if not set(tasks) <= set(config.get("tasks", [])) or not set(seeds) <= set(config.get("seeds", [])):
         return False
@@ -208,7 +210,8 @@ def cached_run(arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack:
 
 
 def launch(arm: Arm, profile: str, label: str, args: argparse.Namespace, log: Path) -> subprocess.Popen[bytes]:
-    env = {**os.environ, "RC_EVAL_COMMIT": arm.commit, "RC_EVAL_MAX_CONTAINERS": str(args.per_arm_gpus)}
+    env = {**os.environ, "RC_EVAL_COMMIT": arm.commit, "RC_EVAL_MAX_CONTAINERS": str(args.per_arm_gpus),
+           "RC_EVAL_IMAGE": arm.image}
     cmd = ["modal", "run", "-m", "tools.eval.modal_eval", "--revision", arm.revision, "--weights-repo",
            args.weights_repo, "--tasks", args.tasks, "--seeds", args.seeds, "--profile", profile,
            "--pairs", str(args.pairs), "--shard-size", str(args.shard_size), "--label", label]
