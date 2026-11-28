@@ -41,10 +41,7 @@ def test_classifies_offset_washer_by_metric_diameter(camera: Camera, part_id: st
     np.testing.assert_allclose(estimate.position, [*xy, TABLE_Z_M + part.height / 2000], atol=0.002)
 
 
-def test_finds_bolt_body_origin_and_head_direction(camera: Camera) -> None:
-    image = _blank()
-    origin = np.array([0.107, -0.247, TABLE_Z_M + 0.018])
-    angle = 0.63
+def _draw_lying_bolt(image: np.ndarray, camera: Camera, origin: np.ndarray, angle: float) -> np.ndarray:
     direction = np.array([np.cos(angle), np.sin(angle), 0])
     across = np.array([-np.sin(angle), np.cos(angle), 0])
     up = np.array([0, 0, 1])
@@ -55,6 +52,13 @@ def test_finds_bolt_body_origin_and_head_direction(camera: Camera) -> None:
         turn = np.linspace(0, 2 * np.pi, count, endpoint=False)
         ring = width * (np.cos(turn)[:, None] * across + np.sin(turn)[:, None] * up)
         _fill(image, camera, origin + np.vstack((ring + left * direction, ring + right * direction)), color)
+    return direction
+
+
+def test_finds_bolt_body_origin_and_head_direction(camera: Camera) -> None:
+    image = _blank()
+    origin = np.array([0.107, -0.247, TABLE_Z_M + 0.018])
+    direction = _draw_lying_bolt(image, camera, origin, 0.63)
     estimate = classify_part(image, camera, camera.position[:2])
     assert estimate.part_id == "bolt_m24x70"
     assert estimate.start_state == StartState.LYING
@@ -62,7 +66,8 @@ def test_finds_bolt_body_origin_and_head_direction(camera: Camera) -> None:
     assert quat_wxyz_to_matrix(estimate.orientation)[:, 0] @ direction > 0.99
 
 
-def test_distinguishes_small_hex_nut_from_round_washer(camera: Camera) -> None:
+@pytest.mark.parametrize("with_nearby_bolt", [False, True])
+def test_distinguishes_small_hex_nut_from_round_washer(camera: Camera, with_nearby_bolt: bool) -> None:
     image = _blank()
     xy = np.array([0.096, -0.245])
     nut = KIT["nut_m16"]
@@ -78,7 +83,11 @@ def test_distinguishes_small_hex_nut_from_round_washer(camera: Camera) -> None:
     angles = np.linspace(0, 2 * np.pi, 72, endpoint=False)
     hole = xy + 0.007 * np.column_stack((np.cos(angles), np.sin(angles)))
     _fill(image, camera, np.column_stack((hole, np.full(len(hole), top))), (52, 81, 102))
-    estimate = classify_part(image, camera, camera.position[:2])
+    prior = camera.position[:2]
+    if with_nearby_bolt:
+        _draw_lying_bolt(image, camera, np.array([0.124, -0.245, TABLE_Z_M + 0.018]), np.pi / 2)
+        prior = xy + np.array([0.013, 0])
+    estimate = classify_part(image, camera, prior)
     assert estimate.part_id == nut.part_id
     assert estimate.start_state == StartState.FLAT
     np.testing.assert_allclose(estimate.position, [*xy, TABLE_Z_M + nut.height / 2000], atol=0.002)

@@ -137,7 +137,7 @@ def _foreground(mask: np.ndarray, pixel: np.ndarray) -> tuple[np.ndarray, np.nda
     if not len(candidates):
         return None
     distance = np.linalg.norm(centres[candidates] + 0.5 - pixel, axis=1)
-    chosen = candidates[np.argmin(distance - 0.4 * np.sqrt(stats[candidates, cv2.CC_STAT_AREA]))]
+    chosen = candidates[np.argmin(distance)]
     target = (labels == chosen).astype(np.uint8)
     contours, _ = cv2.findContours(target, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     contour = max(contours, key=cv2.contourArea)
