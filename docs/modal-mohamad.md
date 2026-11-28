@@ -27,7 +27,8 @@ configured. If the variables are unset, behaviour is exactly as before.
 | `RC_MODAL_MAX_GPUS` | `40` |
 | `RC_PERSON` | `Devin` |
 
-Check before the first launch: `modal app list` should print `hajuj` app URLs (`modal.com/apps/hajuj/...`).
+Check before the first launch: `modal volume list` must show `rc-act` and `rc-goal-data` (they exist only in `hajuj`).
+Secrets apply to new sessions only: start fresh child sessions after the secrets are added.
 
 ## Concurrency: `RC_MODAL_MAX_GPUS`
 
