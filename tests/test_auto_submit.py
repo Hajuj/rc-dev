@@ -867,3 +867,48 @@ def test_live_commit_results_handles_concurrent_ledger_append_without_conflict(
     ).stdout.strip()
     assert status_out == ""
 
+
+def test_failed_push_preserves_local_results_and_unrelated_edits(tmp_path: Path) -> None:
+    import subprocess
+
+    remote_repo = tmp_path / "remote.git"
+    local_repo = tmp_path / "local"
+    subprocess.run(["git", "init", "--bare", str(remote_repo)], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-b", "main", str(local_repo)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.name", "Submitter"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.email", "sub@example.com"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "remote", "add", "origin", str(remote_repo)], check=True)
+    board, results = _make_workspace(local_repo)
+    other = local_repo / "notes.txt"
+    other.write_text("original\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(local_repo), "add", "BOARD.md", "docs/results.md", "notes.txt"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+    # Make the bare remote reject every push via a failing pre-receive hook, and edit an unrelated tracked file.
+    hook = remote_repo / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    other.write_text("edited during judging\n", encoding="utf-8")
+
+    row = "| Sat 14:55 | 0123456 | main@0123456 | bbbbbbb | judged | judged | 2/3 | 0.9 | 150 | 12 | 4.2 | 74.25 | id=303 |"
+    board_line = "- **Last submission:** Sat 14:55 scored (id #303): ok"
+
+    with pytest.raises(mod.AutoSubmitError) as exc_info:
+        mod.record_results_and_maybe_commit(
+            local_repo,
+            board,
+            results,
+            row,
+            board_line,
+            commit_results=True,
+            submission_id="303",
+            push=True,
+            max_push_attempts=2,
+        )
+
+    assert "committed locally" in str(exc_info.value)
+    assert "id=303" in results.read_text(encoding="utf-8")
+    assert "id #303" in board.read_text(encoding="utf-8")
+    assert other.read_text(encoding="utf-8") == "edited during judging\n"
+

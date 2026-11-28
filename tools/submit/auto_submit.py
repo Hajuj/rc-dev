@@ -1021,8 +1021,10 @@ def record_results_and_maybe_commit(
             if attempt == 0:
                 _git(repo_root, "merge", "--ff-only", "origin/main")
             else:
-                # Discard only our previous unpushed results commit and replay cleanly on latest origin/main.
-                _git(repo_root, "reset", "--hard", "origin/main")
+                # Undo only our own previous unpushed results commit without touching unrelated files.
+                _git(repo_root, "reset", "--soft", "HEAD~1")
+                _git(repo_root, "checkout", "HEAD", "--", *rel_paths)
+                _git(repo_root, "merge", "--ff-only", "origin/main")
 
         append_results_row(results_file, row)
         update_board_last_submission(board_file, board_line)
@@ -1034,11 +1036,9 @@ def record_results_and_maybe_commit(
         if _git(repo_root, "push", "origin", "HEAD:main", check=False).returncode == 0:
             return
 
-    # Leave the checkout clean on origin/main rather than stuck in a conflicted rebase.
-    _git(repo_root, "fetch", "--quiet", "origin", check=False)
-    _git(repo_root, "reset", "--hard", "origin/main", check=False)
     raise AutoSubmitError(
-        f"Could not push submission #{submission_id} results after {max_push_attempts} attempts due to concurrent pushes."
+        f"Submission #{submission_id} results were committed locally to BOARD.md and docs/results.md, "
+        f"but pushing to origin/main failed after {max_push_attempts} attempts."
     )
 
 
