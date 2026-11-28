@@ -27,8 +27,9 @@ class GoalReader:
         self.net, self.device = net, device
 
     @classmethod
-    def load(cls, weights_dir: str | Path, device: str | None = None) -> GoalReader | None:
-        """The reader from `<weights_dir>/goal_reader/`, or None when it is absent or unreadable."""
+    def load(cls, weights_dir: str | Path, device: str = "cpu") -> GoalReader | None:
+        """The reader from `<weights_dir>/goal_reader/`, or None when it is absent or unreadable.
+        CPU by default: it runs once per episode, and a CUDA context would add gigabytes to the judged peak memory."""
         try:
             import torch
             from safetensors.torch import load_file
@@ -37,7 +38,7 @@ class GoalReader:
             config = json.loads((folder / "config.json").read_text())
             net = build_net()
             net.load_state_dict(load_file(str(folder / config["weights"])))
-            target = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+            target = torch.device(device)
             return cls(net.to(target).eval(), target)
         except Exception as exc:  # noqa: BLE001 - a missing or broken model must never stop the policy
             print(f"[goal_reader] not loaded: {exc!r}", flush=True)
