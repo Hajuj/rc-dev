@@ -163,7 +163,14 @@ def test_holdout_rejects_shared_b23_seeds_even_when_episode_files_differ():
                                    "b23_files": ["episodes/nut__eval__1012.npz"]})
 
 
-def test_holdout_uses_each_checkpoints_saved_normalization_on_the_same_cache(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("checkpoint_steps", "requested_steps", "evaluated_steps"), [
+    ([25, 50], [25, 50], [25, 50]),
+    ([25, 50], [], [50]),
+    ([25], [], [25]),
+])
+def test_holdout_uses_each_checkpoints_saved_normalization_on_the_same_cache(
+    tmp_path, monkeypatch, checkpoint_steps, requested_steps, evaluated_steps,
+):
     revision = {"b23_revision": "d" * 40}
     training, holdout, run = [tmp_path / name for name in ("train", "holdout", "run")]
     for path in (training, holdout, run):
@@ -172,8 +179,9 @@ def test_holdout_uses_each_checkpoints_saved_normalization_on_the_same_cache(tmp
                                                      "stats": {"old": True}}))
     (holdout / "cache.json").write_text(json.dumps({"manifest": {**revision, "b23_split": "holdout"},
                                                    "b23_files": [], "windows": 1}))
-    expected = [{"state_normalization": {"q01": [step]}, "action_normalization": None} for step in (25, 50)]
-    for step, stats in zip((25, 50), expected, strict=True):
+    stats_by_step = {step: {"state_normalization": {"q01": [step]}, "action_normalization": None}
+                     for step in checkpoint_steps}
+    for step, stats in stats_by_step.items():
         path = run / f"step-{step:04d}"
         path.mkdir()
         (path / "run.json").write_text(json.dumps({"config": stats, "cache_id": "train"}))
@@ -204,9 +212,10 @@ def test_holdout_uses_each_checkpoints_saved_normalization_on_the_same_cache(tmp
     monkeypatch.setattr(modal_lora, "load_adapter", lambda *_: None)
     monkeypatch.setattr(modal_lora, "cached_window", load_window)
 
-    scores = modal_lora.evaluate_holdout(run, holdout, [25, 50], 42)
-    assert seen_stats == [score["normalization"] for score in scores] == expected
-    assert seen_windows == [holdout / "00000.safetensors"] * 2
+    scores = modal_lora.evaluate_holdout(run, holdout, requested_steps, 42)
+    assert [score["step"] for score in scores] == evaluated_steps
+    assert seen_stats == [score["normalization"] for score in scores] == [stats_by_step[s] for s in evaluated_steps]
+    assert seen_windows == [holdout / "00000.safetensors"] * len(evaluated_steps)
 
 
 def test_b23_maps_observed_joints_to_state_and_next_targets_to_actions():

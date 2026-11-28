@@ -640,7 +640,7 @@ def evaluate_holdout(run: Path, holdout: Path, steps: list[int], seed: int) -> l
         raise ValueError("evaluation requires a separate B23 holdout cache")
     policy, stats = None, None
     scores = []
-    for step in steps:
+    for step in steps or [latest_checkpoint_step(run)]:
         path = run / f"step-{step:04d}"
         saved = json.loads((path / "run.json").read_text())
         training = json.loads((LATENT_CACHE / saved["cache_id"] / "cache.json").read_text())
@@ -917,8 +917,8 @@ if modal is not None:
                 "memory_sampling_error": str(memory.error) if memory.error else None}
 
     @app.local_entrypoint()
-    def holdout_main(run_id: str, cache_id: str, steps: str = "25,100,200,300,400", seed: int = 42):
-        indices = [int(step) for step in steps.split(",")]
+    def holdout_main(run_id: str, cache_id: str, steps: str = "", seed: int = 42):
+        indices = [int(step) for step in steps.split(",")] if steps.strip() else []
         if (any(not re.fullmatch(r"[\w-]+", value) for value in (run_id, cache_id))
                 or not all(step >= 1 for step in indices)):
             raise ValueError("invalid run, holdout cache, or checkpoint step")
