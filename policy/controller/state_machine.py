@@ -99,6 +99,7 @@ class ControllerState:
     hold_grip: float = CLOSED                    # gripper command while the part is held (a thin washer: not shut)
     lay_spot: int = 0                            # which lay-down spot the next planning call tries
     tray_shift_m: float = 0.0                    # release offset along the tray's long side (nut held on edge)
+    bolt_tip_span_m: float | None = None         # grip centre to tip along the shank, as the lying bolt was gripped
 
 
 class Controller:
@@ -710,6 +711,10 @@ class Controller:
         opening = self._pregrasp_opening()
         raises = (0.0, p.bolt_pick_raise_m) if st.bolt_lay else (0.0,)
         shank = part.kit.shank_diameter * MM
+        axis = quat_to_matrix(part.orientation)[:, 0]
+        tip = np.asarray(part.position) + axis * bolt_axis_points(part.kit)["tip"]
+        st.bolt_tip_span_m = None if st.bolt_lay else abs(float((grasp.position[:2] - tip[:2]) @ axis[:2])
+                                                          / max(float(np.linalg.norm(axis[:2])), 1e-9))
         tilts = (0.0, p.bolt_pick_tilt_rad, -p.bolt_pick_tilt_rad)
         if st.empty_bolt_grasps:               # the first choice closed on nothing: start from the next ones
             shift = st.empty_bolt_grasps % len(tilts)
@@ -838,23 +843,26 @@ class Controller:
 
     def _lay_spots(self, scene: SceneEstimate, part: PartEstimate) -> list[np.ndarray]:
         """Where a standing bolt may be laid down, first choice first: beside the fixture on the bolt's own side,
-        then round the fixture to either side of that. With a long bolt and the fixture turned, the first spot
+        then round the fixture to either side of that, nearest the robot first. With a long bolt and the fixture turned, the first spot
         can leave no heading that clears the fixture, the table and the safety box at once. Spots on another
         part are left out."""
         p = self.params
         fixture_xy = np.asarray(scene.fixture.position[:2])
         relative = np.asarray(part.position[:2]) - fixture_xy
         outward = relative / max(np.linalg.norm(relative), p.bolt_lay_drop_m)
-        spots = [fixture_xy + outward * p.bolt_lay_clearance_m]
+        first = fixture_xy + outward * p.bolt_lay_clearance_m
         bearing = np.arctan2(outward[1], outward[0])
         others = [np.asarray(o.position[:2]) for o in scene.parts if o.track_id != part.track_id]
+        more = []
         for turn in range(1, p.bolt_lay_spot_turns + 1):
             for side in (1.0, -1.0):
                 angle = bearing + side * turn * p.bolt_lay_spot_step_rad
                 xy = fixture_xy + p.bolt_lay_clearance_m * np.array([np.cos(angle), np.sin(angle)])
                 if all(np.linalg.norm(xy - other) >= p.bolt_lay_part_gap_m for other in others):
-                    spots.append(xy)
-        return spots
+                    more.append(xy)
+        # The other spots nearest the robot first: the bolt has to be picked up again where it comes to rest,
+        # and far out that pick runs into the safety box (ho_bolt_m16_far_spawn).
+        return [first, *sorted(more, key=lambda xy: float(np.linalg.norm(xy)))]
 
     def _in_hand_offset(self, part: PartEstimate | None, target: np.ndarray) -> tuple[np.ndarray, float | None]:
         """Where the held part sits relative to the TCP now: xy offset in the TCP's heading frame, and for a nut
@@ -1076,8 +1084,14 @@ class Controller:
         lowest_pad = min(0.0, p.fingertip_below_tcp_m * r[2, 2]) - p.pad_half_width_m * abs(r[2, 0])
         mouth_z = TABLE_Z_M + FIXTURE_TOP_Z * MM
         available_depth = tcp.position[2] + correction[2] - mouth_z + lowest_pad - p.pad_fixture_margin_m
-        depth = min(p.bolt_max_insert_depth_m, available_depth)
-        if depth < p.bolt_insert_min_depth_m:
+        span = self.state.bolt_tip_span_m
+        # A short grip span is seated less deep by what it lacks: the gripper then stands at every depth
+        # tried exactly as high over the fixture as with a full span.
+        short = max(0.0, p.bolt_upright_min_tip_span_m - span) if (
+            p.bolt_short_span_shallow_insert and span is not None) else 0.0
+        min_depth = max(p.bolt_insert_floor_depth_m, p.bolt_insert_min_depth_m - short)
+        depth = min(p.bolt_max_insert_depth_m - short, available_depth)
+        if depth < min_depth:
             raise PlanningError("insufficient pad clearance for bolt insertion")
         above_mouth = tcp.position + np.array([correction[0], correction[1], 0.0])
         path = cartesian_line(self.kin, target, Pose(above_mouth, r), p.cart_speed_mps,
@@ -1098,9 +1112,9 @@ class Controller:
                 self._check_bolt_path(scene, path + descent, CLOSED)
                 self._check_bolt_path(scene, [descent[-1], *retreat], OPEN)
             except PlanningError:
-                if depth <= p.bolt_insert_min_depth_m:
+                if depth <= min_depth:
                     raise
-                depth = max(p.bolt_insert_min_depth_m, depth - p.bolt_insert_depth_step_m)
+                depth = max(min_depth, depth - p.bolt_insert_depth_step_m)
                 continue
             break
         return insert, path + descent, retreat

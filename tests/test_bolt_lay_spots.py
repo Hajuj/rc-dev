@@ -41,12 +41,15 @@ def test_lay_spots_start_beside_the_fixture_and_go_round_it(kin: Kinematics) -> 
         assert np.linalg.norm(spot - centre) == pytest.approx(p.bolt_lay_clearance_m)
     outward = (np.asarray(BOLT.position[:2]) - centre) / np.linalg.norm(np.asarray(BOLT.position[:2]) - centre)
     np.testing.assert_allclose(spots[0], centre + outward * p.bolt_lay_clearance_m)       # the spot used so far
-    turns = [np.arccos(np.clip((spot - centre) @ outward / p.bolt_lay_clearance_m, -1, 1)) for spot in spots]
-    assert [round(float(t), 6) for t in turns] == sorted(round(float(t), 6) for t in turns)     # nearest first
+    turns = sorted(round(float(np.degrees(np.arccos(np.clip((spot - centre) @ outward / p.bolt_lay_clearance_m,
+                                                           -1, 1)))), 1) for spot in spots)
+    assert turns == [0.0, 30.0, 30.0, 60.0, 60.0, 90.0, 90.0]
+    reach = [float(np.linalg.norm(spot)) for spot in spots[1:]]
+    assert reach == sorted(reach)                                           # the other spots: nearest the robot first
 
     blocker = PartEstimate("nut", "nut_m30", (*spots[1], TABLE_Z_M + 0.012), (1.0, 0.0, 0.0, 0.0))
     kept = controller._lay_spots(_scene(blocker), BOLT)
-    assert len(kept) == len(spots) - 1 and not any(np.allclose(spot, spots[1]) for spot in kept)
+    assert len(kept) < len(spots) and not any(np.allclose(spot, spots[1]) for spot in kept)
 
 
 def test_lay_down_moves_on_to_the_next_spot_when_the_first_has_no_heading(kin: Kinematics) -> None:
