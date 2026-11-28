@@ -214,7 +214,7 @@ def test_refused_laid_bolt_look_falls_back_to_normal_relook(
 
     def queue_look(episode, xy, *, bolt_relook=False):
         attempts.append((xy, bolt_relook))
-        if bolt_relook:
+        if xy == ctrl.bolt_regrasp_xy:
             return False
         episode.look_actions.append(action)
         return True
@@ -222,8 +222,8 @@ def test_refused_laid_bolt_look_falls_back_to_normal_relook(
     monkeypatch.setattr(policy, "_look_joints", lambda xy, *args, **kwargs: xy)
     monkeypatch.setattr(policy, "_queue_look", queue_look)
     assert policy._next_actions(ep, {}, 0) == [action]
-    assert attempts == [(ctrl.bolt_regrasp_xy, True), (old.position[:2], False)]
-    assert ep.look_purpose == PART_LOOK and ep.pick_key == policy._pick_key(ctrl)
+    assert attempts == [(ctrl.bolt_regrasp_xy, True), (old.position[:2], True)]
+    assert ep.look_purpose == PART_LOOK and ep.pick_key == policy._pick_key(ctrl) and ep.return_from_bolt_look
 
     decoy = PartDetection(old.kit_id, "lying", 0.9, old.position, 0.5, (300, 100))
     monkeypatch.setattr(policy, "_camera", lambda obs: object())
@@ -233,6 +233,46 @@ def test_refused_laid_bolt_look_falls_back_to_normal_relook(
     monkeypatch.setattr(policy, "scene_reader", reader)
     assert not policy._after_look(ep, {})
     assert ep.scene is scene
+
+
+def test_same_pose_fallback_respects_laid_bolt_clearance(policy: ScenePolicy,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    import numpy as np
+
+    from policy.common.types import Placement, TaskSpec
+    from policy.controller.motion import PlanningError
+    from policy.controller.state_machine import Controller, Phase
+    from policy.learned.scene_policy import Episode
+    from policy.learned.scene_reader import scene_estimate
+
+    fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
+    old = PartDetection("bolt_m24x70", "on_head", 0.9, (0.58, -0.25, TABLE_Z_M), 0.0, (300, 100))
+    ctrl = Controller(policy.kin)
+    ep = Episode("blocked-bolt-look", controller=ctrl, stage="run", scene=scene_estimate(fixture, [old]),
+                 spec=TaskSpec((Placement("part0", "bore_m24"),)), pick_key=policy._pick_key(ctrl))
+    ctrl.state.bolt_laid_xy = old.position[:2]
+    ctrl.state.phase = Phase.PREGRASP
+    ctrl.state.retries += 1
+    goal_q = np.asarray(policy.state.target).copy()
+    goal_q[-1] += 0.01
+    blocked_paths = []
+
+    def fixture_obstructs(scene, path, opening):
+        blocked_paths.append(path)
+        raise PlanningError("blocked fixture approach")
+
+    monkeypatch.setattr(ctrl, "_check_bolt_path", fixture_obstructs)
+    monkeypatch.setattr(policy, "_look_joints", lambda *args, **kwargs: goal_q)
+    monkeypatch.setattr(policy.kin, "table_clearance", lambda q: (1.0, None))
+    monkeypatch.setattr(policy.kin, "safety_box_margin", lambda q: 1.0)
+    monkeypatch.setattr(policy, "_lagging", lambda *args: False)
+    monkeypatch.setattr(policy, "_plan", lambda *args: [])
+
+    assert policy._next_actions(ep, {}, 0) == []
+    assert len(blocked_paths) == 2
+    np.testing.assert_allclose(blocked_paths[0], blocked_paths[1])
+    np.testing.assert_allclose(blocked_paths[1][-1], goal_q)
+    assert not ep.look_actions and ep.return_q is None
 
 
 @pytest.mark.parametrize("tracked_id, decoy_id", [

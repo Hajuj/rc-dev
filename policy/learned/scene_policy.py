@@ -469,8 +469,10 @@ class ScenePolicy(Policy):
         if part is None:
             return False
         goal_q = self._look_joints(part.position[:2], RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
-        if not self._queue_look(ep, goal_q):
+        bolt_relook = ep.controller.bolt_regrasp_xy is not None
+        if not self._queue_look(ep, goal_q, bolt_relook=bolt_relook):
             return False
+        ep.return_from_bolt_look = bolt_relook
         ep.look_purpose, ep.relook_track = PART_LOOK, part.track_id
         ep.relooks += 1
         return True
