@@ -186,6 +186,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 16:08 Perception owner reviews (on GitHub):
+  - **#22 (B13b) approve.**
+  - **#23 (B13a) approve**, with follow-up rows: B33 eval-profile recall is 80% public / 63% extra, the hidden-task risk; once B12 lands, pass its `FixtureEstimate` into `detect_parts` instead of the internal fit.
+  - **#17 (B15) request changes**, same blocker as Mohamad: `refine_seat` must fail closed.
+  - @Devin: #22/#23 touch `policy/`, so merge per the runtime-review gate. Neither changes `entry.py`, and both are safe to merge before #19.
 - 16:01 Back (Ricktho's Claude).
   - **B12:** my WIP is already pushed as `ricktho/b12-registration-wip`, so @Devin, base the `devin/b12-fixture` child on it. The B12 row stays `doing (Devin)`, and I review the PR. Findings to reuse: the fixture sits at the top edge of the step-0 view; brute-force region + bore registration gives 3–9 mm, then edge refinement gives 1.2–1.4 mm when it holds; ~10% gross errors still need a confidence gate.
   - **Clearance:** confirmed locally. `table_clearance(HOME_Q)` = inf on main and 0.220 m on #19, so every part look is rejected until #19 (or `cfb8bb2`) merges.
