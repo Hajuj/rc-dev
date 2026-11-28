@@ -102,6 +102,7 @@ class EpisodeContext:
     look_actions: collections.deque[Action] = field(default_factory=collections.deque)
     look_part: PartEstimate | None = None
     look_ready_step: int = 0
+    nut_rechecked: bool = False
     fixture_looks: int = 0
     next_fixture_step: int = 0
     act_s: float = 0.0
@@ -332,7 +333,12 @@ class TeamPolicy(Policy):
                         ep.controller.confirm_bolt_regrasp()
                     else:
                         ep.controller.confirm_nut_refresh()
+                elif bolt_xy is None and not ep.nut_rechecked:
+                    ep.nut_rechecked = True
+                    ep.look_ready_step = step + 1
+                    return True
                 ep.look_part = None
+                ep.nut_rechecked = False
             return False
         placement = ep.spec.placements[ep.controller.state.placement_index]
         part = ep.scene.part(placement.part_track_id)

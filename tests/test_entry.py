@@ -581,7 +581,7 @@ def test_laid_bolt_refresh_requires_a_matching_lying_part(
         assert ep.scene.part("bolt") == initial
 
 
-@pytest.mark.parametrize("classified", ["flat", "on_edge", "missing"])
+@pytest.mark.parametrize("classified", ["flat", "on_edge", "missing", "rechecked"])
 def test_toppled_nut_refresh_replaces_stale_pose(
     policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch, classified: str,
 ) -> None:
@@ -598,10 +598,18 @@ def test_toppled_nut_refresh_replaces_stale_pose(
     assert not policy._survey_moved_part(ep, obs, 0)
     assert ep.look_part.position[:2] == xy
     state = StartState.ON_EDGE if classified == "on_edge" else StartState.FLAT
-    fresh = PartEstimate("", "" if classified == "missing" else initial.part_id, (*xy, TABLE_Z_M),
-                         initial.orientation, state)
-    monkeypatch.setattr("policy.perception.parts_classify.classify_part", lambda *_: fresh)
-    assert not policy._survey_moved_part(ep, obs, 1)
+    fresh = PartEstimate("", initial.part_id, (*xy, TABLE_Z_M), initial.orientation, state)
+    missing = PartEstimate("", "", (*xy, TABLE_Z_M), initial.orientation, state)
+    results = iter((missing, fresh) if classified == "rechecked" else
+                   (missing, missing) if classified == "missing" else (fresh,))
+    monkeypatch.setattr("policy.perception.parts_classify.classify_part", lambda *_: next(results))
+    if classified in {"missing", "rechecked"}:
+        assert policy._survey_moved_part(ep, obs, 1)
+        assert controller.nut_refresh_xy == xy and ep.look_part.position[:2] == xy
+        monkeypatch.setattr(policy, "_queue_look", lambda *_: pytest.fail("must recheck without another move"))
+        assert not policy._survey_moved_part(ep, dict(obs, step=2), 2)
+    else:
+        assert not policy._survey_moved_part(ep, obs, 1)
     if classified == "missing":
         assert ep.scene.part("nut") == initial
         assert controller.nut_refresh_xy == xy
