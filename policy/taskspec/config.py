@@ -12,13 +12,14 @@ KIND_WORDS: dict[str, PartKind] = {
 PLURAL_KIND_WORDS = frozenset({"bolts", "screws", "nuts", "washers"})
 # Nouns that name "a part" without its kind ("the smaller one", "the other part").
 GENERIC_PART_WORDS = frozenset({"part", "parts", "piece", "pieces", "fastener", "fasteners", "one", "item"})
-PRONOUNS = frozenset({"it", "them", "this", "that"})
+PRONOUNS = frozenset({"it", "them"})
 
 # Seat nouns.
 TRAY_WORDS = frozenset({"tray", "bin", "box", "dish"})
 HOLE_WORDS = frozenset({"hole", "holes", "bore", "bores", "opening", "openings"})
-POCKET_WORDS = frozenset({"pocket", "pockets", "socket", "sockets", "recess", "recesses", "cavity", "cutout", "slot"})
-HEX_WORDS = frozenset({"hex", "hexagonal", "hexagon", "six-sided"})
+POCKET_WORDS = frozenset({"pocket", "pockets", "socket", "sockets", "recess", "recesses", "cavity", "cutout"})
+GENERIC_SEAT_WORDS = frozenset({"seats", "spot", "spots", "places", "positions", "home", "homes", "receptacle"})
+HEX_WORDS =frozenset({"hex", "hexagonal", "hexagon", "six-sided"})
 
 # Size selectors (comparative or superlative; the scene decides which part they pick).
 MIN_WORDS = frozenset({
