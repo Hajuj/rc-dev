@@ -33,6 +33,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+try:  # tools/run_meta.py (per-workspace GPU cap) may not be on this commit yet
+    from tools.run_meta import max_gpus
+except ImportError:
+    def max_gpus(default: int) -> int:
+        return default
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ARENA = REPO_ROOT / "arena"
 CANDIDATES = ARENA / "candidates"
@@ -63,6 +69,9 @@ SPLITS = ("public", "proxy", "wider")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
 ACT_BUDGET_S = 60.0  # the judge's cumulative /act seconds per repetition (EngineExchange dashboard, BOARD 16:10)
+MEMORY_LIMIT_GIB: float | None = None  # combined CPU+GPU cap: not on the dashboard yet (EE #93 ran 64.2 GiB fine)
+MEMORY_MARGIN = 0.85
+FAILURE_P = 0.05  # policy-failure excess over banked must be this significant to fail the gate
 ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
 CI_LEVEL = 0.95
@@ -354,7 +363,16 @@ def merged_on_main(name: str, branch: str) -> str:
         merged = in_tmp("rev-parse", "HEAD").stdout.strip()
     finally:
         git("worktree", "remove", "--force", str(tmp), check=False)
-    git("push", "--quiet", "origin", f"{merged}:refs/heads/arena/{name}")
+    # arena/<name> is a scoring branch the arena owns: re-registering moves it (never main). Other sessions' syncs
+    # can hold ref locks for a moment, so retry.
+    for _ in range(3):
+        out = subprocess.run(["git", "push", "--quiet", "--force", "origin", f"{merged}:refs/heads/arena/{name}"],
+                             cwd=REPO_ROOT, capture_output=True, text=True)
+        if out.returncode == 0:
+            break
+        time.sleep(5)
+    else:
+        raise SystemExit(f"[arena] could not push arena/{name}: {out.stderr.strip()[-300:]}")
     return merged
 
 
@@ -575,15 +593,33 @@ def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
         "act_budget": {"status": "PASS" if m["act_s_max_rep"] <= ACT_GATE_S else "FAIL",
                        "detail": f"max {m['act_s_max_rep']:.1f} s /act per rep (gate {ACT_GATE_S:.0f} s, judge "
                                  f"{ACT_BUDGET_S:.0f} s); worst-episode p95 {m['act_p95_ms']} ms"},
-        "policy_failures": {"status": "PASS" if m.get("policy_failures", 0) <= base.get("policy_failures", 0)
-                            else "FAIL", "detail": f"{m.get('policy_failures', 0)} reps ended by policy timeout/crash/"
-                                                   f"error/budget (banked {base.get('policy_failures', 0)})"},
+        "policy_failures": policy_failure_check(m, base),
         "complete": {"status": "PASS" if result.get("complete") else "FAIL",
                      "detail": f"{m['n']} of {result['expected']} episodes"},
     }
     if stops:
         out["stops"]["detail"] += " (WARN: any stop is a stop on the real arm)"
     return out
+
+
+def fisher_greater(a: int, n1: int, b: int, n2: int) -> float:
+    """One-sided Fisher exact p-value that the first rate (a/n1) is above the second (b/n2)."""
+    total, k = n1 + n2, a + b
+    if n1 <= 0 or n2 <= 0:
+        return 1.0
+    denom = math.comb(total, k)
+    return sum(math.comb(n1, x) * math.comb(n2, k - x) for x in range(a, min(n1, k) + 1)) / denom
+
+
+def policy_failure_check(m: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
+    """Reps ended by a policy timeout/crash/error/budget. The serving path stalls in ~1% of reps even for the starter
+    (3 ms acts; EE #38/#93 too), so only an excess that is significant (one-sided Fisher p < 0.05) fails."""
+    a, n1 = m.get("policy_failures", 0), m.get("n", 0)
+    b, n2 = base.get("policy_failures", 0), base.get("n", 0)
+    p = fisher_greater(a, n1, b, n2) if a > b and n2 else 1.0
+    status = "FAIL" if p < FAILURE_P else ("WARN" if a > b else "PASS")
+    return {"status": status, "detail": f"{a}/{n1} reps ended by policy timeout/crash/error/budget (banked {b}/{n2}; "
+                                         f"excess p={p:.2f}, fails at p<{FAILURE_P})"}
 
 
 def judged_image_check(cand: Candidate, sha: str, run_if_missing: bool = True) -> dict[str, Any]:
@@ -839,7 +875,7 @@ def main(argv: list[str] | None = None) -> int:
                      help="score the branch merged onto origin/main (pushed as arena/<name>): what would be submitted")
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
-    ev.add_argument("--gpus", type=int, default=20)
+    ev.add_argument("--gpus", type=int, default=max_gpus(20))
     gt = sub.add_parser("gate")
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
@@ -855,7 +891,7 @@ def main(argv: list[str] | None = None) -> int:
     bk.add_argument("--official", type=float, default=None)
     bk.add_argument("--id", default="")
     cy = sub.add_parser("cycle")
-    cy.add_argument("--gpus", type=int, default=20)
+    cy.add_argument("--gpus", type=int, default=max_gpus(20))
     args = ap.parse_args(argv)
 
     if args.cmd == "list":

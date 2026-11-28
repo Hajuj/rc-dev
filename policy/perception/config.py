@@ -19,30 +19,64 @@ WRIST_XYAXES_IN_MOUNT: tuple[float, ...] = (-1.0, 0.0, 0.0, 0.0, 0.92388, 0.3826
 # Side cameras (Gemini 336 on tripods): nominal poses in base_link (pack assets/cell/cell.json).
 # Each episode jitters them by up to ±1.5 cm / ±1.5° (more in judged eval reps), so they are coarse only.
 SIDE_FOVY_DEG: float = 54.9
+SIDE_CAMERA_POSES: dict[str, tuple[tuple[float, float, float], tuple[float, ...]]] = {
+    "left": (
+        (1.0258, 0.3027, 0.0043),
+        (-0.57209, 0.82018, -0.00376, -0.09034, -0.05846, 0.99419),
+    ),
+    "right": (
+        (1.1212, -0.1976, 0.3731),
+        (0.43279, 0.90074, -0.03695, -0.59615, 0.3167, 0.73777),
+    ),
+}
 
-# Fixture top face height above the tabletop (fixture_v3.json block height; kit.FIXTURE_TOP_Z in mm).
+# Fixture v3 geometry (pack assets/fixture/fixture_v3.json, fixture-local metres).
 FIXTURE_TOP_ABOVE_TABLE_M: float = 0.115
+FIXTURE_BLOCK_X_M: tuple[float, float] = (-0.026, 0.125)
+FIXTURE_BLOCK_Y_M: tuple[float, float] = (-0.115, 0.115)
+FIXTURE_TRAY_X_M: tuple[float, float] = (-0.125, -0.026)
+FIXTURE_TRAY_Y_M: tuple[float, float] = (-0.115, 0.115)
+FIXTURE_TRAY_WALL_Z_M: float = 0.022
 
-# Cyan segmentation (OpenCV HSV: H in 0..180). Fixture rgba (0.27, 0.79, 0.95) is H ≈ 98; shade varies ±6%.
+# Cyan segmentation (OpenCV HSV: H in 0..180). Fixture rgba (0.27, 0.79, 0.95) is H ≈ 98; shade varies ±10%
+# and arm shadows drop V to ~60-160 while preserving hue and saturation.
 CYAN_HUE_MIN: int = 85
 CYAN_HUE_MAX: int = 110
 CYAN_SAT_MIN: int = 90
-CYAN_VAL_MIN: int = 60
+CYAN_VAL_MIN: int = 45
 
-# A bore opening seen from the home wrist pose spans ~10–25 px across; smaller holes are noise.
-BORE_MIN_AREA_PX: float = 12.0
-# Bore holes are solid blobs (area / convex-hull area near 1); hex-pocket outlines are thin rings (< 0.65).
-BORE_MIN_SOLIDITY: float = 0.8
-# Candidate holes considered when matching the three bores (spurious dark blobs can add a few).
-BORE_MAX_CANDIDATES: int = 6
-# A bore fit worse than this RMS (metres) is rejected (wrong holes or bad segmentation).
-FIT_RMS_REJECT_M: float = 0.006
-# Fixed-radius rim fit: Gauss-Newton iterations, and the fewest near-side points before using the whole rim.
-RIM_FIT_ITERATIONS: int = 20
-RIM_MIN_POINTS: int = 6
-# Each bore has an 8 mm mouth chamfer; its shading moves the visible near-side rim towards the camera.
-# Measured offset (towards the camera, metres) from the home wrist view, sim seeds 24-35 x 2 tasks x 4 rooms
-# (std 0.3 / 0.3 / 0.9 mm for m30 / m24 / m16). Valid for top-down views ~0.5 m away; re-check on real images.
+# 3-D silhouette registration + local-contrast bore verification (B12).
+FIXTURE_MIN_AREA_PX: float = 300.0
+FIXTURE_BORDER_MARGIN_PX: int = 3
+FIXTURE_MIN_BOUNDARY_PTS: int = 30
+FIXTURE_MAX_BOUNDARY_PTS: int = 48
+FIXTURE_SNAP_BOUNDARY_PTS: int = 16
+FIXTURE_SNAP_ITERATIONS: int = 2
+FIXTURE_COARSE_YAW_STEP_DEG: int = 15
+FIXTURE_COARSE_HALF_M: float = 0.08
+FIXTURE_SIDE_COARSE_HALF_M: float = 0.12
+FIXTURE_COARSE_GRID_N: int = 5
+FIXTURE_STAGE2_HALF_M: float = 0.04
+FIXTURE_CENTROID_Z_M: float = 0.065
+FIXTURE_MIN_IN_VIEW_SAMPLES: int = 16
+FIXTURE_OUTSIDE_PENALTY: float = 0.85
+FIXTURE_GN_ITERATIONS: int = 6
+FIXTURE_GN_HUBER_PX: float = 2.0
+FIXTURE_GN_DAMPING: float = 1e-3
+FIXTURE_GN_MAX_STEP_M: float = 0.025
+FIXTURE_GN_MAX_STEP_RAD: float = 0.20
+FIXTURE_INLIER_PX: float = 2.0
+FIXTURE_EARLY_EXIT_IOU: float = 0.94
+FIXTURE_EARLY_EXIT_INLIER: float = 0.90
+FIXTURE_BORE_CONTRAST_MIN: float = 25.0
+FIXTURE_BORE_RING_PAD_PX: int = 6
+FIXTURE_MIN_CONFIDENCE: float = 0.35
+FIXTURE_IOU_FLOOR: float = 0.80
+FIXTURE_INLIER_FLOOR: float = 0.50
+# Side views have ±1.5-5 cm camera jitter, so their fallback confidence stays below 0.5 (never confidently wrong).
+FIXTURE_SIDE_MAX_CONFIDENCE: float = 0.45
+
+# Legacy bore-rim constants kept for compatibility with existing callers/tests.
 BORE_RIM_BIAS_TOWARDS_CAMERA_M: dict[str, float] = {"bore_m16": 0.0041, "bore_m24": 0.0037, "bore_m30": 0.0012}
 
 # Step-0 part detection (B13a). Grey PLA (0.60, 0.61, 0.62) ±4% (up to ±8% in eval) under 4000-7500 K light.
