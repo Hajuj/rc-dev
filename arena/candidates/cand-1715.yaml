@@ -1,7 +1,7 @@
 name: cand-1715
 owner: Devin
 branch: arena/cand-1715
-sha: d0dc1a4f9a1cc4b044abecdb0a915b3aee2daf29
+sha: 806baca27aec07360b1f5698856c8a09af77e0a0
 weights_repo: JobSeekers/rc-policy-weights
 revision: a67a2c5dee192e70beb93ebf559ee45835dc0eab
 entrypoint: policy.entry:TeamPolicy
