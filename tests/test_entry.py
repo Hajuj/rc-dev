@@ -495,6 +495,49 @@ def test_close_looks_rebind_to_classified_track(
     assert policy.episode.spec.placements[0].part_track_id == "p1"
 
 
+def test_pocket_grasp_waits_for_a_fresh_camera_pose(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.common.types import Placement, SceneEstimate, TaskSpec
+    from policy.entry_config import LOOK_SETTLE_STEPS
+    from policy.safety import joint_delta
+
+    old = PartEstimate("p0", "nut_m30", (0.6, -0.3, TABLE_Z_M), (0.5, 0.5, 0.5, 0.5), StartState.ON_EDGE)
+    landing_xy = (0.64, -0.3)
+    flat = PartEstimate("", old.part_id, (*landing_xy, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0), StartState.FLAT)
+    obs = sample_obs(10, "pocket-refresh")
+    policy._start_or_continue(obs)
+    ep = policy.episode
+    ep.scene = SceneEstimate(detected_fixture, (old,))
+    ep.spec = TaskSpec((Placement(old.track_id, "hex_m30"),))
+    ep.controller.state.pocket_refresh = (ep.scene.step, landing_xy)
+    seen = []
+
+    def look(context, xy, height):
+        assert xy == landing_xy
+        context.look_actions.append(joint_delta([0.01, 0, 0, 0, 0, 0], 1.0))
+        return True
+
+    def classify(wrist, camera, xy):
+        assert xy == landing_xy
+        return flat
+
+    def plan(context, gripper):
+        seen.append(context.scene.part(old.track_id))
+        return []
+
+    monkeypatch.setattr(policy, "_queue_look", look)
+    monkeypatch.setattr("policy.perception.parts_classify.classify_part", classify)
+    monkeypatch.setattr(policy, "_plan", plan)
+    assert not is_hold(policy.act(obs))
+    assert is_hold(policy.act(dict(obs, step=11)))
+    assert not seen
+    fresh_step = 11 + LOOK_SETTLE_STEPS
+    assert is_hold(policy.act(dict(obs, step=fresh_step)))
+    assert ep.scene.step == fresh_step
+    assert len(seen) == 1 and seen[0].position == flat.position and seen[0].start_state == StartState.FLAT
+
+
 def test_fixture_recovery_retries_after_wrist_move(
     policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

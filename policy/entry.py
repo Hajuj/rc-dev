@@ -101,6 +101,7 @@ class EpisodeContext:
     inspected: set[str] = field(default_factory=set)
     look_actions: collections.deque[Action] = field(default_factory=collections.deque)
     look_part: PartEstimate | None = None
+    pocket_look_started: bool = False
     look_ready_step: int = 0
     fixture_looks: int = 0
     next_fixture_step: int = 0
@@ -291,13 +292,16 @@ class TeamPolicy(Policy):
             self._check_act_deadline()
             if ep.spec is None:
                 self._survey(ep, obs, step)
+            waiting_for_nut = self._refresh_pocket_nut(ep, obs, step)
             self._check_act_deadline()
             if ep.look_actions:
                 actions = [ep.look_actions.popleft() for _ in range(min(MAX_CHUNK, len(ep.look_actions)))]
                 if not ep.look_actions:
                     ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
-            else:
+            elif not waiting_for_nut:
                 actions = self._plan(ep, _observed_gripper(obs))[:MAX_CHUNK]
+            else:
+                actions = []
         except _ActBudgetExceeded:
             actions = []
         except Exception as exc:  # noqa: BLE001 - cache the fail-safe reply as well
@@ -521,6 +525,38 @@ class TeamPolicy(Policy):
         parts = tuple(replace(refined, track_id=p.track_id) if p.track_id == part.track_id else p
                       for p in ep.scene.parts)
         ep.scene = replace(ep.scene, parts=parts)
+
+    def _refresh_pocket_nut(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> bool:
+        xy = getattr(ep.controller, "pocket_refresh_xy", None)
+        if xy is None or ep.scene is None or ep.spec is None:
+            return False
+        if ep.look_actions or step < ep.look_ready_step:
+            return True
+        if not ep.pocket_look_started:
+            with self._act_stage(ep, "pocket_look"):
+                queued = self._queue_look(ep, xy, PART_LOOK_HEIGHT_M)
+            ep.pocket_look_started = True
+            if queued:
+                return True
+
+        placement = ep.spec.placements[ep.controller.state.placement_index]
+        part = ep.scene.part(placement.part_track_id)
+        from policy.perception.parts_classify import classify_part
+
+        with self._act_stage(ep, "pocket_classify"):
+            wrist, camera = self._wrist(obs)
+            if wrist is not None and part is not None:
+                for prior in (xy, part.position[:2]):
+                    refined = classify_part(wrist, camera, prior)
+                    if refined.part_id == part.part_id and math.dist(refined.position[:2], prior) <= LOOK_ASSOCIATION_M:
+                        parts = tuple(replace(refined, track_id=p.track_id) if p.track_id == part.track_id else p
+                                      for p in ep.scene.parts)
+                        ep.scene = replace(ep.scene, parts=parts, step=step)
+                        ep.pocket_look_started = False
+                        return False
+        ep.controller.abandon_pocket_refresh()
+        ep.pocket_look_started = False
+        return False
 
     def _bind(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> None:
         from policy.taskspec import parse

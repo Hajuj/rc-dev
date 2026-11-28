@@ -61,6 +61,7 @@ class ControllerState:
     release_yaw: float = 0.0
     nut_yaw_offset: float | None = None  # held nut's flat-normal yaw minus the TCP yaw
     topples: int = 0
+    pocket_refresh: tuple[int, tuple[float, float]] | None = None
     bore_retries: int = 0
     bore_retreat_scene_step: int = -1
     washer_tried_yaws: set[float] = field(default_factory=set)
@@ -83,6 +84,15 @@ class Controller:
     @property
     def done(self) -> bool:
         return self.state.phase == Phase.DONE and not self._queue
+
+    @property
+    def pocket_refresh_xy(self) -> tuple[float, float] | None:
+        pending = self.state.pocket_refresh
+        return pending[1] if pending is not None and not self._queue else None
+
+    def abandon_pocket_refresh(self) -> None:
+        self.state.notes.append("could not locate nut after toppling")
+        self._finish_placement()
 
     def plan(self, scene: SceneEstimate, spec: TaskSpec, target_q: tuple[float, ...], gripper: float,
              observed_gripper: float | None = None) -> list[dict[str, Any]]:
@@ -132,8 +142,14 @@ class Controller:
                 st.notes.append(f"skipped unsupported placement {placement.part_track_id} -> {placement.seat}")
                 self._finish_placement()
             elif st.phase == Phase.PREGRASP:
+                if st.pocket_refresh is not None:
+                    if scene.step <= st.pocket_refresh[0]:
+                        return
+                    st.pocket_refresh = None
                 if part.kit.kind == PartKind.NUT and classify_nut(quat_to_matrix(part.orientation)) == StartState.ON_EDGE:
-                    self._topple(part, target)
+                    landing_xy = self._topple(part, target)
+                    if not scene.privileged and placement.seat != "tray":
+                        st.pocket_refresh = (scene.step, landing_xy)
                 else:
                     grasp = washer_place.washer_grasp(part, scene.fixture, st.washer_tried_yaws) if washer_bore else None
                     self._pregrasp(part, placement, target, grasp)
@@ -195,7 +211,7 @@ class Controller:
         seat = SEATS.get(placement.seat)
         return seat is not None and seat.kind == SeatKind.HEX_POCKET and part.kit.kind == PartKind.NUT
 
-    def _topple(self, part: PartEstimate, target: np.ndarray) -> None:
+    def _topple(self, part: PartEstimate, target: np.ndarray) -> tuple[float, float]:
         """Push a nut standing on a flat over onto its face, then plan the grasp again from the new scene."""
         st, p = self.state, self.params
         st.topples += 1
@@ -223,7 +239,9 @@ class Controller:
             self._push(path, CLOSED)
             self._push(hold_for(path[-1], p.settle_steps), OPEN)
             st.phase = Phase.PREGRASP
-            return
+            pivot_to_centre = 0.5 * (part.kit.height + part.kit.across_flats) * MM
+            xy = part.position[:2] + pivot_to_centre * np.array([np.cos(yaw), np.sin(yaw)])
+            return float(xy[0]), float(xy[1])
         raise PlanningError(f"no reachable push for {part.track_id}")
 
     def _pregrasp(self, part: PartEstimate, placement: Placement, target: np.ndarray,
@@ -341,6 +359,7 @@ class Controller:
         st = self.state
         st.placement_index += 1
         st.retries = st.topples = st.bore_retries = 0
+        st.pocket_refresh = None
         st.washer_tried_yaws.clear()
         st.phase = Phase.PREGRASP
 
