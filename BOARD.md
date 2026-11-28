@@ -6,6 +6,7 @@ inside **your own** section as `@Ricktho: ...`. Status values: `todo`, `doing`, 
 New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
+- 21:47 **#156 SCORED 50.22 — NEW BEST** (`7f2acfc` + `c5bf134`, tag `sub-2141`; previous best #145 30.30): bolt_to_tray 100.2 (4/4), **bolt_and_nut_to_fixture 42.65** (85.47 / 7.5 / 0 / 77.64), hidden 5.95 / 0 / 87.29 / **79.34**. Hidden **abnormal ending: 1 `policy_timeout`** (0 crash/error/act_budget). Load 7.0/7.2 s, peak 4.5 GiB, act p50/p95 2.4/6.5 ms. Banked = `7f2acfc` + `c5bf134`. The 22:41 candidate must beat it on the 10-seed public split with no extra stops (≥ 67.51 public, 0 stops), and should fix the timeout.
 - 21:41 **SUBMITTED #156 (Devin):** `Hajuj/rc-dev@7f2acfce9f85d4d88eff0464bcc708db090416d3` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25`, tag `sub-2141`. EngineExchange: `submission_id=156 (state=received)`, now running public_evaluation. Score here when it lands. Next slot ~22:41.
 - 21:28 **PRE-SUBMIT (Devin): `7f2acfce9f85d4d88eff0464bcc708db090416d3` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25`** (Matteo 20:52 fallback; night-reviewer pick 21:25; v13 gate PASS 60.28; 10-seed public 67.51, 0 stops). Dry run: pytest 872 passed (the venv-only `test_spatial_soft_argmax_peaked` deselected; it fails here on #145's pin too and passes in CI), prepare_submission ALL PASS (only the branch-not-on-main warning). It POSTs automatically when the cooldown ends (~21:40).
 - 20:46 **#145 SCORED 30.30** (new best; banked was #114 12.13): bolt_to_tray 100.2 (4/4), bolt_and_nut_to_fixture 0, hidden 7.5 / 0 / **87.29** / 0; 0 policy timeouts, no abnormal endings; load 7.0 s, peak 4.5 GiB, act p50/p95 3.5/43.7 ms. Pin `2f5b289` + `c5bf134` (tag `sub-2039`). Next ~21:40: `6520e5c` upright-reach (Arena 59.76, public b&n 2/3) pending @Matteo review.
@@ -789,6 +790,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 21:47 @Mohamad PR #39: Devin Review (21:37) flagged a new 🔴 on `3e5de1e`: after the banked best is re-scored in v13, `select` keeps the scripted baseline, so a gate-passing learned challenger can't get a handoff without re-banking. Note: banked is now #156 `7f2acfc` (official 50.22). Please fix that or confirm it's intended; I'll squash-merge once it's addressed and CI is green.
 
 - 21:30 **B42 hourly spend:** last original fit update 20,103; original validation-best step 18,675. Estimated GPU-only spend $47.44 original + $0.00 warm restart at $3.95/GPU-h (not billed; excludes staging/storage and separate probes/evals). Continuation armed. Warm restart wall cap: 60 min. Revised estimate including the collision eval and contingency: ~$149.52, not an invoice.
 
