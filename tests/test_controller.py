@@ -68,6 +68,32 @@ def test_visual_carry_loss_discards_remaining_loaded_path(kin, monkeypatch, phas
     assert controller.state.phase is Phase.PREGRASP and controller.state.placement_index == 0
 
 
+def test_regrasp_descent_checks_fixture_before_queueing(kin, monkeypatch) -> None:
+    from policy.controller.grasp import GraspCandidate
+
+    controller = Controller(kin, visual_recovery=True)
+    target = np.asarray(HOME_Q, float)
+    collision = target + 0.01
+    part = PartEstimate("ring", "washer_m33", (0.52, -0.2, TABLE_Z_M + 0.01), (1, 0, 0, 0))
+    scene = SceneEstimate(FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0), (part,))
+    spec = TaskSpec((Placement("ring", "tray"),))
+    controller.state.phase = Phase.DESCEND
+    controller.state.retries = 1
+    controller.state.grasp = GraspCandidate(np.array([0.52, -0.2, TABLE_Z_M + 0.14]), (0.0,), 0.14)
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [collision])
+
+    def block_contact(observed_scene, path, grip):
+        assert observed_scene is scene and grip == 1.0
+        np.testing.assert_allclose(path, [target, collision])
+        raise PlanningError("fixture contact")
+
+    monkeypatch.setattr(controller, "_check_bolt_path", block_contact)
+    actions = controller.plan(scene, spec, tuple(target), 1.0)
+    assert all(a["values"] == [0.0] * 6 for a in actions)
+    assert controller.state.phase is Phase.PREGRASP and controller.state.retries == 2
+    assert "descend: fixture contact" in controller.state.notes
+
+
 def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
     start = kin.solve_ik(Pose(np.array([0.6, -0.3, -0.0]), down_rotation(0.3)), HOME_Q).q
     end = Pose(np.array([0.6, -0.3, -0.1]), down_rotation(0.3))

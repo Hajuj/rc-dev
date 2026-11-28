@@ -363,8 +363,11 @@ class ScenePolicy(Policy):
         if goal_q is None:
             return False
         start = np.asarray(self.state.target, float)
-        path = limit_flange_speed(self.kin, start, joint_move(start, goal_q, LOOK_JOINT_STEP_RAD),
-                                  FLANGE_SPEED_PLAN_MPS)
+        recovery_look = ep.controller is not None and (
+            ep.controller.drop_recovery_xy is not None or ep.controller.state.retries > 0)
+        speed = min(self.controller_params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS) if recovery_look else (
+            FLANGE_SPEED_PLAN_MPS)
+        path = limit_flange_speed(self.kin, start, joint_move(start, goal_q, LOOK_JOINT_STEP_RAD), speed)
         actions, previous = [], start
         for q in path:
             clearance, _ = self.kin.table_clearance(q)

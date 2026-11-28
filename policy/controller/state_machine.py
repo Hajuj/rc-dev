@@ -263,7 +263,8 @@ class Controller:
                 else:
                     settle = p.washer_settle_steps if washer or stacking == PartKind.BOLT else p.settle_before_grasp_steps
                     self._line(target, st.grasp.position, st.grasp_yaw, self._pregrasp_opening(), Phase.GRASP,
-                               settle=settle, speed=speed)
+                               settle=settle, speed=speed, clearance_scene=scene if self.visual_recovery and st.retries
+                               else None)
             elif st.phase == Phase.GRASP:
                 self._push(hold_for(target, p.grasp_wait_steps), CLOSED)
                 st.phase = Phase.LIFT
@@ -951,9 +952,11 @@ class Controller:
         return TABLE_Z_M + max(p.carry_height_m, FIXTURE_TOP_Z * MM + drop + clearance) + extra
 
     def _line(self, target: np.ndarray, position: np.ndarray, yaw: float, grip: float, then: Phase,
-              settle: int = 0, speed: float | None = None) -> None:
+              settle: int = 0, speed: float | None = None, clearance_scene: SceneEstimate | None = None) -> None:
         path = cartesian_line(self.kin, target, Pose(position, tcp_rotation(yaw)),
                               self.params.cart_speed_mps if speed is None else speed, self._joint_step())
+        if clearance_scene is not None:
+            self._check_bolt_path(clearance_scene, [target, *path], grip)
         self._push(path + hold_for(path[-1], settle), grip)
         self.state.phase = then
 
@@ -1000,7 +1003,7 @@ class Controller:
     def _push(self, path: list[np.ndarray], grip: float) -> None:
         """Queue a path, subdivided so the flange never exceeds the planning speed (safety box)."""
         start = self._queue[-1][0] if self._queue else self._plan_start
-        speed = min(self.params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS) if self.state.bolt_hole else (
-            FLANGE_SPEED_PLAN_MPS)
+        slow = self.state.bolt_hole or (self.visual_recovery and self.state.retries)
+        speed = min(self.params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS) if slow else FLANGE_SPEED_PLAN_MPS
         safe = limit_flange_speed(self.kin, start, list(path), speed)
         self._queue.extend((np.asarray(q, float), grip) for q in safe)
