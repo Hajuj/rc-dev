@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import asdict
+
 import cv2
 import numpy as np
 import pytest
@@ -10,6 +12,7 @@ from policy.common.types import FixtureEstimate, PartEstimate, StartState
 from policy.perception import config
 from policy.perception.camera import Camera, rotation_z
 from policy.perception.refine import refine_part, refine_seat
+from tools.train.perception.eval_refine import evaluate_row
 
 
 def _fill(image, camera, xy, z, offsets, colour):
@@ -89,6 +92,25 @@ def test_seat_refinement_rejects_view_without_a_rim():
 
     assert refine_seat(image, camera, "hex_m36", prior) is None
     assert refine_seat(image, camera, "tray", prior) is None
+
+
+def test_replay_drops_measurements_when_hex_fit_is_rejected():
+    seat_id = "hex_m36"
+    image, camera, centre, _, origin, yaw = _seat_view(seat_id)
+    _, jpeg = cv2.imencode(".jpg", np.full_like(image, 200))
+    row = {
+        "kind": "seat", "name": seat_id, "xy": centre.tolist(), "fovy": 61.1,
+        "camera_position": camera.position.tolist(), "camera_rotation": camera.rotation.tolist(),
+        "prior": asdict(FixtureEstimate((*origin, TABLE_Z_M), yaw)), "hex_yaw_rad": yaw,
+        "error_mm": 0.5, "confidence": 0.4, "refined_yaw_rad": yaw, "yaw_error_deg": 0.0,
+    }
+
+    replayed = evaluate_row(row, jpeg.tobytes())
+
+    assert replayed["error_mm"] is None
+    assert replayed["hex_yaw_rad"] == yaw
+    assert {"confidence", "refined_yaw_rad", "yaw_error_deg"}.isdisjoint(replayed)
+    assert row["confidence"] == 0.4
 
 
 def test_part_refinement_preserves_track_and_fits_washer_origin():

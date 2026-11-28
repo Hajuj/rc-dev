@@ -189,6 +189,9 @@ def _episode(env, kin: Kinematics, task: str, seed: int, profile: str, room: str
 
 
 def evaluate_row(row: dict, jpeg: bytes | None) -> dict:
+    # A replay starts from the capture metadata, even when its input was already scored.
+    measurements = {"error_mm", "latency_ms", "confidence", "refined_yaw_rad", "yaw_error_deg"}
+    row = {key: value for key, value in row.items() if key not in measurements}
     if jpeg is None:
         return row
     from policy.perception.refine import refine_part, refine_seat
@@ -205,7 +208,7 @@ def evaluate_row(row: dict, jpeg: bytes | None) -> dict:
     xy = None if result is None else result.position[:2]
     error = None if xy is None else 1000 * float(np.linalg.norm(np.asarray(xy) - row["xy"]))
     if row["kind"] == "seat" and result is not None:
-        row = {**row, "confidence": result.confidence}
+        row["confidence"] = result.confidence
         if result.yaw is not None:
             row["refined_yaw_rad"] = result.yaw
             if "hex_yaw_rad" in row:
