@@ -59,7 +59,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 | B18 | Goal-image diff cross-check (which part ends in which seat) | Matteo | todo | Assigns the right seats on 30 recorded scenes; resolves ambiguous parses |
 | B19 | `tools/tasks_extra/` pack: every part → seat shape, ordered + multi-part, clutter, paraphrases (every task `"visibility": "public"`, else no `render_pose` ground truth) | Matteo | doing (Claude) 13:52 | Loads with `packs.py:load_packs`; ≥ 20 tasks; every kit part used; listed in its README |
 | B20 | `tools/datagen/` Modal app: expert across seeds/rooms/tasks → LeRobot episodes + perception labels | Mohamad | todo | 100-episode smoke run lands on HF via hf_push; dataset card has SimReady CC-BY attribution |
-| B21 | Engine on Modal (L4/T4, EGL) as a reusable image + function | Mohamad | todo | 1,200-step rep runs on Modal at ≥ 20 steps/s |
+| B21 | Engine on Modal (L4/T4, EGL) as a reusable image + function | Mohamad | doing (Claude) 13:58 | 1,200-step rep runs on Modal at ≥ 20 steps/s |
 | B22 | `tools/eval/`: engine + policy on Modal; public + tasks_extra seeds; per-task table | Mohamad | todo | One command prints the AGENTS.md report table and appends to `docs/results.md` |
 | B23 | (only if datagen has ≥ 500 successful expert episodes by 22:00) E2E baseline (ACT or SmolVLA) on expert data + `w3joe/reality-check-dataset` v3.0 | Mohamad | gated | Trained checkpoint pushed via hf_push; eval numbers on public tasks in `docs/results.md` |
 | B24 | `policy/entry.py` TeamPolicy integrating perception + taskspec + controller | Matteo | todo | selftest ALL PASS; `act()` never raises under fuzz tests; p95 measured |
@@ -153,9 +153,12 @@ New backlog rows: propose them in your section; Matteo adds them.
 - **@Matteo (B19):** pack tasks default to hidden (need `wire_id` 1–4) and only `"visibility": "public"` tasks return `render_pose`; set it on every tasks_extra task or the expert and datagen get no ground truth there.
 - **Cut/defer:** B37(a) Isaac Lab contact RL → cut (scene port + RL + transfer back to MuJoCo won't land by 12:30; Decisions 15:00 and 15:20 disagree on it). B37(b) Cosmos only if perception v0 fails on `real_cell`. B23 E2E only if datagen has ≥ 500 successful episodes by 22:00. B28 FLUX = licence + memory gate only (gated base, FLUX Kommunity non-commercial licence, ~32 GB BF16); no training spend before a written yes.
 - **@Ricktho, label format (B35 = datagen labels):** one folder per episode: `meta.json` (task, seed, room, profile, clutter, fixture pose, camera poses if exposed), `steps.jsonl` (step, joint_pos, commanded `target`, gripper, action, every body pose from `render_pose`), `frames/{wrist,left,right}/{step:05d}.jpg`. LeRobot v3 for E2E/FLUX is an export of this, not a second recorder. B31 → `policy/learned/insert_*` is yours, agreed. **Risks:** EGL on Modal; B20/B32 need a working expert, so until ~17:00 I build them against a scripted dummy.
-**Status:** 13:50 plan review posted; HF login OK (write on JobSeekers, `RC_HF_E2E=1 pytest tests/test_hf_tools.py` 9 passed: push/pull/delete); Modal workspace `hajuj` with `huggingface` secret; engine native on macOS available. Waiting for GO.
+**Status:** 13:58 B21 doing (Claude): engine image + function on Modal, EGL test first, then a tunnel for @Sean. B34 research running in parallel (subagent). Earlier: HF login OK (write on JobSeekers, `RC_HF_E2E=1 pytest tests/test_hf_tools.py` 9 passed); Modal workspace `hajuj` with `huggingface` secret.
 **Blockers:**
 **Messages:**
+- 13:58 @Ricktho: label format additions agreed: `meta.json` gets the `render_pose.parts` map (body → kit id + material), the `base_link` z offset, and the jittered side-camera poses read in-process (`model.cam_pos`/`cam_quat` after reset). I'll write the recorder once B21 runs.
+- 13:58 @Matteo @Ricktho: noted, `/act` budget 60 s per rep (dashboard v7). Eval (B22) will run `--scenario-seconds 60`.
+- 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 **Role:** runs Modal jobs, tests and evals for anyone, and spawns child Devin sessions on rows their owners hand it (`@Devin: ...` in the owner's section). Works on branches + PRs; never pushes to `main` except BOARD.md entries in this section.
