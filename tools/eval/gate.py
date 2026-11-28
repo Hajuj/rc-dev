@@ -13,14 +13,17 @@ infra errors) is reused instead, so the last submission's arm is usually free af
 Verdict: the candidate passes when it is strictly better on (mean points, completion, mean Q on completions, fewer
 median steps on completions), compared in that order over the episodes both arms have, and has no more protective
 stops and no more reps over the real arm's force/momentum/power limits than the last submission (else FAIL: the best
-sim submission runs on the real arm). More than 5% of episodes
-missing from either arm (infra errors) makes the gate INCONCLUSIVE. Writes runs/<HHMM>-gate/report.md + gate.json.
+sim submission runs on the real arm), and no candidate rep reaches the 60 s `/act` budget. The report also gives the
+paired bootstrap 95% CI of the per-episode points difference (for promotion decisions on top of the gate). More than
+5% of episodes missing from either arm (infra errors) makes the gate INCONCLUSIVE. Writes runs/<HHMM>-gate/report.md
+and gate.json.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import random
 import statistics
 import subprocess
 import sys
@@ -37,6 +40,8 @@ MAX_CACHED_MISSING = 0.10  # per cached run: one lost shard (8 of ~150) must not
 POINTS_DECIMALS = 2  # the leaderboard rounds to 2 decimals; closer than that is a tie
 # The UR12e's default safety limits (pack docs/api.md `notes.safety_stop`): a peak over one would stop the real arm.
 SAFETY_PEAK_LIMITS = {"tcp_force_n": 150.0, "momentum_kg_m_s": 25.0, "power_w": 300.0}
+ACT_BUDGET_S = 60.0  # cumulative /act seconds per rep (dashboard Run rules v7; the pack says 90)
+BOOTSTRAP_RESAMPLES = 2000
 LAUNCH_GAP_S = 5.0  # several `modal run`s at once hit Modal's app-create rate limit (15:18 gate)
 GPU_BUDGET = 40  # GPUs at once on the hajuj workspace, shared by every arm the gate launches
 RATE_LIMITED = "rate limit exceeded"
@@ -63,6 +68,8 @@ class ArmMetrics:
     median_steps: float | None
     protective_stops: int = 0  # reps the simulator ended on the safety box / flange speed (pack a4979fcf+)
     over_safety_peaks: int = 0  # reps with a force/momentum/power peak over the real arm's limits
+    act_overruns: int = 0  # reps whose cumulative /act time reached the budget (or the runner ended them for it)
+    max_act_s: float = 0.0
 
     @property
     def rank(self) -> tuple[float, float, float, float]:
@@ -99,7 +106,21 @@ def arm_metrics(rows: list[dict[str, Any]]) -> ArmMetrics:
                       statistics.fmean(float(r.get("score") or 0.0) for r in rows) if rows else 0.0,
                       statistics.fmean(q) if q else None,
                       statistics.median(r["steps"] for r in done) if done else None,
-                      sum(map(stopped, rows)), sum(map(over_peaks, rows)))
+                      sum(map(stopped, rows)), sum(map(over_peaks, rows)), sum(map(over_budget, rows)),
+                      max((float(r.get("policy_seconds") or 0.0) for r in rows), default=0.0))
+
+
+def over_budget(row: dict[str, Any]) -> bool:
+    return row.get("end_reason") == "act_budget_exceeded" or float(row.get("policy_seconds") or 0.0) >= ACT_BUDGET_S
+
+
+def bootstrap_ci(diffs: list[float], resamples: int = BOOTSTRAP_RESAMPLES) -> tuple[float, float]:
+    """Paired bootstrap 95% CI of the mean per-episode points difference (fixed seed: reproducible reports)."""
+    if not diffs:
+        return 0.0, 0.0
+    rng = random.Random(0)
+    means = sorted(statistics.fmean(rng.choices(diffs, k=len(diffs))) for _ in range(resamples))
+    return means[int(0.025 * resamples)], means[int(0.975 * resamples) - 1]
 
 
 def compare(candidate: dict[Key, dict[str, Any]], baseline: dict[Key, dict[str, Any]],
@@ -119,11 +140,16 @@ def compare(candidate: dict[Key, dict[str, Any]], baseline: dict[Key, dict[str, 
         verdict = "FAIL"
         reason = (f"safety regression: protective stops {base.protective_stops} -> {cand.protective_stops}, "
                   f"reps over force/momentum/power limits {base.over_safety_peaks} -> {cand.over_safety_peaks}")
+    elif cand.act_overruns:
+        verdict, reason = "FAIL", f"/act budget: {cand.act_overruns} reps at or over {ACT_BUDGET_S:.0f} s"
     elif cand.rank > base.rank:
         verdict, reason = "PASS", "better on (mean points, completion, Q, steps) with no new safety stops"
     else:
         verdict, reason = "FAIL", "not better on (mean points, completion, Q, steps)"
+    diffs = [float(candidate[k].get("score") or 0.0) - float(baseline[k].get("score") or 0.0) for k in shared]
+    ci = bootstrap_ci(diffs)
     return {"verdict": verdict, "reason": reason, "episodes": len(shared), "expected": expected, "missing": missing,
+            "points_diff": statistics.fmean(diffs) if diffs else 0.0, "points_diff_ci95": list(ci),
             "candidate": asdict(cand), "baseline": asdict(base),
             "wins": len(wins), "losses": len(losses), "loss_examples": [list(k) for k in losses[:10]],
             "new_stops": len(new_stops), "new_stop_examples": [list(k) for k in new_stops[:10]]}
@@ -205,16 +231,19 @@ def newest_run(label: str) -> Path | None:
 def report_md(result: dict[str, Any], arms: dict[str, Arm], sources: dict[str, str], spec: str) -> str:
     lines = [f"# Gate {result['verdict']}", "", f"Reason: {result['reason']}.", "", spec, "",
              "| arm | commit | weights | N | completed | mean pts | mean Q | median steps | protective stops | "
-             "over safety peaks |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+             "over safety peaks | max /act s per rep |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for name in ("candidate", "baseline"):
         m, arm = result[name], arms[name]
         q = "–" if m["mean_q"] is None else f"{m['mean_q']:.2f}"
         steps = "–" if m["median_steps"] is None else f"{m['median_steps']:.0f}"
         lines.append(f"| {name} | {arm.commit[:8]} | {arm.revision[:8]} | {m['n']} | {m['completed']} "
                      f"({m['completion']:.0%}) | {m['mean_points']:.2f} | {q} | {steps} | {m['protective_stops']} | "
-                     f"{m['over_safety_peaks']} |")
-    lines += ["", f"Paired: candidate wins {result['wins']}, loses {result['losses']}, new protective stops "
+                     f"{m['over_safety_peaks']} | {m['max_act_s']:.1f} |")
+    lo, hi = result["points_diff_ci95"]
+    lines += ["", f"Points, candidate − baseline per episode: {result['points_diff']:+.2f} (paired bootstrap 95% CI "
+                  f"[{lo:+.2f}, {hi:+.2f}]).",
+              "", f"Paired: candidate wins {result['wins']}, loses {result['losses']}, new protective stops "
                   f"{result['new_stops']} (episodes compared {result['episodes']} of {result['expected']}, missing "
                   f"{result['missing']}).",
               "", "Runs: " + "; ".join(f"{k}: {v}" for k, v in sources.items())]

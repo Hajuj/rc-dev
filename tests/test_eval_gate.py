@@ -82,3 +82,19 @@ def test_new_protective_stops_fail_even_with_more_points() -> None:
     assert compare(keyed(forceful, "public"), base, expected=2)["verdict"] == "FAIL"
     fixed = compare(base, keyed(cand_rows, "public"), expected=2)  # fewer stops than the last submission
     assert fixed["verdict"] == "FAIL" and fixed["reason"].startswith("not better")
+
+
+def test_act_budget_overrun_fails_and_ci_is_reported() -> None:
+    from tools.eval.gate import bootstrap_ci
+
+    base = keyed(_rows([(False, 0.0, None, 1200), (False, 0.0, None, 1200)]), "public")
+    slow = _rows([(True, 80.0, 0.9, 300), (False, 5.0, None, 1200)])
+    slow[1]["policy_seconds"] = 61.0
+    result = compare(keyed(slow, "public"), base, expected=2)
+    assert result["verdict"] == "FAIL" and result["reason"].startswith("/act budget")
+    fast = _rows([(True, 80.0, 0.9, 300), (False, 5.0, None, 1200)])
+    ok = compare(keyed(fast, "public"), base, expected=2)
+    assert ok["verdict"] == "PASS" and ok["points_diff"] == 42.5
+    lo, hi = ok["points_diff_ci95"]
+    assert 5.0 <= lo <= hi <= 80.0
+    assert bootstrap_ci([0.0, 0.0, 0.0]) == (0.0, 0.0)
