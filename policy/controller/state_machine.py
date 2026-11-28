@@ -74,6 +74,7 @@ class ControllerState:
     bolt_reorient_retries: int = 0
     bolt_grasp_tcp: Pose | None = None
     bolt_laid_xy: tuple[float, float] | None = None
+    nut_toppled_xy: tuple[float, float] | None = None
 
 
 class Controller:
@@ -103,6 +104,15 @@ class Controller:
 
     def confirm_bolt_regrasp(self) -> None:
         self.state.bolt_laid_xy = None
+
+    @property
+    def nut_refresh_xy(self) -> tuple[float, float] | None:
+        if self.state.phase == Phase.PREGRASP and not self._queue:
+            return self.state.nut_toppled_xy
+        return None
+
+    def confirm_nut_refresh(self) -> None:
+        self.state.nut_toppled_xy = None
 
     def plan(self, scene: SceneEstimate, spec: TaskSpec, target_q: tuple[float, ...], gripper: float,
              observed_gripper: float | None = None) -> list[dict[str, Any]]:
@@ -142,6 +152,8 @@ class Controller:
                 st.placement_index += 1
                 st.phase, st.retries = Phase.PREGRASP, 0
             elif st.phase == Phase.PREGRASP:
+                if st.nut_toppled_xy is not None:
+                    raise PlanningError(f"no fresh pose after toppling {part.track_id}")
                 rot = quat_to_matrix(part.orientation)
                 if part.kit.kind == PartKind.NUT and classify_nut(rot) == StartState.ON_EDGE:
                     self._topple(scene, part, placement, target)
@@ -356,6 +368,8 @@ class Controller:
             self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
             self._push(path, CLOSED)
             self._push(hold_for(path[-1], p.settle_steps), OPEN)
+            if not scene.privileged:
+                st.nut_toppled_xy = tuple((start[:2] + end[:2]) / 2)
             st.phase = Phase.PREGRASP
             return
         raise PlanningError(f"no reachable push for {part.track_id}")
@@ -740,6 +754,7 @@ class Controller:
             st.notes.append("giving up on this placement")
             st.placement_index += 1
             st.retries = 0
+            st.nut_toppled_xy = None
         self._push(hold_for(target, self.params.release_wait_steps), OPEN)
         st.phase = Phase.PREGRASP
 

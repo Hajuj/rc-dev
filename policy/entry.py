@@ -276,7 +276,7 @@ class TeamPolicy(Policy):
             self._check_act_deadline()
             if ep.spec is None:
                 self._survey(ep, obs, step)
-            elif self._survey_laid_bolt(ep, obs, step):
+            elif self._survey_moved_part(ep, obs, step):
                 return state.commit(ep.episode_id, step, hold(state.gripper))
             self._check_act_deadline()
             if ep.look_actions:
@@ -298,15 +298,21 @@ class TeamPolicy(Policy):
             raw = {"type": "action_chunk", "actions": actions}
         return state.commit(ep.episode_id, step, raw)   # sanitized: a malformed plan becomes a hold
 
-    def _survey_laid_bolt(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> bool:
-        xy = getattr(ep.controller, "bolt_regrasp_xy", None)
+    def _survey_moved_part(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> bool:
+        bolt_xy = getattr(ep.controller, "bolt_regrasp_xy", None)
+        xy = bolt_xy if bolt_xy is not None else getattr(ep.controller, "nut_refresh_xy", None)
         if xy is None or ep.look_actions:
             return False
         if ep.look_part is not None:
             if step < ep.look_ready_step:
                 return True
             with self._act_stage(ep, "classify"):
-                self._classify(ep, obs, ep.look_part, regrasp=True)
+                expected = StartState.LYING if bolt_xy is not None else None
+                if self._classify(ep, obs, ep.look_part, moved=True, expected=expected):
+                    if bolt_xy is not None:
+                        ep.controller.confirm_bolt_regrasp()
+                    else:
+                        ep.controller.confirm_nut_refresh()
                 ep.look_part = None
             return False
         placement = ep.spec.placements[ep.controller.state.placement_index]
@@ -506,23 +512,22 @@ class TeamPolicy(Policy):
         return True
 
     def _classify(self, ep: EpisodeContext, obs: Mapping[str, Any], part: PartEstimate, *,
-                  regrasp: bool = False) -> None:
+                  moved: bool = False, expected: StartState | None = None) -> bool:
         from policy.perception.parts_classify import classify_part
 
         wrist, camera = self._wrist(obs)
         if wrist is None:
-            return
+            return False
         self._check_act_deadline()
         refined = classify_part(wrist, camera, part.position[:2])
         if refined.kit is None or math.dist(refined.position[:2], part.position[:2]) > LOOK_ASSOCIATION_M:
-            return
-        if regrasp and (refined.part_id != part.part_id or refined.start_state != StartState.LYING):
-            return
+            return False
+        if moved and (refined.part_id != part.part_id or (expected is not None and refined.start_state != expected)):
+            return False
         parts = tuple(replace(refined, track_id=p.track_id) if p.track_id == part.track_id else p
                       for p in ep.scene.parts)
         ep.scene = replace(ep.scene, parts=parts)
-        if regrasp:
-            ep.controller.confirm_bolt_regrasp()
+        return True
 
     def _bind(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> None:
         from policy.taskspec import parse

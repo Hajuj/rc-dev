@@ -535,26 +535,56 @@ def test_laid_bolt_refresh_requires_a_matching_lying_part(
                         TaskSpec((Placement("bolt", "bore_m16"),)))
     obs = sample_obs()
     monkeypatch.setattr(policy, "_queue_look", lambda *_: True)
-    assert not policy._survey_laid_bolt(ep, obs, 0)
+    assert not policy._survey_moved_part(ep, obs, 0)
     assert ep.look_part.position[:2] == xy
     ep.look_ready_step = 2
-    assert policy._survey_laid_bolt(ep, obs, 1)
+    assert policy._survey_moved_part(ep, obs, 1)
     if classified == "deferred":
         monkeypatch.setattr(policy, "_act_deadline", -math.inf)
         with pytest.raises(entry._ActBudgetExceeded):
-            policy._survey_laid_bolt(ep, obs, 2)
+            policy._survey_moved_part(ep, obs, 2)
         assert ep.look_part is not None and controller.bolt_regrasp_xy == xy
         monkeypatch.setattr(policy, "_act_deadline", math.inf)
     part_id = {"unknown": "", "wrong_size": "bolt_m24x70"}.get(classified, initial.part_id)
     lying = PartEstimate("", part_id, (*xy, TABLE_Z_M), initial.orientation, StartState.LYING)
     monkeypatch.setattr("policy.perception.parts_classify.classify_part", lambda *_: lying)
-    assert not policy._survey_laid_bolt(ep, obs, 2)
+    assert not policy._survey_moved_part(ep, obs, 2)
     if classified in {"match", "deferred"}:
         assert controller.bolt_regrasp_xy is None
         assert ep.scene.part("bolt").position[:2] == xy
     else:
         assert controller.bolt_regrasp_xy == xy
         assert ep.scene.part("bolt") == initial
+
+
+@pytest.mark.parametrize("classified", ["flat", "on_edge", "missing"])
+def test_toppled_nut_refresh_replaces_stale_pose(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch, classified: str,
+) -> None:
+    from policy.controller import Controller
+
+    controller = Controller(policy.kin)
+    xy = (0.50, -0.25)
+    controller.state.nut_toppled_xy = xy
+    initial = PartEstimate("nut", "nut_m30", (0.51, -0.27, TABLE_Z_M), (1., 0., 0., 0.), StartState.ON_EDGE)
+    ep = EpisodeContext("toppled-nut", controller, SceneEstimate(detected_fixture, (initial,)),
+                        TaskSpec((Placement("nut", "hex_m30"),)))
+    obs = sample_obs()
+    monkeypatch.setattr(policy, "_queue_look", lambda *_: True)
+    assert not policy._survey_moved_part(ep, obs, 0)
+    assert ep.look_part.position[:2] == xy
+    state = StartState.ON_EDGE if classified == "on_edge" else StartState.FLAT
+    fresh = PartEstimate("", "" if classified == "missing" else initial.part_id, (*xy, TABLE_Z_M),
+                         initial.orientation, state)
+    monkeypatch.setattr("policy.perception.parts_classify.classify_part", lambda *_: fresh)
+    assert not policy._survey_moved_part(ep, obs, 1)
+    if classified == "missing":
+        assert ep.scene.part("nut") == initial
+        assert controller.nut_refresh_xy == xy
+    else:
+        assert ep.scene.part("nut").position[:2] == xy
+        assert ep.scene.part("nut").start_state == state
+        assert controller.nut_refresh_xy is None
 
 
 def test_fixture_recovery_retries_after_wrist_move(
