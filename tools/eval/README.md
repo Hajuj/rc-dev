@@ -30,7 +30,8 @@ Runs every (arm, profile) as one `modal_eval` run at once (~$0.007 per episode: 
 = 186 episodes per arm, ~$1.3 per arm), reusing any earlier complete run with the same commit, weights, pack, tasks,
 seeds and profile (so the last submission's arm is usually free). PASS = strictly better on mean points, then
 completion, mean Q on completions, fewer median steps, **and** no more protective stops and no more reps over the real
-arm's force/momentum/power limits than the last submission (a safety regression is a FAIL whatever the points). Exit code 0 only on PASS. Report: `runs/<HHMM>-gate/report.md`.
+arm's force/momentum/power limits than the last submission (a safety regression is a FAIL whatever the points),
+and no candidate rep at the 60 s `/act` budget. The report adds the paired bootstrap 95% CI of the points difference. Exit code 0 only on PASS. Report: `runs/<HHMM>-gate/report.md`.
 `--dry-run` prints which arms are cached and which would launch (with the GPU split), without starting anything.
 
 ## Modal (the default for real numbers)
