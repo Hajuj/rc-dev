@@ -164,6 +164,8 @@ def test_multiview_fusion_recovers_side_only_part_and_deduplicates_shared_part()
         fixture=fixture,
     )
     assert len(dets) == 2
+    wrist_only = detect_parts(wrist_img, wcam)
+    assert [part.track_id for part in wrist_only] == [dets[0].track_id]
 
     det_pos = [np.array(d.position) for d in dets]
     err_shared_mm = min(float(np.linalg.norm(p[:2] - p_shared[:2])) * 1000.0 for p in det_pos)
