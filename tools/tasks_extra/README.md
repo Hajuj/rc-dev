@@ -49,6 +49,9 @@ python -m tools.tasks_extra.skill_matrix_report "$HOME/skill-matrix-tasks/_matri
 
 The report separates scored partial progress from missing episodes. In multi-step cells it reports whole-task
 completion and partial points; one episode can contribute to several cells. The overall row counts each task once.
+For rollouts saved before matrix identity was recorded, regenerate the manifest and pass
+`--legacy-identity GENERATOR_SEED` only if you know the original generator seed. The report labels those results
+unverified; the flag never overrides a recorded identity.
 
 ## Tasks (29; one JSON file per task, all `"visibility": "public"`, no `wire_id`)
 

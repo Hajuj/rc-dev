@@ -111,3 +111,19 @@ def test_subset_report_only_counts_scheduled_tasks():
     result["episodes"][0]["task"] = "unscheduled_same_cell"
     with pytest.raises(ValueError, match="unexpected or duplicate episode"):
         result_index(manifest, result, 31, "eval")
+
+
+def test_legacy_matrix_identity_requires_explicit_matching_seed():
+    manifest = {"pack": "a4979fcf42", "seed": 62001, "unsupported": {}, "tasks": {}}
+    manifest["matrix_identity"] = matrix_identity(manifest)
+    result = {"meta": {"pack": "a4979fcf", "commit": "code", "weights": "weights"},
+              "config": {"profile": "eval", "seeds": [31], "tasks": []}, "episodes": []}
+    with pytest.raises(ValueError, match="missing matrix identity"):
+        result_index(manifest, result, 31, "eval")
+    with pytest.raises(ValueError, match="legacy generator seed does not match"):
+        result_index(manifest, result, 31, "eval", legacy_identity=62002)
+    report = render(manifest, {"old": result}, 31, "eval", legacy_identity=62001)
+    assert "**Unverified legacy matrix identity:** old; generator seed 62001 asserted" in report
+    result["matrix_identity"] = {**manifest["matrix_identity"], "manifest_sha256": "different"}
+    with pytest.raises(ValueError, match="result matrix identity does not match"):
+        result_index(manifest, result, 31, "eval", legacy_identity=62001)
