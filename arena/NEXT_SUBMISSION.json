@@ -1,38 +1,34 @@
 {
- "at": "Sat 21:52",
+ "at": "Sat 22:04",
  "suite_version": 2,
+ "image": "v13-learned",
+ "banked_image": "v13-learned",
+ "cross_image": false,
  "banked": {
-  "name": "cand-1715",
-  "sha": "806baca27aec07360b1f5698856c8a09af77e0a0",
+  "name": "sub-2141",
+  "sha": "7f2acfce9f85d4d88eff0464bcc708db090416d3",
   "weights_repo": "JobSeekers/rc-policy-weights",
-  "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab"
+  "revision": "c5bf1347983bb2f64cca7b5d9370902bb5440f25"
  },
- "candidate": "main-6042943",
- "sha": "60429439e29f5937302995886222ad5ba7ae2c90",
+ "candidate": "scene-v3-bolt-4",
+ "sha": "2aa5fd7dc572d2011785c3b7a6310dad0b0c4a25",
  "weights_repo": "JobSeekers/rc-policy-weights",
- "revision": "033650d00d1f3e3fd9001c1cde5eb25782a09b30",
- "ranked_points": 37.60567888471178,
- "banked_points": 7.9609555137844605,
+ "revision": "c5bf1347983bb2f64cca7b5d9370902bb5440f25",
+ "ranked_points": 71.43963220551379,
+ "banked_points": 62.548459273182964,
  "ci": {
   "n": 180,
   "tasks": 31,
-  "delta": 29.60511071428572,
-  "lo": 24.10569166666667,
-  "hi": 34.500434523809524
+  "delta": 8.822359523809524,
+  "lo": 7.677634523809524,
+  "hi": 10.145410714285715
  },
  "on_origin": [
-  "origin/arch/scene",
-  "origin/arch/scene-cand",
-  "origin/arch/scene-washer",
-  "origin/devin/1795889128-arena-v13-learned",
-  "origin/devin/act-latency-l4",
-  "origin/devin/b13-far-survey",
-  "origin/devin/b28-flux-bench",
-  "origin/devin/onedge-m24-reacquire",
-  "origin/devin/onedge-nut-pocket",
-  "origin/devin/skill-matrix",
-  "origin/main"
+  "origin/arch/scene-cand"
  ],
- "action": "keep",
- "reason": "main-6042943: hidden-proxy gain but public split 47.2 < banked 48.7 (proxy uncalibrated: #114 hidden 0.00)"
+ "action": "submit",
+ "reason": "beats banked beyond seed noise, gate PASS",
+ "other_images": {
+  "scripted": "blocked: main-6042943 (scripted): the banked best has no scripted row; score it on scripted first (never compared across images)"
+ }
 }
