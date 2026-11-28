@@ -77,3 +77,13 @@ def judged_pins(lock: Path, packages: tuple[str, ...]) -> list[str]:
     if missing:
         raise ValueError(f"not in {lock.name}: {', '.join(missing)}")
     return [f"{name}=={pins[name.lower()]}" for name in packages]
+
+
+# Measured on Modal A10/A10G (B22 baseline, 62/62 episodes: $0.514), 4 engine + policy pairs per container.
+COST_PER_EPISODE_USD = 0.008
+COST_MARGIN = 1.5  # engine start-up hangs and retries cost up to ~1.6x (15:18 gate: $0.013/episode)
+
+
+def planned_cost_usd(episodes: int) -> float:
+    """Planning ceiling for a Modal eval of `episodes` judged episodes (not a billing guarantee)."""
+    return round(episodes * COST_PER_EPISODE_USD * COST_MARGIN, 2)

@@ -1,0 +1,28 @@
+{
+ "at": "Sat 17:26",
+ "suite_version": 1,
+ "banked": {
+  "name": "banked-starter",
+  "sha": "04e137da6b60e81f67a71ea941dd4ef382fdadd6",
+  "weights_repo": "JobSeekers/rc-policy-weights",
+  "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab"
+ },
+ "candidate": "pr32-on-main",
+ "sha": "9249747ad17fc0128fb619f27564cd94b84ca4a0",
+ "weights_repo": "JobSeekers/rc-policy-weights",
+ "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab",
+ "ranked_points": 14.91495,
+ "banked_points": 0.0,
+ "ci": {
+  "n": 170,
+  "tasks": 31,
+  "delta": 15.659947058823528,
+  "lo": 8.686410714285714,
+  "hi": 23.647942196531794
+ },
+ "on_origin": [
+  "origin/arena/pr32-on-main"
+ ],
+ "action": "submit",
+ "reason": "beats banked beyond seed noise, gate PASS"
+}
