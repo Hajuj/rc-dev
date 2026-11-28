@@ -1,0 +1,76 @@
+"""ACT (B23) constants shared by the runtime policy, the recorder and the trainer.
+
+The model's own hyper-parameters travel with the weights (`<weights>/act/config.json`); these are the
+defaults a new training run starts from and the runtime tunables.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, fields
+from typing import Any, Mapping
+
+SUBDIR = "act"
+WEIGHTS_FILE = "model.safetensors"
+CONFIG_FILE = "config.json"
+VIEWS: tuple[str, ...] = ("wrist", "left", "right")
+
+# State vector: joint_pos (6), measured gripper (1), commanded target (6), last gripper command (1).
+STATE_DIM = 14
+# Action vector per chunk step: commanded-target offset from the chunk's start (6), gripper command (1).
+ACTION_DIM = 7
+
+
+@dataclass(frozen=True)
+class ActConfig:
+    """Network shape and input size. Saved beside the weights; the runtime rebuilds the net from it."""
+
+    image_width: int = 320
+    image_height: int = 180
+    chunk: int = 32                 # predicted steps per query
+    dim: int = 384
+    heads: int = 8
+    encoder_layers: int = 4
+    decoder_layers: int = 4
+    feedforward: int = 1536
+    dropout: float = 0.1
+    backbone: str = "resnet18"
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_json(cls, raw: Mapping[str, Any]) -> ActConfig:
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in raw.items() if k in known})
+
+
+@dataclass(frozen=True)
+class ActRuntime:
+    """Runtime tunables (`config.json` key "runtime" overrides any of them)."""
+
+    execute_steps: int = 8          # actions returned per query (<= 16); the rest of the chunk is discarded
+    gripper_open: float = 1.0
+    # Governor: the flange may move this far per 50 ms step (0.45 m/s; the protective stop is at 0.6 m/s).
+    flange_step_m: float = 0.0225
+    box_margin_m: float = 0.02
+    joint_margin_rad: float = 0.035
+    # The expert's gripper commands are 0 or 1; a hesitant 0.5 would half-close on a part.
+    gripper_threshold: float = 0.5
+
+    @classmethod
+    def from_json(cls, raw: Mapping[str, Any]) -> ActRuntime:
+        known = {f.name: f.type for f in fields(cls)}
+        return cls(**{k: (int(v) if known[k] == "int" else float(v)) for k, v in raw.items() if k in known})
+
+
+def resize_bgr(image: Any, width: int, height: int) -> Any:
+    """The one resize used for stored demonstrations and for live frames (area averaging)."""
+    import cv2
+
+    if image.shape[1] == width and image.shape[0] == height:
+        return image
+    return cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+
+
+def state_vector(joint_pos: Any, gripper: float, target: Any, last_command: float) -> list[float]:
+    """The proprio input, in the one order the recorder, the trainer and the runtime share."""
+    return [*(float(v) for v in joint_pos), float(gripper), *(float(v) for v in target), float(last_command)]
