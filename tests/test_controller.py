@@ -223,7 +223,8 @@ def engine_path():
     sys.path.remove(str(PACK / "engine"))
 
 
-@pytest.mark.parametrize("case", ["independent", "already_high", "ordered", "dependent", "unsafe_retract", "loaded"])
+@pytest.mark.parametrize("case", ["independent", "already_high", "ordered", "dependent", "unsafe_retract",
+                                  "loaded", "empty", "empty_unsafe", "empty_ordered"])
 def test_bolt_pick_failure_continues_only_after_safe_retraction(
     kin: Kinematics, engine_path, monkeypatch, case: str,
 ) -> None:
@@ -237,7 +238,7 @@ def test_bolt_pick_failure_continues_only_after_safe_retraction(
     env = make_task_env("ex_bolt_and_nut_any_order")
     env.reset(0)
     scene, spec = scene_from_engine(env), task_spec_from_engine(env.task)
-    if case == "ordered":
+    if case in {"ordered", "empty_ordered"}:
         spec = replace(spec, ordered=True)
     elif case == "dependent":
         bolt, nut = spec.placements
@@ -259,9 +260,9 @@ def test_bolt_pick_failure_continues_only_after_safe_retraction(
                         if part.track_id == "nut" else pregrasp(scene, part, placement, q))
     monkeypatch.setattr(controller, "_topple", attempt_nut)
     monkeypatch.setattr(controller, "_plan_bolt_grasp", fail)
-    if case == "unsafe_retract":
+    if case in {"unsafe_retract", "empty_unsafe"}:
         monkeypatch.setattr(controller, "_check_bolt_path", fail)
-    elif case == "loaded":
+    if case == "loaded" or case.startswith("empty"):
         controller.state.phase = Phase.OVER_SEAT
         monkeypatch.setattr(controller, "_over_seat", fail)
 
@@ -270,12 +271,13 @@ def test_bolt_pick_failure_continues_only_after_safe_retraction(
     initial_q = np.asarray(HOME_Q if case == "already_high" else start.q)
     q = initial_q
     for _ in range(30):
-        for action in controller.plan(scene, spec, tuple(q), 1.0):
+        for action in controller.plan(scene, spec, tuple(q), 0.0 if case.startswith("empty") else 1.0,
+                                      observed_gripper=0.0 if case.startswith("empty") else None):
             q = q + action["values"]
         if controller.done:
             break
     assert controller.done
-    if case == "independent":
+    if case in {"independent", "empty"}:
         assert len(attempted_at) == 1
         np.testing.assert_allclose(attempted_at[0], [0.48, -0.32, 0.143], atol=1e-3)
     elif case == "already_high":

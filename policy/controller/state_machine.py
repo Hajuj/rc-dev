@@ -170,7 +170,7 @@ class Controller:
                     self._line(target, up, st.grasp_yaw, CLOSED, Phase.OVER_SEAT)
             elif st.phase == Phase.LAY_DOWN:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
-                    self._retry(target)
+                    self._missed_grasp(scene, spec, target, gripper)
                 else:
                     self._lay_bolt(scene, part, target)
             elif st.phase == Phase.LAY_RELEASE:
@@ -180,17 +180,17 @@ class Controller:
                 st.phase = Phase.PREGRASP
             elif st.phase == Phase.OVER_SEAT:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
-                    self._retry(target)
+                    self._missed_grasp(scene, spec, target, gripper)
                 else:
                     self._over_seat(scene, placement, target)
             elif st.phase == Phase.ALIGN_BOLT:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
-                    self._retry(target)
+                    self._missed_grasp(scene, spec, target, gripper)
                 else:
                     self._align_bolt(scene, placement, target)
             elif st.phase == Phase.INSERT:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
-                    self._retry(target)  # dropped on the way: pick it up where it fell
+                    self._missed_grasp(scene, spec, target, gripper)
                 elif self._into_hole(placement):
                     try:
                         self._insert_bolt(scene, placement, target)
@@ -231,7 +231,15 @@ class Controller:
             else:
                 self._retry(target)
 
-    def _skip_failed_bolt(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> bool:
+    def _missed_grasp(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
+        if not self.state.bolt_hole:
+            self._retry(target)
+        elif not self._skip_failed_bolt(scene, spec, target, gripper, empty=True):
+            self.state.notes.append("no safe independent placement after empty bolt grasp")
+            self.state.phase = Phase.DONE
+
+    def _skip_failed_bolt(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float,
+                          *, empty: bool = False) -> bool:
         st, p = self.state, self.params
         next_index = st.placement_index + 1
         if spec.ordered or next_index >= len(spec.placements):
@@ -241,7 +249,7 @@ class Controller:
                 or (failed.on and failed.on == next_placement.part_track_id)
                 or (failed.seat and failed.seat == next_placement.seat)):
             return False
-        if st.phase == Phase.OVER_SEAT:
+        if st.phase == Phase.OVER_SEAT and not empty:
             part = scene.part(next_placement.part_track_id)
             if part is None or part.kit is None or not self._supported(next_placement, part):
                 return False
@@ -249,7 +257,7 @@ class Controller:
                 return False
             self.state = ControllerState(placement_index=next_index, notes=st.notes)
             return True
-        if st.phase != Phase.PREGRASP:
+        if st.phase != Phase.PREGRASP and not empty:
             return False
         tcp = self.kin.tcp(target)
         transit_z = TABLE_Z_M + FIXTURE_TOP_Z * MM + p.pad_center_below_tcp_m + p.approach_height_m
