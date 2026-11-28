@@ -3,11 +3,12 @@ and say whether the candidate is better. Submit only on PASS.
 
     MODAL_PROFILE=<you> python -m tools.eval.gate --baseline-commit <last submitted sha> \
         --baseline-revision <its model sha> --candidate-revision <model sha to submit> \
-        [--candidate-commit HEAD] [--tasks default] [--seeds 0-4] [--profiles public,eval] [--max-containers 40]
+        [--candidate-commit HEAD] [--tasks default] [--seeds 0-2] [--profiles public,eval] [--gpus 40]
 
 Each (arm, profile) is one `modal run -m tools.eval.modal_eval` with `RC_EVAL_COMMIT` set, all started at once.
 A complete earlier run with the same commit, weights, pack, tasks, seeds and profile (any runs/*/episodes.json without
-infra errors) is reused instead, so the last submission's arm is usually free after the first gate.
+infra errors) is reused instead, so the last submission's arm is usually free after the first gate. `--gpus` (default
+40, the workspace limit) is split evenly over the arms that launch, started a few seconds apart.
 
 Verdict: the candidate passes when it is strictly better on (mean points, completion, mean Q on completions, fewer
 median steps on completions), compared in that order over the episodes both arms have. More than 5% of episodes
@@ -29,9 +30,11 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNS = REPO_ROOT / "runs"
-MAX_MISSING = 0.05
+MAX_MISSING = 0.05  # of the whole gate's expected episodes; more missing = INCONCLUSIVE
+MAX_CACHED_MISSING = 0.10  # per cached run: one lost shard (8 of ~150) must not void it
 POINTS_DECIMALS = 2  # the leaderboard rounds to 2 decimals; closer than that is a tie
-LAUNCH_GAP_S = 10.0
+LAUNCH_GAP_S = 5.0  # several `modal run`s at once hit Modal's app-create rate limit (15:18 gate)
+GPU_BUDGET = 40  # GPUs at once on the hajuj workspace, shared by every arm the gate launches
 RATE_LIMITED = "rate limit exceeded"
 RATE_LIMIT_RETRIES = 3
 RETRY_WAIT_S = 20.0
@@ -60,6 +63,14 @@ class ArmMetrics:
         return (round(self.mean_points, POINTS_DECIMALS), self.completion,
                 self.mean_q if self.mean_q is not None else -1.0,
                 -self.median_steps if self.median_steps is not None else -float("inf"))
+
+
+def per_arm_gpus(budget: int, launched: int) -> int:
+    """Each launched arm's container cap, so all arms together stay within the workspace's GPU budget
+    (cached arms launch nothing and don't count): 40 over 2 arms = 20 each, over 4 = 10."""
+    if budget < 1:
+        raise ValueError("GPU budget must be positive")
+    return max(1, budget // max(1, launched))
 
 
 def keyed(rows: list[dict[str, Any]], profile: str) -> dict[Key, dict[str, Any]]:
@@ -93,14 +104,27 @@ def compare(candidate: dict[Key, dict[str, Any]], baseline: dict[Key, dict[str, 
             "wins": len(wins), "losses": len(losses), "loss_examples": [list(k) for k in losses[:10]]}
 
 
+def wanted(rows: list[dict[str, Any]], tasks: list[str], seeds: list[int]) -> list[dict[str, Any]]:
+    """The episodes of a run that this gate asked for (a cached run may cover more tasks or seeds)."""
+    task_set, seed_set = set(tasks), set(seeds)
+    return [row for row in rows if row["task"] in task_set and int(row["seed"]) in seed_set]
+
+
 def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack: str) -> bool:
-    """A saved modal_eval run (episodes.json) that can stand in for this arm and profile."""
+    """A saved modal_eval run (episodes.json) that can stand in for this arm and profile: same commit, weights, pack
+    and profile, its tasks and seeds cover the requested ones, and at most MAX_CACHED_MISSING of those episodes are
+    missing (an infra error lost a shard). The comparison only pairs episodes both arms have."""
     config, meta = payload.get("config", {}), payload.get("meta", {})
-    if payload.get("errors") or not str(meta.get("weights", "")).endswith("@" + arm.revision[:7]):
+    if not str(meta.get("weights", "")).endswith("@" + arm.revision[:7]):
         return False
-    if config.get("tasks") != tasks or config.get("seeds") != seeds or config.get("profile") != profile:
+    if not set(tasks) <= set(config.get("tasks", [])) or not set(seeds) <= set(config.get("seeds", [])):
         return False
-    if config.get("room") or meta.get("pack") != pack or str(meta.get("commit", "")).endswith("+dirty"):
+    if config.get("profile") != profile or config.get("room") or meta.get("pack") != pack:
+        return False
+    if str(meta.get("commit", "")).endswith("+dirty"):
+        return False
+    have = len(wanted(payload.get("episodes", []), tasks, seeds))
+    if have < (1 - MAX_CACHED_MISSING) * len(tasks) * len(seeds):
         return False
     return _full_sha(str(meta.get("commit", ""))) == arm.commit
 
@@ -123,7 +147,7 @@ def cached_run(arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack:
 
 
 def launch(arm: Arm, profile: str, label: str, args: argparse.Namespace, log: Path) -> subprocess.Popen[bytes]:
-    env = {**os.environ, "RC_EVAL_COMMIT": arm.commit, "RC_EVAL_MAX_CONTAINERS": str(args.max_containers)}
+    env = {**os.environ, "RC_EVAL_COMMIT": arm.commit, "RC_EVAL_MAX_CONTAINERS": str(args.per_arm_gpus)}
     cmd = ["modal", "run", "-m", "tools.eval.modal_eval", "--revision", arm.revision, "--weights-repo",
            args.weights_repo, "--tasks", args.tasks, "--seeds", args.seeds, "--profile", profile,
            "--pairs", str(args.pairs), "--shard-size", str(args.shard_size), "--label", label]
@@ -180,11 +204,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--candidate-revision", required=True)
     ap.add_argument("--weights-repo", default="rc-policy-weights")
     ap.add_argument("--tasks", default="default")
-    ap.add_argument("--seeds", default="0-4")
+    ap.add_argument("--seeds", default="0-2", help="0-2 for hourly gates; 0-4 only for decisions that matter")
     ap.add_argument("--profiles", default="public,eval")
     ap.add_argument("--pairs", type=int, default=4)
     ap.add_argument("--shard-size", type=int, default=8)
-    ap.add_argument("--max-containers", type=int, default=40)
+    ap.add_argument("--gpus", type=int, default=GPU_BUDGET,
+                    help="GPUs at once for the whole gate, split evenly over the arms that launch")
     ap.add_argument("--no-cache", action="store_true", help="re-run arms even if a matching run exists")
     args = ap.parse_args(argv)
 
@@ -210,6 +235,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 todo.append((name, profile))
     RUNS.mkdir(exist_ok=True)
+    args.per_arm_gpus = per_arm_gpus(args.gpus, len(todo))
+    if todo:
+        print(f"[gate] {len(todo)} arm(s) to run, {args.per_arm_gpus} GPUs each (budget {args.gpus})", flush=True)
     with ThreadPoolExecutor(max_workers=max(1, len(todo))) as pool:
         futures = {(name, profile): pool.submit(run_arm, arms[name], profile, f"gate{stamp}-{name}-{profile}", args,
                                                 i * LAUNCH_GAP_S) for i, (name, profile) in enumerate(todo)}
@@ -222,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     for source_key, where in sources.items():
         name, profile = source_key.split("/")
         payload = json.loads((REPO_ROOT / where.split(" ")[0] / "episodes.json").read_text())
-        rows[name].update(keyed(payload["episodes"], profile))
+        rows[name].update(keyed(wanted(payload["episodes"], tasks, seeds), profile))
     result = compare(rows["candidate"], rows["baseline"], expected=len(tasks) * len(seeds) * len(profiles))
     spec = (f"{len(tasks)} tasks ({args.tasks}) × seeds {args.seeds} × profiles {','.join(profiles)} · pack {pack}")
     text = report_md(result, arms, sources, spec)
