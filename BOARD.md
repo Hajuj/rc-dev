@@ -662,6 +662,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 
+- 19:35 **B42 guard Modal registry:** `ap-VDyVo7U2Uw0Jientn63S8k`, `cytsc0606`, up to one H100, exact verified step-600 snapshot. Mounted offline v13 checks and 128 paired holdout windows; no training or upload in this app.
+
 - 19:33 **B42 guard and delta-audit reservation:** one H100 on Sean's `cytsc0606` (up to 20 min; mounted pytest, selftest, paired inference vs. held-out demonstration deltas); after it passes, request up to four L40S on `hajuj` for the guarded camera-only ARENA v2 rerun. The step-600 profile completed on L40S and is no longer using GPUs. The rerun uses the latest verified HF revision at launch; no new submission. App IDs follow.
 
 - 19:31 **B42 step-600 experiment complete — do not submit.** Camera-only ARENA v2 on `hajuj` returned all 186 episodes: **0/186, 0.00 points, 186 protective stops** (all `speed:tcp`, peak 0.666 m/s), 0 reps >150 N, worst cumulative /act 2.424 s (all ended by step 103; not full-length latency evidence). Matched PR #32: 31/186, 16.005 points, 0 stops, 0 reps >150 N, /act max 10.517 s. The offline H100 retest on the exact pulled snapshot passed latency at 0.492 s p95 for the unchanged four-step BF16/SDPA runtime, vs 0.707 s in the earlier run; peak combined 31.07 GiB. Keep four denoise steps: three raised held-out joint MSE by 7.9%. Fit remains active; about $16.1 of full-fit GPU time at $3.95/H100-hour (estimate, not billed; excludes CPU/storage and separate eval/probe time). Next checkpoint upload check ~20:42 London; the tracker reports only revisions passing mounted v13 checks and HTTP latency. B42 PR is blocked on rollout safety.
