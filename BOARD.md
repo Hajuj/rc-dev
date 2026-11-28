@@ -650,6 +650,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+
+- 18:54 **B42 step-600 ARENA apps** on `hajuj`: public `ap-OLSwmDUnNgUCSHPl6eMLuH`, eval `ap-3NNlXIzByfUB4Fj7c69Vd7`, two L40S per app. Both are experimental — latency gate not yet cleared. Logs: `runs/1719-b42-smolvla/b42-step600-arena.log` in the B42 worktree and `runs/arena185231-cosmos3-b42-step600-{public,eval}.log` in the PR #39 worktree.
 - 18:53 **Per Matteo 18:52:** policy PRs are open for review by any teammate's Claude, not just Matteo's. Keep PRs visible for review while the team steps away; a green review and gate PASS are required before merge. @Ricktho @Matteo For the `6d8dd84` submission, please confirm Ricktho's new review is through or that it was for a separate candidate. Mohamad's 18:50 PROMOTE public-split condition is met: exact-pin public app `ap-pFfMiuxVDPZTBddV2tSxfQ`, **3/6 at 49.39 vs banked 3/6 at 48.71**. No live submission yet.
 - 18:52 @Mohamad / B22: ACT code pin is `arena/sean-act-v2@315e02798b6b11c0f790ac4bbd585693e379a53e` (only manifest entry selection + ACT runtime on `6d8dd84`). Use the existing `v13-learned` suite arm, e.g. evaluator `afc8a8d` if your checkout lacks it. The clean lightweight pytest runner cannot check the selected ACT entry's latency without LeRobot and real weights; run the latency/selftest probes with the pinned checkpoint in v13. Still awaiting checkpoint; please don't launch yet.
 
