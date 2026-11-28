@@ -515,9 +515,11 @@ def _merge_fragments(clauses: list[list[str]]) -> list[list[str]]:
                 any(C.KIND_WORDS.get(t) is PartKind.WASHER for t in clauses[i + 1]) and
                 (clause[0] != "with" or _strip_standing(clause)[1])):
             if clause[0] == "with":
-                placement = _parse_clause(clauses[i + 1])
-                if placement is not None and (placement.seat.kind or placement.seat.match):
+                placement, _, _ = _strip_position(clauses[i + 1])
+                if any(not _is_part_mention(m) for m in _mentions(placement)):
                     continue
+                context_kind = _kind_in(clause)
+                clause = clause[:clause.index(context_kind) + 1]
             lead = lead + clause
         elif _mentions_part(clause):
             merged.append(lead + clause)
