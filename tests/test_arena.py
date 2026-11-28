@@ -301,3 +301,16 @@ def test_select_never_mixes_images(tmp_path, monkeypatch):
     assert crossed["cross_image"] and crossed["action"] == "blocked"
     _result(other, "v13-learned", 90.0)
     assert arena.select()["action"] == "submit"
+
+
+def test_select_uses_the_banked_candidates_row_on_the_challengers_image(tmp_path, monkeypatch):
+    _arena_tmp(tmp_path, monkeypatch)
+    base = _register(tmp_path, "base", sha="1111111aaa")
+    _result(base, "scripted", 10.0)
+    arena.bank(base, 50.2, "156", image="scripted")  # banked on scripted...
+    _result(base, "v13-learned", 20.0)  # ...then re-scored on the learned image
+    challenger = _register(tmp_path, "challenger", sha="3333333ccc")
+    _result(challenger, "v13-learned", 60.0)
+    decision = arena.select()
+    assert decision["action"] == "submit" and decision["image"] == "v13-learned"
+    assert decision["banked_points"] == pytest.approx(20.0) and not decision["cross_image"]

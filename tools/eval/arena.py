@@ -870,62 +870,80 @@ def proxy_gap_lines() -> list[str]:
     return rows if len(rows) > 2 else ["No official results recorded yet (`python -m tools.eval.arena official`)."]
 
 
-def select(image: str | None = None) -> dict[str, Any]:
-    """Best gated candidate on this suite vs the banked best -> arena/NEXT_SUBMISSION.json. Run after every gate PASS
-    and hourly; Devin submits from it once the commit is on origin/main and the rolling 60-min cooldown is over."""
-    banked = load_banked()
-    base_rows = keyed(banked["episodes"]) if banked and banked.get("suite_version") == SUITE["version"] else {}
-    banked_image = (banked or {}).get("image", "scripted")
-    # One image per decision: a candidate's scripted and v13-learned rows are different measurements, so they are
-    # never pooled. Default = the banked best's image; another image only when asked for explicitly.
-    # With nothing banked there is no comparison to mix, so every image competes.
-    modes = (image,) if image else ((banked_image,) if banked else IMAGES)
+def banked_baseline(banked: dict[str, Any] | None, mode: str) -> dict[str, Any] | None:
+    """The banked best measured on `mode`: banked.json itself when it was recorded on that image, else the banked
+    candidate's own result for that image (same commit + weights, e.g. re-scored on v13-learned), else None."""
+    if not banked or banked.get("suite_version") != SUITE["version"]:
+        return None
+    if banked.get("image", "scripted") == mode:
+        return banked
+    for cand in candidates():
+        if cand.sha[:7] == banked["sha"][:7] and cand.revision[:7] == banked["revision"][:7]:
+            res = load_result(cand, mode)
+            if res:
+                return res
+    return None
+
+
+def decide(mode: str, banked: dict[str, Any] | None) -> dict[str, Any]:
+    """One image's decision: its best gated candidate vs the banked best measured on the same image. Scripted and
+    v13-learned rows are different measurements, so a decision never compares across them."""
+    base = banked_baseline(banked, mode)
+    decision: dict[str, Any] = {"at": time.strftime("%a %H:%M"), "suite_version": SUITE["version"], "image": mode,
+                                "banked_image": (banked or {}).get("image", "scripted"),
+                                "cross_image": bool(banked) and base is None,
+                                "banked": banked and {k: banked[k] for k in ("name", "sha", "weights_repo", "revision")}}
     pool = []
     for cand in candidates():
-        for m in modes:
-            res = load_result(cand, m)
-            if res and res.get("complete") and (res.get("gate") or {}).get("verdict") == "PASS":
-                pool.append((res["metrics"]["ranked"]["mean_points"], cand, res))
-    pool.sort(key=lambda entry: -entry[0])
-    mode = pool[0][2].get("image", "scripted") if pool and not image and not banked else (image or banked_image)
-    decision: dict[str, Any] = {"at": time.strftime("%a %H:%M"), "suite_version": SUITE["version"], "image": mode,
-                                "banked_image": banked_image, "cross_image": bool(banked) and mode != banked_image,
-                                "banked": banked and {k: banked[k] for k in ("name", "sha", "weights_repo", "revision")}}
+        res = load_result(cand, mode)
+        if res and res.get("complete") and (res.get("gate") or {}).get("verdict") == "PASS":
+            pool.append((res["metrics"]["ranked"]["mean_points"], cand, res))
     if not pool:
-        decision.update(action="keep", reason="no evaluated candidate with gate PASS")
+        return {**decision, "action": "keep", "reason": f"no evaluated {mode} candidate with gate PASS"}
+    pool.sort(key=lambda entry: -entry[0])
+    score, cand, res = pool[0]
+    if banked and res["sha"][:7] == banked["sha"][:7] and res["revision"][:7] == banked["revision"][:7]:
+        return {**decision, "action": "keep", "reason": f"best gated {mode} candidate {cand.name} is the banked best"}
+    base_rows = keyed(base["episodes"]) if base else {}
+    ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
+    better = ci is None or (ci["lo"] is not None and ci["lo"] > 0 and ci["delta"] >= MIN_GAIN)
+    # Until the suite is calibrated against official hidden scores, hidden-proxy gains alone never promote:
+    # the public split (which matched official to 0.2 pts on #114) must not get worse either.
+    public_ok = (base is None or not SUITE.get("hidden_proxy_uncalibrated")
+                 or res["metrics"]["public"]["mean_points"] >= base["metrics"]["public"]["mean_points"] - 1e-9)
+    decision.update(candidate=cand.name, sha=res["sha"], weights_repo=cand.weights_repo, revision=cand.revision,
+                    ranked_points=score, banked_points=base["metrics"]["ranked"]["mean_points"] if base else None,
+                    ci=ci, on_origin=on_origin(res["sha"]))
+    if banked and base is None:
+        decision.update(action="blocked", reason=f"{cand.name} ({mode}): the banked best has no {mode} row; score it "
+                                                  f"on {mode} first (never compared across images)")
+    elif better and not public_ok:
+        decision.update(action="keep", reason=f"{cand.name}: hidden-proxy gain but public split "
+                        f"{res['metrics']['public']['mean_points']:.1f} < banked "
+                        f"{base['metrics']['public']['mean_points']:.1f} (proxy uncalibrated: #114 hidden 0.00)")
+    elif not better:
+        decision.update(action="keep", reason=f"{cand.name} not better than banked by ≥ {MIN_GAIN:g} pt beyond "
+                                               f"seed noise (Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, {ci['hi']:+.2f}])")
+    elif not decision["on_origin"]:
+        decision.update(action="blocked", reason=f"{cand.name} commit is on no origin branch")
     else:
-        pool.sort(key=lambda t: -t[0])
-        score, cand, res = pool[0]
-        if (banked and res["sha"] == banked["sha"] and res["revision"][:7] == banked["revision"][:7]
-                and mode == banked_image):
-            decision.update(action="keep", reason=f"best gated candidate {cand.name} is the banked best")
-        else:
-            ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
-            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0 and ci["delta"] >= MIN_GAIN)
-            # Until the suite is calibrated against official hidden scores, hidden-proxy gains alone never promote:
-            # the public split (which matched official to 0.2 pts on #114) must not get worse either.
-            public_ok = (not banked or not SUITE.get("hidden_proxy_uncalibrated")
-                         or res["metrics"]["public"]["mean_points"] >= banked["metrics"]["public"]["mean_points"] - 1e-9)
-            decision.update(candidate=cand.name, sha=res["sha"], weights_repo=cand.weights_repo,
-                            image=res.get("image", "scripted"),
-                            revision=cand.revision, ranked_points=score,
-                            banked_points=banked["metrics"]["ranked"]["mean_points"] if banked else None, ci=ci,
-                            on_origin=on_origin(res["sha"]))
-            if better and not public_ok:
-                decision.update(action="keep", reason=f"{cand.name}: hidden-proxy gain but public split "
-                                f"{res['metrics']['public']['mean_points']:.1f} < banked "
-                                f"{banked['metrics']['public']['mean_points']:.1f} (proxy uncalibrated: #114 hidden 0.00)")
-            elif not better:
-                decision.update(action="keep", reason=f"{cand.name} not better than banked by ≥ {MIN_GAIN:g} pt beyond "
-                                                       f"seed noise (Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, "
-                                                       f"{ci['hi']:+.2f}])")
-            elif not decision["on_origin"]:
-                decision.update(action="blocked", reason=f"{cand.name} commit is on no origin branch")
-            elif decision["cross_image"]:
-                decision.update(action="blocked", reason=f"{cand.name} ({mode}) vs banked ({banked_image}) mixes eval "
-                                                          f"images: score the banked best on {mode} first")
-            else:
-                decision.update(action="submit", reason="beats banked beyond seed noise, gate PASS")
+        decision.update(action="submit", reason="beats banked beyond seed noise, gate PASS")
+    return decision
+
+
+def select(image: str | None = None) -> dict[str, Any]:
+    """Best gated candidate vs the banked best -> arena/NEXT_SUBMISSION.json, decided per image (each against the
+    banked best measured on that image). Run after every gate PASS and hourly; Devin submits from it once the commit
+    is on origin/main and the rolling 60-min cooldown is over."""
+    banked = load_banked()
+    decisions = [decide(mode, banked) for mode in ((image,) if image else IMAGES)]
+    submits = [d for d in decisions if d["action"] == "submit"]
+    if submits:  # the biggest gain over the banked best; with nothing banked, the highest ranked score
+        decision = max(submits, key=lambda d: ((d.get("ci") or {}).get("delta") or 0.0, d["ranked_points"]))
+    else:
+        banked_image = (banked or {}).get("image", "scripted")
+        decision = next((d for d in decisions if d["image"] == banked_image), decisions[0])
+    decision["other_images"] = {d["image"]: f"{d['action']}: {d['reason']}" for d in decisions if d is not decision}
     NEXT.write_text(json.dumps(decision, indent=1) + "\n")
     print(json.dumps(decision, indent=1), flush=True)
     if decision["action"] == "submit":
