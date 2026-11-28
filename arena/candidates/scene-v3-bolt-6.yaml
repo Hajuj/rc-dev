@@ -1,0 +1,8 @@
+name: scene-v3-bolt-6
+owner: Mohamad
+branch: arch/scene-cand
+sha: 943f7e164fe8a813047ef5fd268ab116441d9761
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: bolt-5 + ONE change: standing-bolt lay-down reach (spots round the fixture) and narrow-finger regrasp of a lying bolt near the block (washer lane 3534121). Lane suite camera 201/220 public, 202/220 eval, 0 stops, 0 reps >=150 N (max 125 N)
