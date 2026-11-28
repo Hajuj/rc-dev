@@ -42,3 +42,20 @@ RIM_MIN_POINTS: int = 6
 # Measured offset (towards the camera, metres) from the home wrist view, sim seeds 24-35 x 2 tasks x 4 rooms
 # (std 0.3 / 0.3 / 0.9 mm for m30 / m24 / m16). Valid for top-down views ~0.5 m away; re-check on real images.
 BORE_RIM_BIAS_TOWARDS_CAMERA_M: dict[str, float] = {"bore_m16": 0.0041, "bore_m24": 0.0037, "bore_m30": 0.0012}
+
+# Step-0 part detection (B13a). Grey PLA (0.60, 0.61, 0.62) ±4% under 0.85–1.15 light: unsaturated and bright.
+PART_SAT_MAX: int = 45
+PART_VAL_MIN: int = 100
+# Brighter than the local background (median over this odd kernel) by at least this much (V units).
+PART_BACKGROUND_KERNEL_PX: int = 41
+PART_CONTRAST_MIN: int = 35
+PART_MIN_AREA_PX: int = 10
+# Parts lie 1–60 mm high; back-projecting at 12 mm keeps the height error under ~1 cm from the home view.
+PART_ASSUMED_HEIGHT_M: float = 0.012
+# Highlights split one part into several blobs; blobs closer than this on the table are one part.
+PART_MERGE_RADIUS_M: float = 0.03
+PART_STEP0_CONFIDENCE: float = 0.5
+# Gripper fingers in the wrist view: near-black regions touching the bottom edge, widened by this margin.
+GRIPPER_VAL_MAX: int = 50
+GRIPPER_MIN_AREA_PX: int = 400
+GRIPPER_MARGIN_PX: int = 22
