@@ -1,0 +1,45 @@
+{
+  "task_id": "ex_two_nuts_ordered",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Seat the smaller nut in its matching hex pocket, then the larger nut in its matching hex pocket.",
+    "First put the smaller nut in the hex pocket that fits it, then the larger nut in the one that fits it.",
+    "Smaller nut first into its hex pocket, then the larger nut into its hex pocket.",
+    "Start with the smaller nut in its hex pocket; after that, seat the larger nut in its hex pocket.",
+    "Seat the smaller nut in its hex pocket before the larger nut goes in its hex pocket.",
+    "Put the smaller nut in its matching hex pocket, and only then the larger nut in its matching hex pocket.",
+    "Begin with the smaller nut in its hex pocket, then finish with the larger nut in its hex pocket.",
+    "Place the smaller nut in the hex pocket that matches it first, then the larger nut likewise."
+  ],
+  "clutter": [{"part": "washer_m16"}, {"part": "washer_m12"}],
+  "description": "An M24 and an M36 nut. M24 into the 41 mm pocket first, then M36 into the 60 mm pocket.",
+  "parts": [
+    {
+      "id": "small_nut",
+      "part": "nut_m24",
+      "spawn": {
+        "xy": [0.7, -0.15],
+        "jitter": [0.04, 0.025],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {"lying": 1, "on_edge": 1}
+      }
+    },
+    {
+      "id": "large_nut",
+      "part": "nut_m36",
+      "spawn": {
+        "xy": [0.7, -0.33],
+        "jitter": [0.04, 0.025],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {"lying": 1, "on_edge": 1}
+      }
+    }
+  ],
+  "goals": [{"part": "small_nut", "seat": "hex_m24"}, {"part": "large_nut", "seat": "hex_m36"}],
+  "ordered": true,
+  "spawn_swap": true,
+  "notes": "Ordered (goal list order). spawn_swap on odd seeds. Clutter washers only."
+}

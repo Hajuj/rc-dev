@@ -1,0 +1,38 @@
+{
+  "task_id": "ex_bolt_through_washer",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Put the washer over the hole that matches the bolt, then insert the bolt through the washer into that hole.",
+    "Lay the washer over the bolt's hole, then put the bolt through it into the hole.",
+    "First place the washer on the hole that fits the bolt, then insert the bolt through the washer.",
+    "Set the washer over the matching hole for the bolt, then seat the bolt through it.",
+    "Place the washer on the bolt's matching hole and then insert the bolt through the washer.",
+    "Washer over the bolt's hole first, then the bolt through the washer into the hole.",
+    "Cover the bolt's matching hole with the washer, then insert the bolt so its head rests on the washer.",
+    "Lay the washer over the largest hole, then insert the bolt through it."
+  ],
+  "clutter": [{"part": "nut_m12"}, {"part": "nut_m16"}, {"part": "nut_m20"}],
+  "description": "An M30x100 bolt (lying or standing on its head) and an M33 washer lying flat. The washer lies over the 35 mm hole and the bolt stands in the hole through it, its head on the washer.",
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m30x100",
+      "spawn": {
+        "xy": [0.68, -0.13],
+        "jitter": [0.04, 0.02],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": {"lying": 2, "standing": 1}
+      }
+    },
+    {
+      "id": "washer",
+      "part": "washer_m33",
+      "spawn": {"xy": [0.72, -0.34], "jitter": [0.04, 0.025], "yaw_deg": 0, "yaw_jitter_deg": 30}
+    }
+  ],
+  "goals": [{"part": "washer", "seat": "bore_m30"}, {"part": "bolt", "seat": "bore_m30", "on": "washer"}],
+  "ordered": true,
+  "notes": "Ordered: the washer goal is listed first; the stack is only possible in that order anyway. Clutter is nuts only."
+}

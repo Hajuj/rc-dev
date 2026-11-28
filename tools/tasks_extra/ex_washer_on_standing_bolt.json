@@ -1,0 +1,64 @@
+{
+  "task_id": "ex_washer_on_standing_bolt",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Put the washer onto the bolt standing on its head.",
+    "Slide the washer down over the standing bolt.",
+    "Drop the washer over the shank of the standing bolt.",
+    "Place the washer on the bolt so it rests on the bolt's head.",
+    "Thread the washer onto the upright bolt.",
+    "Fit the washer over the bolt that stands on its head.",
+    "Lower the washer onto the standing bolt until it rests on the head.",
+    "Put the washer around the bolt's shank, resting on its head.",
+    "Slip the washer over the bolt."
+  ],
+  "clutter": [{"part": "nut_m12"}, {"part": "nut_m16"}, {"part": "nut_m20"}],
+  "description": "A bolt standing on its head (M30x100 on even seeds, M24x70 on odd) and an M33 washer lying flat. Put the washer around the shank, resting on the head; the bolt stays where it stands (within 3 cm).",
+  "variants": [
+    {
+      "parts": [
+        {
+          "id": "bolt",
+          "part": "bolt_m30x100",
+          "spawn": {
+            "xy": [0.68, -0.13],
+            "jitter": [0.04, 0.02],
+            "yaw_deg": 0,
+            "yaw_jitter_deg": 180,
+            "pose": "standing"
+          }
+        },
+        {
+          "id": "washer",
+          "part": "washer_m33",
+          "spawn": {"xy": [0.72, -0.34], "jitter": [0.04, 0.025], "yaw_deg": 0, "yaw_jitter_deg": 30}
+        }
+      ],
+      "goals": [{"part": "washer", "on": "bolt"}]
+    },
+    {
+      "parts": [
+        {
+          "id": "bolt",
+          "part": "bolt_m24x70",
+          "spawn": {
+            "xy": [0.68, -0.13],
+            "jitter": [0.04, 0.02],
+            "yaw_deg": 0,
+            "yaw_jitter_deg": 180,
+            "pose": "standing"
+          }
+        },
+        {
+          "id": "washer",
+          "part": "washer_m33",
+          "spawn": {"xy": [0.72, -0.34], "jitter": [0.04, 0.025], "yaw_deg": 0, "yaw_jitter_deg": 30}
+        }
+      ],
+      "goals": [{"part": "washer", "on": "bolt"}]
+    }
+  ],
+  "ordered": false,
+  "notes": "Washer-on-bolt goal (no seat): the bolt must start standing and has no goal of its own. The M33 washer (34 mm bore) fits over M24 and M30 shanks, not M16. Clutter is nuts only."
+}

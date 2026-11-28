@@ -1,0 +1,38 @@
+{
+  "task_id": "ex_washer_and_nut_to_tray",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Put the washer and the nut in the tray.",
+    "Place both the nut and the washer in the tray.",
+    "Move the washer and the nut over to the tray.",
+    "Drop the nut and the washer into the tray.",
+    "Put the nut in the tray, and the washer too.",
+    "Clear the washer and the nut off the table into the tray.",
+    "Transfer the washer and the nut to the tray.",
+    "Get both parts, the washer and the nut, into the tray."
+  ],
+  "description": "An M33 washer and an M30 nut. Both in the tray, either order.",
+  "parts": [
+    {
+      "id": "washer",
+      "part": "washer_m33",
+      "spawn": {"xy": [0.7, -0.15], "jitter": [0.04, 0.025], "yaw_deg": 0, "yaw_jitter_deg": 30}
+    },
+    {
+      "id": "nut",
+      "part": "nut_m30",
+      "spawn": {
+        "xy": [0.7, -0.33],
+        "jitter": [0.04, 0.025],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {"lying": 1, "on_edge": 1}
+      }
+    }
+  ],
+  "goals": [{"part": "washer", "seat": "tray"}, {"part": "nut", "seat": "tray"}],
+  "ordered": false,
+  "spawn_swap": true,
+  "notes": "Two tray goals share the tray. No clutter: nut or washer clutter would make 'the nut' / 'the washer' ambiguous, and bolts are never clutter."
+}

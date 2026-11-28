@@ -1,0 +1,34 @@
+{
+  "task_id": "ex_bolt_m16_to_hole",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Insert the bolt into the hole that matches its size.",
+    "Put the bolt in its matching hole.",
+    "Seat the bolt in the hole that fits it.",
+    "Stand the bolt in the hole that matches its size, head up.",
+    "Place the bolt into the correctly sized hole.",
+    "Insert the bolt into its hole in the block.",
+    "Find the hole that fits the bolt and insert the bolt.",
+    "Drop the bolt into the hole sized for it.",
+    "Put the bolt in the hole that matches it."
+  ],
+  "clutter": [{"part": "nut_m12"}, {"part": "nut_m16"}, {"part": "nut_m20"}],
+  "description": "An ISO 4017 M16x50 bolt lying (half), standing on its head (a quarter) or leaning on its head against the block's -y face (a quarter). Stand it head up in bore_m16, released and at rest.",
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m16x50",
+      "spawn": {
+        "xy": [0.72, -0.22],
+        "jitter": [0.06, 0.06],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": {"lying": 2, "standing": 1, "leaning": 1}
+      }
+    }
+  ],
+  "goals": [{"part": "bolt", "seat": "bore_m16"}],
+  "ordered": false,
+  "notes": "Single bolt, so 'its matching hole' is decided by its size alone. A standing or leaning start needs a regrasp to turn the bolt head up."
+}

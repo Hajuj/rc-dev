@@ -1,0 +1,28 @@
+{
+  "task_id": "ex_washer_over_bore_m30",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Lay the washer flat over the largest hole.",
+    "Put the washer over the biggest hole in the block.",
+    "Center the washer on the largest round hole.",
+    "Place the washer flat on top of the widest hole.",
+    "Cover the largest hole with the washer, lying flat and centred.",
+    "Set the washer down over the biggest round hole.",
+    "Put the washer on the block, centred over its largest hole.",
+    "Place the washer over the 35 mm hole.",
+    "Lay the washer on the widest bore, centred on it."
+  ],
+  "clutter": [{"part": "nut_m12"}, {"part": "nut_m16"}, {"part": "nut_m20"}],
+  "description": "A DIN 125-A M33 washer lying flat. Lay it flat on the top face over the 35 mm hole (bore_m30), centred within 5 mm.",
+  "parts": [
+    {
+      "id": "washer",
+      "part": "washer_m33",
+      "spawn": {"xy": [0.72, -0.22], "jitter": [0.06, 0.06], "yaw_deg": 0, "yaw_jitter_deg": 30}
+    }
+  ],
+  "goals": [{"part": "washer", "seat": "bore_m30"}],
+  "ordered": false,
+  "notes": "A washer goal in a hole is the washer lying over its mouth. 'Largest hole' means the round holes (20/28/35 mm); hex pockets are pockets. Clutter is nuts only."
+}

@@ -1,0 +1,40 @@
+{
+  "task_id": "ex_bolt_m30_to_tray_decoy",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Pick up the bolt and place it in the tray.",
+    "Put the bolt in the tray.",
+    "Drop the bolt into the tray.",
+    "Move the bolt over to the tray.",
+    "Place the bolt in the tray.",
+    "Get the bolt into the tray.",
+    "Set the bolt down inside the tray.",
+    "Carry the bolt to the tray and let go of it there.",
+    "Put the bolt, not the washer, in the tray."
+  ],
+  "clutter": [{"part": "nut_m12"}, {"part": "nut_m16"}, {"part": "nut_m20"}],
+  "description": "An M30x100 bolt (lying, leaning or standing on its head) and a DIN 125-A M33 washer lying flat. Only the bolt goes in the tray; the washer in the tray zeroes the episode.",
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m30x100",
+      "spawn": {
+        "xy": [0.68, -0.13],
+        "jitter": [0.04, 0.02],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": {"lying": 2, "leaning": 1, "standing": 1}
+      }
+    },
+    {
+      "id": "washer",
+      "part": "washer_m33",
+      "spawn": {"xy": [0.72, -0.34], "jitter": [0.04, 0.025], "yaw_deg": 0, "yaw_jitter_deg": 30}
+    }
+  ],
+  "goals": [{"part": "bolt", "seat": "tray"}],
+  "decoys": [{"part": "washer", "not_in": ["tray"]}],
+  "ordered": false,
+  "notes": "The washer is a decoy of another kind: it must stay out of the tray. Clutter is nuts only, so 'the washer' in the last phrasing stays unambiguous."
+}

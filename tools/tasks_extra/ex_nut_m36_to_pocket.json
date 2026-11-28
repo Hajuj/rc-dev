@@ -1,0 +1,34 @@
+{
+  "task_id": "ex_nut_m36_to_pocket",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Seat the nut in the hex pocket that matches its size.",
+    "Put the nut in its matching hex pocket.",
+    "Place the nut flat in the hex pocket that fits it.",
+    "Seat the nut in its hex pocket.",
+    "Drop the nut into the hex pocket sized for it.",
+    "Put the nut into the hex pocket that matches it.",
+    "Find the hex pocket that fits the nut and seat the nut there.",
+    "Lay the nut in the matching hex pocket on top of the block.",
+    "Insert the nut into the correctly sized hex pocket."
+  ],
+  "clutter": [{"part": "washer_m16"}, {"part": "washer_m20"}],
+  "description": "An ISO 4032 M36 nut flat (half) or on one of its side flats (half). Seat it in hex_m36, either face down, flats aligned with the pocket.",
+  "parts": [
+    {
+      "id": "nut",
+      "part": "nut_m36",
+      "spawn": {
+        "xy": [0.72, -0.22],
+        "jitter": [0.06, 0.06],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {"lying": 1, "on_edge": 1}
+      }
+    }
+  ],
+  "goals": [{"part": "nut", "seat": "hex_m36"}],
+  "ordered": false,
+  "notes": "A larger pocket would take the smaller nuts loosely and does not count. Clutter is washers only."
+}

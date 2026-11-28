@@ -17,4 +17,46 @@ Coverage target (B19), every row at least one task, each with a paraphrased inst
 | size-only ("the larger nut") and position ("nearer the tray") phrasing | pairs of one kind |
 | clutter (M12-M20) and decoys | all |
 
+## Tasks (29; one JSON file per task, all `"visibility": "public"`, no `wire_id`)
+
+Spawn xy are in the task-file frame of the public tasks (the engine shifts them with the fixture's
+nominal pose); every region is off the fixture's -y side. Clutter: never a kind the instruction names.
+
+| Task | Parts (start poses) | Goals | Order | Decoy | Phrasing |
+|---|---|---|---|---|---|
+| ex_bolt_m16_to_tray | M16x50 (lying/standing/leaning) | tray | - | - | the bolt |
+| ex_bolt_m24_to_tray | M24x70 (lying/standing/leaning) | tray | - | - | the bolt |
+| ex_bolt_m30_to_tray_decoy | M30x100 (lying/leaning/standing), washer_m33 | bolt -> tray | - | washer not in tray | the bolt |
+| ex_nut_m24_to_tray | nut_m24 (flat/on edge) | tray | - | - | the nut |
+| ex_nut_m30_to_tray | nut_m30 (flat/on edge) | tray | - | - | the nut |
+| ex_nut_m36_to_tray | nut_m36 (flat/on edge) | tray | - | - | the nut |
+| ex_washer_to_tray | washer_m33 | tray | - | - | the washer |
+| ex_bolt_m16_to_hole | M16x50 (lying/standing/leaning) | bore_m16 | - | - | its matching hole |
+| ex_bolt_m24_to_hole | M24x70 (lying/standing/leaning) | bore_m24 | - | - | its matching hole |
+| ex_bolt_m30_to_hole | M30x100 (lying/standing/leaning) | bore_m30 | - | - | its matching hole |
+| ex_nut_m24_to_pocket | nut_m24 (flat/on edge) | hex_m24 | - | - | its matching hex pocket |
+| ex_nut_m30_to_pocket | nut_m30 (flat/on edge) | hex_m30 | - | - | its matching hex pocket |
+| ex_nut_m36_to_pocket | nut_m36 (flat/on edge) | hex_m36 | - | - | its matching hex pocket |
+| ex_washer_over_bore_m30 | washer_m33 | washer over bore_m30 | - | - | the largest hole |
+| ex_bolt_through_washer | M30x100 (lying/standing), washer_m33 | washer over bore_m30, then bolt in bore_m30 `on` washer | ordered | - | washer, then bolt |
+| ex_washer_on_standing_bolt | variants: M30x100 or M24x70 standing, washer_m33 | washer `on` bolt (no seat) | - | - | the standing bolt |
+| ex_bolt_standing_in_tray | variants: M16x50 / M24x70 / M30x100 lying | tray, `pose: standing` | - | - | stand it on its head |
+| ex_bolt_and_nut_any_order | M24x70 (lying/leaning), nut_m36 | bore_m24, hex_m36 | any | - | bolt and nut |
+| ex_bolt_then_nut_ordered | M30x100 (lying/leaning), nut_m24 | bore_m30, then hex_m24 | ordered | - | "then", "first" |
+| ex_smaller_bolt_and_nut | M16x50, M30x100, nut_m24 | bore_m16, hex_m24 | any | M30 not in any hole | the smaller bolt; nearer the robot (`when`) |
+| ex_two_bolts_any_order | M16x50, M24x70 (spawn_swap) | bore_m16, bore_m24 | any | - | both bolts |
+| ex_two_bolts_ordered | M30x100, M16x50 (spawn_swap) | bore_m30, then bore_m16 | ordered | - | larger first, then smaller |
+| ex_two_nuts_any_order | nut_m30, nut_m36 (spawn_swap) | hex_m30, hex_m36 | any | - | both nuts |
+| ex_two_nuts_ordered | nut_m24, nut_m36 (spawn_swap) | hex_m24, then hex_m36 | ordered | - | smaller first, then larger |
+| ex_washer_and_nut_to_tray | washer_m33, nut_m30 (spawn_swap) | both tray | any | - | the washer and the nut (no clutter) |
+| ex_larger_nut_to_pocket | nut_m36, nut_m24 (spawn_swap) | hex_m36 | - | M24 not in any pocket | the larger nut; nearer robot/tray (`when`) |
+| ex_smaller_nut_to_tray | nut_m30, nut_m36 (spawn_swap) | M30 -> tray | - | M36 not in tray | the smaller nut; nearer tray/robot (`when`) |
+| ex_shorter_bolt_to_tray | M16x50, M30x100 (spawn_swap) | M16 -> tray | - | M30 not in tray | the shorter bolt; nearer tray/robot (`when`) |
+| ex_longer_bolt_to_hole | M24x70, M16x50 (spawn_swap) | bore_m24 | - | M16 not in any hole | the longer bolt; nearer tray/robot (`when`) |
+
+Check: `python tools/tasks_extra/validate.py` (registers the pack with the engine's `load_packs`; prints
+task count, kit parts used vs missing, goal shapes) and `pytest -q tests/test_tasks_extra.py`. Without
+MuJoCo the validator uses a stand-in module: load_packs still runs its full JSON validation, but no
+scene is built and no episode drawn (`--reset-seeds N` does that on a machine with the engine's deps).
+
 This pack is for training and eval only; never copy hidden-task guesses into `policy/`.

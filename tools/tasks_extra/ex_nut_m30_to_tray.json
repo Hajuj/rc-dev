@@ -1,0 +1,34 @@
+{
+  "task_id": "ex_nut_m30_to_tray",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Pick up the nut and place it in the tray.",
+    "Put the nut in the tray.",
+    "Drop the nut into the tray.",
+    "Move the nut over to the tray.",
+    "Place the nut in the tray.",
+    "Get the nut into the tray.",
+    "Set the nut down inside the tray.",
+    "Carry the nut to the tray and release it there.",
+    "Transfer the nut to the tray."
+  ],
+  "clutter": [{"part": "washer_m12"}, {"part": "washer_m16"}, {"part": "washer_m20"}],
+  "description": "An ISO 4032 M30 nut off the fixture's -y side, flat on a face (half) or standing on one of its side flats (half). Leave it in the tray, released and at rest.",
+  "parts": [
+    {
+      "id": "nut",
+      "part": "nut_m30",
+      "spawn": {
+        "xy": [0.72, -0.22],
+        "jitter": [0.06, 0.06],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {"lying": 1, "on_edge": 1}
+      }
+    }
+  ],
+  "goals": [{"part": "nut", "seat": "tray"}],
+  "ordered": false,
+  "notes": "Clutter is small washers only: a clutter nut would make 'the nut' ambiguous."
+}

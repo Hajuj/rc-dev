@@ -1,0 +1,47 @@
+{
+  "task_id": "ex_longer_bolt_to_hole",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Insert the longer bolt into the hole that matches its size.",
+    "Put the larger bolt in its matching hole.",
+    "Seat the longer of the two bolts in the hole that fits it.",
+    "Insert the bigger bolt into its hole; leave the other bolt alone.",
+    "Take the longer bolt and stand it in its matching hole.",
+    "Put the larger bolt into the hole sized for it.",
+    {
+      "text": "Insert the bolt nearer the tray into the hole that matches its size.",
+      "when": ["nearest:long_bolt:tray"]
+    },
+    {
+      "text": "Insert the bolt closer to the robot into its matching hole.",
+      "when": ["nearest:long_bolt:robot"]
+    },
+    "Only the longer bolt goes in a hole: the one that matches it."
+  ],
+  "clutter": [{"part": "nut_m12"}, {"part": "washer_m16"}, {"part": "nut_m20"}, {"part": "washer_m12"}],
+  "description": "An M24x70 and an M16x50 bolt. Insert the M24 into the 28 mm hole. The M16 is a decoy: in any hole it zeroes the episode.",
+  "parts": [
+    {
+      "id": "long_bolt",
+      "part": "bolt_m24x70",
+      "spawn": {
+        "xy": [0.7, -0.15],
+        "jitter": [0.045, 0.028],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {"lying": 3, "leaning": 1}
+      }
+    },
+    {
+      "id": "short_bolt",
+      "part": "bolt_m16x50",
+      "spawn": {"xy": [0.7, -0.34], "jitter": [0.045, 0.028], "yaw_deg": 0, "yaw_jitter_deg": 30}
+    }
+  ],
+  "goals": [{"part": "long_bolt", "seat": "bore_m24"}],
+  "decoys": [{"part": "short_bolt", "not_in": ["bore_m16", "bore_m24", "bore_m30"]}],
+  "ordered": false,
+  "spawn_swap": true,
+  "notes": "Mirror of the public P2 decoy (larger bolt is the target). spawn_swap on odd seeds. Clutter nuts and washers."
+}

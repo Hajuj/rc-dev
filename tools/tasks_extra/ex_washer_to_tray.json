@@ -1,0 +1,28 @@
+{
+  "task_id": "ex_washer_to_tray",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Pick up the washer and place it in the tray.",
+    "Put the washer in the tray.",
+    "Drop the washer into the tray.",
+    "Move the washer over to the tray.",
+    "Place the washer in the tray.",
+    "Get the washer into the tray.",
+    "Set the washer down inside the tray.",
+    "Carry the washer to the tray and release it there.",
+    "Transfer the washer to the tray."
+  ],
+  "clutter": [{"part": "nut_m12"}, {"part": "nut_m16"}, {"part": "nut_m20"}],
+  "description": "A DIN 125-A M33 washer (60 mm OD) lying flat off the fixture's -y side. Leave it in the tray, released and at rest.",
+  "parts": [
+    {
+      "id": "washer",
+      "part": "washer_m33",
+      "spawn": {"xy": [0.72, -0.22], "jitter": [0.06, 0.06], "yaw_deg": 0, "yaw_jitter_deg": 30}
+    }
+  ],
+  "goals": [{"part": "washer", "seat": "tray"}],
+  "ordered": false,
+  "notes": "Clutter is nuts only: a clutter washer would make 'the washer' ambiguous."
+}

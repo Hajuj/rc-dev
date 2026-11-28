@@ -1,0 +1,45 @@
+{
+  "task_id": "ex_bolt_then_nut_ordered",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Insert the bolt into the hole that matches its size, then seat the nut in the hex pocket that matches its size.",
+    "First put the bolt in its matching hole, then put the nut in its matching hex pocket.",
+    "Seat the bolt in its hole first; after that, seat the nut in its hex pocket.",
+    "Bolt first: insert it into its matching hole, then seat the nut in its hex pocket.",
+    "Start with the bolt in the hole that fits it, then place the nut in the hex pocket that fits it.",
+    "Put the bolt in its hole, and only then the nut in its hex pocket.",
+    "Insert the bolt into its matching hole before seating the nut in its matching hex pocket.",
+    "Begin by inserting the bolt into its hole, then finish by seating the nut in its hex pocket.",
+    "After the bolt is in its matching hole, seat the nut in its matching hex pocket."
+  ],
+  "clutter": [{"part": "washer_m12"}, {"part": "washer_m16"}, {"part": "washer_m20"}],
+  "description": "An M30x100 bolt and an M24 nut. Bolt into the 35 mm hole first, then the nut into the 41 mm hex pocket. The nut seated before the bolt breaks the order.",
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m30x100",
+      "spawn": {
+        "xy": [0.68, -0.13],
+        "jitter": [0.04, 0.02],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": {"lying": 3, "leaning": 1}
+      }
+    },
+    {
+      "id": "nut",
+      "part": "nut_m24",
+      "spawn": {
+        "xy": [0.72, -0.34],
+        "jitter": [0.04, 0.025],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {"lying": 1, "on_edge": 1}
+      }
+    }
+  ],
+  "goals": [{"part": "bolt", "seat": "bore_m30"}, {"part": "nut", "seat": "hex_m24"}],
+  "ordered": true,
+  "notes": "Ordered (goal list order). Every phrasing states bolt first. Clutter is washers only."
+}

@@ -1,0 +1,41 @@
+{
+  "task_id": "ex_shorter_bolt_to_tray",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Put the shorter bolt in the tray.",
+    "Place the shorter of the two bolts in the tray.",
+    "Move the smaller bolt to the tray and leave the other one.",
+    "Drop the shorter bolt into the tray.",
+    "Pick up the smaller bolt and set it in the tray.",
+    "Transfer the shorter bolt to the tray.",
+    {"text": "Put the bolt nearer the tray in the tray.", "when": ["nearest:short_bolt:tray"]},
+    {"text": "Move the bolt closer to the robot into the tray.", "when": ["nearest:short_bolt:robot"]},
+    "Only the shorter bolt goes in the tray."
+  ],
+  "clutter": [{"part": "nut_m12"}, {"part": "washer_m16"}, {"part": "nut_m20"}, {"part": "washer_m12"}],
+  "description": "An M16x50 and an M30x100 bolt. The M16 goes in the tray; the M30 in the tray zeroes the episode.",
+  "parts": [
+    {
+      "id": "short_bolt",
+      "part": "bolt_m16x50",
+      "spawn": {
+        "xy": [0.68, -0.13],
+        "jitter": [0.04, 0.02],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": {"lying": 3, "standing": 1}
+      }
+    },
+    {
+      "id": "long_bolt",
+      "part": "bolt_m30x100",
+      "spawn": {"xy": [0.72, -0.34], "jitter": [0.04, 0.025], "yaw_deg": 0, "yaw_jitter_deg": 180}
+    }
+  ],
+  "goals": [{"part": "short_bolt", "seat": "tray"}],
+  "decoys": [{"part": "long_bolt", "not_in": ["tray"]}],
+  "ordered": false,
+  "spawn_swap": true,
+  "notes": "Size-only phrasing ('shorter', 'smaller') with a same-kind decoy; position phrasings conditional. spawn_swap on odd seeds. Clutter nuts and washers."
+}

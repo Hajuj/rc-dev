@@ -1,0 +1,34 @@
+{
+  "task_id": "ex_bolt_m24_to_tray",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Pick up the bolt and place it in the tray.",
+    "Put the bolt in the tray.",
+    "Drop the bolt into the tray.",
+    "Move the bolt over to the tray.",
+    "Place the bolt in the tray.",
+    "Get the bolt into the tray.",
+    "Set the bolt down inside the tray.",
+    "Carry the bolt to the tray and let go of it there.",
+    "Transfer the bolt to the tray."
+  ],
+  "clutter": [{"part": "nut_m12"}, {"part": "washer_m16"}, {"part": "nut_m20"}, {"part": "washer_m12"}],
+  "description": "An ISO 4017 M24x70 bolt off the fixture's -y side, lying on its side (half), standing on its head (a quarter) or leaning on its head against the block's -y face (a quarter). Leave it in the tray, released and at rest, in any pose.",
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m24x70",
+      "spawn": {
+        "xy": [0.72, -0.22],
+        "jitter": [0.06, 0.06],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": {"lying": 2, "standing": 1, "leaning": 1}
+      }
+    }
+  ],
+  "goals": [{"part": "bolt", "seat": "tray"}],
+  "ordered": false,
+  "notes": "Same shape as the public bolt_to_tray with a smaller bolt. Clutter is nuts and small washers; bolts are never clutter, so 'the bolt' stays unambiguous."
+}

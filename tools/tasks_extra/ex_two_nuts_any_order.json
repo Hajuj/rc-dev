@@ -1,0 +1,46 @@
+{
+  "task_id": "ex_two_nuts_any_order",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Seat both nuts in the hex pockets that match their sizes.",
+    "Put each nut in its matching hex pocket.",
+    "Place the two nuts in the hex pockets that fit them.",
+    "Seat the smaller nut and the larger nut in their own hex pockets.",
+    "Put both nuts into their matching hex pockets.",
+    "Each nut goes in the hex pocket that matches its size.",
+    "Seat the larger nut in its hex pocket and the smaller nut in its hex pocket.",
+    "Drop both nuts into the correctly sized hex pockets.",
+    "Fill the two matching hex pockets with the two nuts."
+  ],
+  "clutter": [{"part": "washer_m12"}, {"part": "washer_m16"}, {"part": "washer_m20"}],
+  "description": "An M30 and an M36 nut (flat or on edge). M30 into the 51 mm pocket, M36 into the 60 mm pocket, either order. The M30 in the 60 mm pocket does not count.",
+  "parts": [
+    {
+      "id": "small_nut",
+      "part": "nut_m30",
+      "spawn": {
+        "xy": [0.7, -0.15],
+        "jitter": [0.04, 0.025],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {"lying": 1, "on_edge": 1}
+      }
+    },
+    {
+      "id": "large_nut",
+      "part": "nut_m36",
+      "spawn": {
+        "xy": [0.7, -0.33],
+        "jitter": [0.04, 0.025],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {"lying": 3, "on_edge": 1}
+      }
+    }
+  ],
+  "goals": [{"part": "small_nut", "seat": "hex_m30"}, {"part": "large_nut", "seat": "hex_m36"}],
+  "ordered": false,
+  "spawn_swap": true,
+  "notes": "Unordered, same kind. spawn_swap on odd seeds. Clutter washers only."
+}

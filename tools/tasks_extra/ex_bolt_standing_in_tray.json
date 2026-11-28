@@ -1,0 +1,52 @@
+{
+  "task_id": "ex_bolt_standing_in_tray",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Stand the bolt on its head in the tray.",
+    "Put the bolt in the tray, standing upright on its head.",
+    "Place the bolt in the tray head down, shank pointing up.",
+    "Set the bolt upright in the tray, resting on its head.",
+    "Move the bolt into the tray and stand it on its head.",
+    "Put the bolt in the tray so it stands on its head.",
+    "Stand the bolt up in the tray with its head on the tray floor.",
+    "Place the bolt standing on its head inside the tray.",
+    "Get the bolt into the tray, standing head down."
+  ],
+  "clutter": [{"part": "nut_m16"}, {"part": "washer_m20"}, {"part": "nut_m12"}],
+  "description": "One bolt lying on its side (M16x50, M24x70 or M30x100 by seed % 3). Leave it standing on its head in the tray, released and at rest.",
+  "variants": [
+    {
+      "parts": [
+        {
+          "id": "bolt",
+          "part": "bolt_m16x50",
+          "spawn": {"xy": [0.72, -0.22], "jitter": [0.06, 0.06], "yaw_deg": 0, "yaw_jitter_deg": 180}
+        }
+      ],
+      "goals": [{"part": "bolt", "seat": "tray", "pose": "standing"}]
+    },
+    {
+      "parts": [
+        {
+          "id": "bolt",
+          "part": "bolt_m24x70",
+          "spawn": {"xy": [0.72, -0.22], "jitter": [0.06, 0.06], "yaw_deg": 0, "yaw_jitter_deg": 180}
+        }
+      ],
+      "goals": [{"part": "bolt", "seat": "tray", "pose": "standing"}]
+    },
+    {
+      "parts": [
+        {
+          "id": "bolt",
+          "part": "bolt_m30x100",
+          "spawn": {"xy": [0.72, -0.22], "jitter": [0.06, 0.06], "yaw_deg": 0, "yaw_jitter_deg": 180}
+        }
+      ],
+      "goals": [{"part": "bolt", "seat": "tray", "pose": "standing"}]
+    }
+  ],
+  "ordered": false,
+  "notes": "Tray goal with pose 'standing' (the only goal pose the engine knows). Needs a regrasp from lying to head-down."
+}
