@@ -107,6 +107,7 @@ class EpisodeContext:
     act_s: float = 0.0
     stage_s: dict[str, float] = field(default_factory=dict)
     fixture_frame: _FixtureFrame | None = None
+    wrist_fallback: tuple[Any, Any, int] | None = None
 
 
 def decode_jpeg(payload: Any) -> Any:
@@ -403,6 +404,8 @@ class TeamPolicy(Policy):
                     frame.parts = ()
         if not ep.coarse_parts:
             ep.coarse_parts = frame.parts
+            if frame.parts and frame.side_images and any(image is not None for image in frame.side_images):
+                ep.wrist_fallback = frame.wrist, frame.camera, frame.step
         if fixture is None or (
             learned is not None and classical is not None and _fixture_estimates_disagree(learned, classical)
         ):
@@ -541,6 +544,8 @@ class TeamPolicy(Policy):
                          f"[{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in spec.placements)}]")
             except Exception as exc:  # noqa: BLE001
                 _log(f"goal cross-check failed: {exc!r}")
+        if ep.wrist_fallback is not None and self._retry_wrist_only(ep, spec):
+            return
         ep.spec = spec
         fixture, parts = ep.scene.fixture, ep.scene.parts
         _log(f"{ep.episode_id} step {step}: fixture ({fixture.position[0]:.3f}, {fixture.position[1]:.3f}) "
@@ -549,6 +554,25 @@ class TeamPolicy(Policy):
              f"{len(spec.placements)} placements "
              f"[{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in spec.placements)}] "
              f"conf {spec.confidence:.2f}; goal {'ok' if goal is not None else 'missing'}")
+
+    def _retry_wrist_only(self, ep: EpisodeContext, spec: TaskSpec) -> bool:
+        from policy.perception.parts import detect_parts
+
+        assert ep.scene is not None and ep.wrist_fallback is not None
+        bound = [part for p in spec.placements if (part := ep.scene.part(p.part_track_id)) is not None]
+        if not bound or any(part.kit is not None for part in bound):
+            ep.wrist_fallback = None
+            return False
+        self._check_act_deadline()
+        wrist, camera, step = ep.wrist_fallback
+        ep.wrist_fallback = None
+        parts = tuple(detect_parts(wrist, camera, step))
+        if not parts:
+            return False
+        ep.inspected.clear()
+        ep.coarse_parts = parts
+        ep.scene = replace(ep.scene, parts=parts)
+        return True
 
     # ------------------------------------------------------------- control
 
