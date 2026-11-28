@@ -113,6 +113,13 @@ _NEG_SPLIT = frozenset({"without"})
 _DESC_SPLIT = frozenset({"while", "whilst"})
 
 
+def _has_until_placement(tokens: list[str], start: int) -> bool:
+    boundary = _CLAUSE_SPLIT | _ORDER_SPLIT | C.ORDER_WORDS
+    end = next((i for i in range(start, len(tokens)) if tokens[i] in boundary), len(tokens))
+    step = _parse_clause(tokens[start:end])
+    return step is not None and not step.part.pronoun and _has_seat(step)
+
+
 def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     """Split on separators and order words. Returns clauses in execution order, whether an order was
     stated, and how many clauses came before a colon (a heading such as "Use the bolt and the nut:")."""
@@ -145,9 +152,11 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             i += 1
         elif tok in _ORDER_SPLIT:
             ordered = True
-            if tok in ("after", "until") and current:
-                swaps.append(len(clauses))         # "A after B" / "don't A until B": B runs first
-                if tok == "until" and current[0] == "dont" and len(current) > 1:
+            if tok == "after" and current:
+                swaps.append(len(clauses))
+            if tok == "until" and current and _has_until_placement(tokens, i + 1):
+                swaps.append(len(clauses))
+                if current[0] == "dont" and len(current) > 1:
                     current = current[1:]
             if tok == "before" and not current and not clauses:
                 swaps.append(0)                    # "Before A, B": B runs first

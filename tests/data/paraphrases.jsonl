@@ -338,3 +338,4 @@
 {"text":"Take the farther nut from the tray's point of view and put it in the tray.","scene":{"r1":["washer_m12",0.89,-0.34],"r4":["nut_m36",0.74,-0.14],"r9":["nut_m24",0.52,-0.35]},"expected":[["r9","tray","",""]],"ordered":false}
 {"text":"Bring the nut with the greater distance from the tray into the tray.","scene":{"r1":["nut_m36",0.746,-0.135],"r4":["nut_m24",0.526,-0.345],"r7":["washer_m12",0.896,-0.335]},"expected":[["r4","tray","",""]],"ordered":false}
 {"text":"Transfer the nut farther from the arm to the dish and leave the other nut alone.","scene":{"r1":["nut_m24",0.752,-0.13],"r2":["washer_m12",0.902,-0.33],"r7":["nut_m36",0.532,-0.34]},"expected":[["r1","tray","",""]],"ordered":false}
+{"text":"Don't move the nut until later; put the bolt in the tray.","scene":{"nut":["nut_m24",0.75,-0.13],"bolt":["bolt_m24x70",0.53,-0.34]},"expected":[["bolt","tray","",""]],"ordered":false}
