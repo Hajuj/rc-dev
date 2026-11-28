@@ -88,6 +88,7 @@ def safe_chunk(kin: Any, anchor: np.ndarray, observed: np.ndarray, gripper: floa
 class SeanACTPolicy(Policy):
     def __init__(self) -> None:
         self.episode = None
+        self.fallback_count = 0
         self._goal = None
         self._goal_episode = None
 
@@ -140,6 +141,7 @@ class SeanACTPolicy(Policy):
     def act(self, observation: dict[str, Any]) -> dict[str, Any]:
         state = self.episode
         if state is None:
+            self.fallback_count += 1
             return hold(1.0)
         try:
             ep_id, step = observation["episode_id"], observation["step"]
@@ -151,10 +153,12 @@ class SeanACTPolicy(Policy):
             try:
                 action = self._act(observation, ep_id)
             except Exception as exc:
+                self.fallback_count += 1
                 print(f"[act_sean] {exc!r}", flush=True)
                 action = hold(state.gripper)
             return state.commit(ep_id, step, action)
         except Exception as exc:
+            self.fallback_count += 1
             print(f"[act_sean] {exc!r}", flush=True)
             return hold(state.gripper)
 

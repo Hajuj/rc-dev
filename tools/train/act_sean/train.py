@@ -13,12 +13,23 @@ from typing import Callable
 import numpy as np
 
 from policy.learned.act_sean import (
-    ACTION, ACTION_DIM, CHUNK, IMAGE_HW, IMAGE_KEYS, STATE, STATE_DIM, normalize_images,
+    ACTION, ACTION_DIM, CHUNK, IMAGE_HW, IMAGE_KEYS, STATE, STATE_DIM, SeanACTPolicy, normalize_images,
 )
+from policy.safety import validate_action
 from tools.train.act_sean.dataset import TrainingFrames, load_demo, normalization, read_demos
 
 BATCH = 32
 HOLDOUT_MODULUS = 11
+
+
+def verify_action(agent: SeanACTPolicy, observation: dict) -> int:
+    action = agent.act(observation)
+    if agent.fallback_count:
+        raise RuntimeError("ACT inference fell back to a hold during offline verification")
+    actions = validate_action(action)
+    if not actions:
+        raise RuntimeError("ACT did not produce a valid chunk")
+    return len(actions)
 
 
 def build_model(device: str):

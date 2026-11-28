@@ -1,6 +1,7 @@
 import base64
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD  # noqa: E402
 from policy.learned.act_sean import ACTION_DIM, CAMERAS, CHUNK, IMAGE_KEYS, SeanACTPolicy, safe_chunk  # noqa: E402
 from policy.safety import hold, validate_action  # noqa: E402
 from tools.train.act_sean.dataset import Demo, normalization  # noqa: E402
+from tools.train.act_sean.train import verify_action  # noqa: E402
 
 
 def test_dart_labels_anchor_clean_targets_to_executed_state():
@@ -88,3 +90,19 @@ def test_act_contract_bad_frames_retries_and_episode_reset(monkeypatch):
     assert agent.episode.target[0] == pytest.approx(HOME_Q[0] - 0.032)
     assert agent.act({**obs, "episode_id": "b"}) == action
     np.testing.assert_array_equal(inputs[0], inputs[1])
+
+
+def test_offline_verify_rejects_inference_error_without_rejecting_safety_hold(monkeypatch):
+    agent = SeanACTPolicy()
+    agent.episode = SimpleNamespace(gripper=0.4, begin_step=lambda *_: None,
+                                    commit=lambda _ep, _step, action: action)
+    obs = {"episode_id": "offline", "step": 0}
+    monkeypatch.setattr(agent, "_act", lambda *_: hold(0.4))
+    assert verify_action(agent, obs) == 1
+
+    def failed_inference(*_):
+        raise RuntimeError("inference failed")
+
+    monkeypatch.setattr(agent, "_act", failed_inference)
+    with pytest.raises(RuntimeError, match="fell back to a hold"):
+        verify_action(agent, obs)

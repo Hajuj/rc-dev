@@ -81,7 +81,7 @@ def verify(dart_revision: str, git_revision: str, jpeg: bytes) -> dict:
 
     from policy.common.config import HOME_Q
     from policy.learned.act_sean import CAMERAS, SeanACTPolicy
-    from policy.safety import validate_action
+    from tools.train.act_sean.train import verify_action
 
     folder = OUTPUT / git_revision / dart_revision
     os.environ["RC_WEIGHTS_DIR"] = str(folder / "best")
@@ -90,10 +90,7 @@ def verify(dart_revision: str, git_revision: str, jpeg: bytes) -> dict:
     views = dict.fromkeys(CAMERAS, base64.b64encode(jpeg).decode("ascii"))
     obs = {"episode_id": "offline-act-sean", "step": 0, "goal": views, "images": views,
            "proprio": {"joint_pos": HOME_Q, "gripper": 1.0}}
-    actions = validate_action(agent.act(obs))
-    if not actions:
-        raise RuntimeError("ACT did not produce a valid chunk")
-    return {"actions": len(actions), **json.loads((folder / "best.json").read_text())}
+    return {"actions": verify_action(agent, obs), **json.loads((folder / "best.json").read_text())}
 
 
 @app.function(image=base_image, volumes={str(OUTPUT): RESULTS}, cpu=2, memory=4096, timeout=600,
