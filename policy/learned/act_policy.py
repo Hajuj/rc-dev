@@ -115,8 +115,12 @@ def blend_plans(plans: Any, step: int, count: int, decay: float) -> tuple[Any, A
 
 
 def pick_device() -> str:
+    """CUDA, else Apple MPS, else CPU; RC_ACT_DEVICE overrides (benchmarks, or a GPU-memory emergency)."""
     import torch
 
+    forced = os.environ.get("RC_ACT_DEVICE")
+    if forced:
+        return forced
     if torch.cuda.is_available():
         return "cuda"
     if torch.backends.mps.is_available():
