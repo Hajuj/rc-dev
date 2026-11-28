@@ -25,6 +25,25 @@ def test_eval_image_is_opt_in(monkeypatch, flags, image):
     assert seen == [("candidate", 4, image)]
 
 
+@pytest.mark.parametrize(("flags", "image", "other_image"),
+                         [([], "scripted", "v13-learned"), (["--image", "v13-learned"], "v13-learned", "scripted")])
+def test_eval_without_names_discovers_candidates_missing_requested_image(tmp_path, monkeypatch, flags, image,
+                                                                       other_image):
+    monkeypatch.setattr(arena, "RESULTS", tmp_path)
+    other = arena.Candidate("other", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")
+    done = arena.Candidate("done", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")
+    base = {"sha": done.sha, "revision": done.revision, "suite_version": arena.SUITE["version"]}
+    arena.save_result(other, {**base, "image": other_image})
+    arena.save_result(done, {**base, "image": image})
+    seen = []
+    monkeypatch.setattr(arena, "candidates", lambda: [other, done])
+    monkeypatch.setattr(arena, "evaluate", lambda cand, gpus, **kw: seen.append((cand.name, kw["image"])))
+    monkeypatch.setattr(arena, "board", lambda: None)
+
+    assert arena.main(["eval", *flags]) == 0
+    assert seen == [("other", image)]
+
+
 def test_learned_result_is_not_a_scripted_result(tmp_path, monkeypatch):
     monkeypatch.setattr(arena, "RESULTS", tmp_path)
     cand = arena.Candidate("candidate", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")

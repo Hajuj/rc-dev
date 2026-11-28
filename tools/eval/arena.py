@@ -1007,7 +1007,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "register":
         register(args)
     elif args.cmd == "eval":
-        for cand in [by_name(n) for n in args.names] or [c for c in candidates() if load_result(c) is None]:
+        for cand in [by_name(n) for n in args.names] or [c for c in candidates() if load_result(c, args.image) is None]:
             evaluate(cand, args.gpus, image=args.image)
         board()
     elif args.cmd == "gate":
