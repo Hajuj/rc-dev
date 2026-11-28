@@ -114,6 +114,7 @@ class EpisodeContext:
     initial_fixture_frame: _FixtureFrame | None = None
     far_surveyed: bool = False
     far_survey_pending: bool = False
+    wrist_fallback: tuple[Any, Any, int] | None = None
 
 
 def _missing_instructed_part(instruction: str, scene: SceneEstimate) -> bool:
@@ -544,6 +545,8 @@ class TeamPolicy(Policy):
                             continue
                         parts += (replace(part, track_id=f"initial_{part.track_id}"),)
                 ep.coarse_parts = parts
+                if parts and frame.side_images and any(v is not None for v in frame.side_images.values()):
+                    ep.wrist_fallback = frame.wrist, frame.camera, frame.step
             ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=frame.step)
             ep.initial_fixture_frame = None
         ep.fixture_frame = None
@@ -775,6 +778,8 @@ class TeamPolicy(Policy):
                          f"[{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in spec.placements)}]")
             except Exception as exc:  # noqa: BLE001
                 _log(f"goal cross-check failed: {exc!r}")
+        if ep.wrist_fallback is not None and self._retry_wrist_only(ep, spec):
+            return
         ep.spec = spec
         fixture, parts = ep.scene.fixture, ep.scene.parts
         _log(f"{ep.episode_id} step {step}: fixture ({fixture.position[0]:.3f}, {fixture.position[1]:.3f}) "
@@ -783,6 +788,43 @@ class TeamPolicy(Policy):
              f"{len(spec.placements)} placements "
              f"[{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in spec.placements)}] "
              f"conf {spec.confidence:.2f}; goal {'ok' if goal is not None else 'missing'}")
+
+    def _retry_wrist_only(self, ep: EpisodeContext, spec: TaskSpec) -> bool:
+        from policy.perception.parts import detect_parts
+
+        assert ep.scene is not None and ep.wrist_fallback is not None
+        bound = [part for p in spec.placements if (part := ep.scene.part(p.part_track_id)) is not None]
+        if not bound or any(part.kit is not None for part in bound):
+            ep.wrist_fallback = None
+            return False
+        self._check_act_deadline()
+        wrist, camera, step = ep.wrist_fallback
+        ep.wrist_fallback = None
+        parts = list(ep.scene.parts)
+        wrist_parts = detect_parts(wrist, camera, step)
+        pairs = sorted((math.dist(side.position[:2], wrist_part.position[:2]), i, j)
+                       for i, side in enumerate(parts) for j, wrist_part in enumerate(wrist_parts))
+        matched_side: set[int] = set()
+        matched_wrist: set[int] = set()
+        bound_ids = {part.track_id for part in bound}
+        retried: set[str] = set()
+        for distance, i, j in pairs:
+            if distance > LOOK_ASSOCIATION_M:
+                break
+            if i in matched_side or j in matched_wrist:
+                continue
+            matched_side.add(i)
+            matched_wrist.add(j)
+            side = parts[i]
+            if side.track_id in bound_ids:
+                parts[i] = replace(wrist_parts[j], track_id=side.track_id, in_seat=side.in_seat)
+                retried.add(side.track_id)
+        if not retried:
+            return False
+        ep.inspected.difference_update(retried)
+        ep.coarse_parts = tuple(parts)
+        ep.scene = replace(ep.scene, parts=ep.coarse_parts)
+        return True
 
     # ------------------------------------------------------------- control
 
