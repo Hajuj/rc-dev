@@ -16,6 +16,7 @@ from policy.perception.fixture import (
     _TRAY_CORNERS,
     bright_top_face,
     estimate_fixture,
+    estimate_fixture_multiview,
     fit_rigid_2d,
     nominal_side_cameras,
 )
@@ -148,3 +149,29 @@ def test_bogus_cyan_blob_not_confidently_wrong() -> None:
     cv2.rectangle(img, (250, 130), (390, 220), CYAN_BGR, -1)
     est = estimate_fixture(img, camera)
     assert est is None or est.confidence <= 0.5
+
+
+def test_multiview_fusion_recovers_pose() -> None:
+    fx_xy = (0.61, -0.02)
+    fx_yaw = math.radians(-82.0)
+    cam1 = Camera.from_fovy(61.1, rotation_from_xyaxes((0.0, -1.0, 0.0, 1.0, 0.0, 0.0)), np.array([0.56, -0.04, 0.44]))
+    cam2 = Camera.from_fovy(61.1, rotation_from_xyaxes((0.0, -1.0, 0.0, 1.0, 0.0, 0.0)), np.array([0.66, 0.03, 0.42]))
+    img1 = render_fixture_3d(cam1, fx_xy, fx_yaw, shadow_half=True)
+    img2 = render_fixture_3d(cam2, fx_xy, fx_yaw, shadow_half=False)
+
+    est_mv = estimate_fixture_multiview([(img1, cam1), (img2, cam2)])
+    assert est_mv is not None
+    assert math.hypot(est_mv.position[0] - fx_xy[0], est_mv.position[1] - fx_xy[1]) < 0.002
+    assert abs(((est_mv.yaw - fx_yaw + math.pi) % (2.0 * math.pi)) - math.pi) < math.radians(0.5)
+    assert est_mv.confidence > 0.7
+
+    est_extra = estimate_fixture(img1, cam1, extra_views=[(img2, cam2)])
+    assert est_extra is not None
+    assert math.hypot(est_extra.position[0] - fx_xy[0], est_extra.position[1] - fx_xy[1]) < 0.002
+
+
+def test_off_table_pose_rejected() -> None:
+    # A fixture placed physically off the table (x = -0.3 m) must be rejected by tabletop bounds.
+    cam = Camera.from_fovy(61.1, rotation_from_xyaxes((0.0, -1.0, 0.0, 1.0, 0.0, 0.0)), np.array([-0.30, 0.0, 0.42]))
+    img = render_fixture_3d(cam, (-0.30, 0.0), 0.0, shadow_half=False)
+    assert estimate_fixture(img, cam) is None

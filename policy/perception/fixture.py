@@ -15,7 +15,7 @@ Method:
 from __future__ import annotations
 
 import math
-from typing import Mapping
+from typing import Mapping, Sequence
 
 import cv2
 import numpy as np
@@ -179,7 +179,9 @@ def nominal_side_cameras() -> dict[str, Camera]:
 def _poly_signed_dist(pts: np.ndarray, poly: np.ndarray) -> np.ndarray:
     """Signed distance (px) from pts (N, 2) to a convex polygon (M, 2): negative inside, positive outside."""
     a = poly
-    b = np.roll(poly, -1, axis=0)
+    b = np.empty_like(poly)
+    b[:-1] = poly[1:]
+    b[-1] = poly[0]
     ab = b - a
     ab_len2 = np.maximum(np.sum(ab * ab, axis=1), 1e-12)
     ap = pts[:, None, :] - a[None, :, :]
@@ -285,7 +287,11 @@ def _bore_local_contrast(value: np.ndarray, camera: Camera, pose: np.ndarray) ->
         inner = patch[dist2 <= r_px * r_px]
         ring = patch[(dist2 > (r_px + 2) ** 2) & (dist2 <= r_out * r_out)]
         if len(inner) >= 5 and len(ring) >= 10:
-            if float(np.percentile(ring, 70) - np.percentile(inner, 20)) >= config.FIXTURE_BORE_CONTRAST_MIN:
+            ri = int(0.7 * (len(ring) - 1))
+            ii = int(0.2 * (len(inner) - 1))
+            ring_p70 = float(np.partition(ring, ri)[ri])
+            inner_p20 = float(np.partition(inner, ii)[ii])
+            if ring_p70 - inner_p20 >= config.FIXTURE_BORE_CONTRAST_MIN:
                 confirmed += 1
     return (confirmed / visible if visible > 0 else 0.0), visible
 
@@ -411,6 +417,57 @@ def _refine_gauss_newton(
     return p, float(np.mean(final_err < config.FIXTURE_INLIER_PX))
 
 
+def _refine_gauss_newton_multiview(
+    pose: np.ndarray,
+    views_bnd: Sequence[tuple[np.ndarray, Camera]],
+    with_tray: bool,
+    iterations: int = config.FIXTURE_GN_ITERATIONS,
+) -> tuple[np.ndarray, float]:
+    """Joint multi-view Huber-reweighted Gauss-Newton across calibrated camera views."""
+    p = pose.astype(np.float64).copy()
+    eps = np.array([1e-4, 1e-4, 1e-3])
+    delta = config.FIXTURE_GN_HUBER_PX
+    damp = np.diag([config.FIXTURE_GN_DAMPING] * 3)
+    for _ in range(iterations):
+        jtj = damp.copy()
+        jtr = np.zeros(3, dtype=np.float64)
+        for bnd_pts, cam in views_bnd:
+            r0 = _union_signed_dist(bnd_pts, cam, p, with_tray=with_tray).astype(np.float64)
+            abs_r = np.abs(r0)
+            weights = np.where(abs_r <= delta, 1.0, delta / np.maximum(abs_r, 1e-9))
+            jac = np.empty((len(bnd_pts), 3), dtype=np.float64)
+            for k in range(3):
+                pk = p.copy()
+                pk[k] += eps[k]
+                jac[:, k] = (_union_signed_dist(bnd_pts, cam, pk, with_tray=with_tray) - r0) / eps[k]
+            jw = jac * weights[:, None]
+            jtj += jw.T @ jac
+            jtr += jw.T @ r0
+        try:
+            step = -np.linalg.solve(jtj, jtr)
+        except np.linalg.LinAlgError:
+            break
+        step[:2] = np.clip(step[:2], -config.FIXTURE_GN_MAX_STEP_M, config.FIXTURE_GN_MAX_STEP_M)
+        step[2] = float(np.clip(step[2], -config.FIXTURE_GN_MAX_STEP_RAD, config.FIXTURE_GN_MAX_STEP_RAD))
+        p += step
+        if float(np.hypot(step[0], step[1])) < 5e-5 and abs(step[2]) < 2e-4:
+            break
+    inliers = 0
+    total = 0
+    for bnd_pts, cam in views_bnd:
+        err = np.abs(_union_signed_dist(bnd_pts, cam, p, with_tray=with_tray))
+        inliers += int(np.count_nonzero(err < config.FIXTURE_INLIER_PX))
+        total += len(bnd_pts)
+    return p, (inliers / max(total, 1))
+
+
+def _in_table_bounds(pose: np.ndarray) -> bool:
+    """Reject physically impossible off-table fixture poses without assuming a nominal pose."""
+    x_min, x_max = config.PART_TABLE_X_BOUNDS_M
+    y_min, y_max = config.PART_TABLE_Y_BOUNDS_M
+    return x_min <= float(pose[0]) <= x_max and y_min <= float(pose[1]) <= y_max
+
+
 def _score_confidence(iou: float, inlier: float, bore_sc: float, n_vis: int, with_tray: bool) -> float:
     """Calibrated confidence: requires high IoU, high boundary inliers, and bore contrast confirmation."""
     iou_term = max(0.0, (iou - config.FIXTURE_IOU_FLOOR) / (0.98 - config.FIXTURE_IOU_FLOOR))
@@ -429,10 +486,14 @@ def _fit_single_view(
     *,
     with_tray: bool,
     half_m: float,
+    precomputed: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray | None, float, float]:
     """Fit fixture pose in one view; returns `(pose, confidence, best_iou)`."""
-    cm, value = _cyan_and_value(bgr)
-    filled, outer = _largest_filled(cm)
+    if precomputed is None:
+        cm, value = _cyan_and_value(bgr)
+        filled, outer = _largest_filled(cm)
+    else:
+        filled, outer, value = precomputed
     if len(outer) < config.FIXTURE_MIN_BOUNDARY_PTS:
         return None, 0.0, 0.0
     h, w = filled.shape
@@ -450,15 +511,19 @@ def _fit_single_view(
     if not seeds:
         return None, 0.0, 0.0
 
-    # Snap each of the 4 cardinal hypotheses in 1 cheap iteration, then fully refine the winner(s).
+    # Snap each of the 4 cardinal hypotheses in cheap iterations, then fully refine the winner(s).
     snapped: list[tuple[float, float, np.ndarray]] = []
     for seed in seeds:
         sp, _ = _refine_gauss_newton(
             seed, bnd_snap, camera, with_tray=with_tray, iterations=config.FIXTURE_SNAP_ITERATIONS
         )
         iou = _silhouette_iou(filled, camera, sp, with_tray=with_tray)
-        bore_sc, n_vis = _bore_local_contrast(value, camera, sp)
-        snapped.append((iou + (0.35 * bore_sc if n_vis > 0 else 0.0), iou, sp))
+        if iou >= 0.50:
+            bore_sc, n_vis = _bore_local_contrast(value, camera, sp)
+            score_s = iou + (0.35 * bore_sc if n_vis > 0 else 0.0)
+        else:
+            score_s = iou
+        snapped.append((score_s, iou, sp))
     snapped.sort(key=lambda item: item[0], reverse=True)
     best_iou = snapped[0][1]
     if best_iou < 0.55:
@@ -484,9 +549,113 @@ def _fit_single_view(
         ):
             break
 
-    if best_pose is None or best_conf < config.FIXTURE_MIN_CONFIDENCE:
+    if best_pose is None or best_conf < config.FIXTURE_MIN_CONFIDENCE or not _in_table_bounds(best_pose):
         return None, 0.0, best_iou
     return best_pose, best_conf, best_iou
+
+
+def estimate_fixture_multiview(
+    views: Sequence[tuple[np.ndarray, Camera]],
+    *,
+    with_tray: bool = True,
+    half_m: float = config.FIXTURE_COARSE_HALF_M,
+) -> FixtureEstimate | None:
+    """Fuse fixture silhouette + bore contrast jointly across multiple calibrated views."""
+    prepared: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, Camera]] = []
+    for bgr, cam in views:
+        cm, value = _cyan_and_value(bgr)
+        filled, outer = _largest_filled(cm)
+        if len(outer) < config.FIXTURE_MIN_BOUNDARY_PTS:
+            continue
+        h, w = filled.shape
+        m = config.FIXTURE_BORDER_MARGIN_PX
+        keep = (outer[:, 0] >= m) & (outer[:, 0] < w - m) & (outer[:, 1] >= m) & (outer[:, 1] < h - m)
+        bnd = outer[keep] + _PIXEL_CENTRE
+        if len(bnd) < config.FIXTURE_MIN_BOUNDARY_PTS:
+            continue
+        step = max(1, len(bnd) // config.FIXTURE_MAX_BOUNDARY_PTS)
+        bnd_sub = bnd[::step].astype(np.float32)
+        snap_step = max(1, len(bnd_sub) // config.FIXTURE_SNAP_BOUNDARY_PTS)
+        bnd_snap = bnd_sub[::snap_step]
+        prepared.append((filled, outer, value, bnd_sub, bnd_snap, cam))
+    if not prepared:
+        return None
+    if len(prepared) == 1:
+        filled, outer, value, _, _, cam = prepared[0]
+        pose, conf, _ = _fit_single_view(
+            views[0][0], cam, with_tray=with_tray, half_m=half_m, precomputed=(filled, outer, value)
+        )
+        if pose is None:
+            return None
+        yaw = (float(pose[2]) + math.pi) % (2.0 * math.pi) - math.pi
+        return FixtureEstimate(position=(float(pose[0]), float(pose[1]), TABLE_Z_M), yaw=yaw, confidence=conf)
+
+    # Gather and deduplicate coarse 4-cardinal seeds across all valid views.
+    raw_seeds: list[np.ndarray] = []
+    for filled, outer, value, _, _, cam in prepared:
+        raw_seeds.extend(_coarse_candidates(filled, outer, value, cam, with_tray=with_tray, half_m=half_m))
+    seeds: list[np.ndarray] = []
+    for s in raw_seeds:
+        if not any(
+            math.hypot(float(s[0] - u[0]), float(s[1] - u[1])) < 0.025
+            and abs(((float(s[2] - u[2]) + math.pi) % (2.0 * math.pi)) - math.pi) < 0.35
+            for u in seeds
+        ):
+            seeds.append(s)
+    if not seeds:
+        return None
+
+    views_snap = [(bnd_snap, cam) for _, _, _, _, bnd_snap, cam in prepared]
+    views_sub = [(bnd_sub, cam) for _, _, _, bnd_sub, _, cam in prepared]
+
+    def _multiview_metrics(pose_vec: np.ndarray) -> tuple[float, float, int]:
+        ious = [_silhouette_iou(f, c, pose_vec, with_tray=with_tray) for f, _, _, _, _, c in prepared]
+        mean_iou = float(np.mean(ious))
+        conf_tot, vis_tot = 0.0, 0
+        for _, _, val, _, _, c in prepared:
+            sc, nv = _bore_local_contrast(val, c, pose_vec)
+            conf_tot += sc * nv
+            vis_tot += nv
+        return mean_iou, (conf_tot / vis_tot if vis_tot > 0 else 0.0), vis_tot
+
+    snapped: list[tuple[float, float, np.ndarray]] = []
+    for seed in seeds:
+        sp, _ = _refine_gauss_newton_multiview(
+            seed, views_snap, with_tray=with_tray, iterations=config.FIXTURE_SNAP_ITERATIONS
+        )
+        mean_iou, bore_sc, n_vis = _multiview_metrics(sp)
+        score_s = mean_iou + (0.35 * bore_sc if n_vis > 0 else 0.0)
+        snapped.append((score_s, mean_iou, sp))
+    snapped.sort(key=lambda item: item[0], reverse=True)
+    if snapped[0][1] < 0.55:
+        return None
+
+    best_pose: np.ndarray | None = None
+    best_conf = 0.0
+    for idx_s, (score_s, iou_s, sp) in enumerate(snapped[:2]):
+        if idx_s > 0 and (iou_s < 0.72 or score_s < snapped[0][0] - 0.12):
+            break
+        pose, inlier = _refine_gauss_newton_multiview(sp, views_sub, with_tray=with_tray)
+        mean_iou, bore_sc, n_vis = _multiview_metrics(pose)
+        conf = _score_confidence(mean_iou, inlier, bore_sc, n_vis, with_tray=with_tray)
+        if conf > best_conf:
+            best_conf = conf
+            best_pose = pose
+        if (
+            mean_iou >= config.FIXTURE_EARLY_EXIT_IOU
+            and inlier >= config.FIXTURE_EARLY_EXIT_INLIER
+            and (n_vis == 0 or bore_sc >= 0.99)
+        ):
+            break
+
+    if best_pose is None or best_conf < config.FIXTURE_MIN_CONFIDENCE or not _in_table_bounds(best_pose):
+        return None
+    yaw = (float(best_pose[2]) + math.pi) % (2.0 * math.pi) - math.pi
+    return FixtureEstimate(
+        position=(float(best_pose[0]), float(best_pose[1]), TABLE_Z_M),
+        yaw=yaw,
+        confidence=best_conf,
+    )
 
 
 def _estimate_from_side_views(
@@ -519,14 +688,26 @@ def estimate_fixture(
     bgr: np.ndarray,
     camera: Camera,
     *,
+    extra_views: Sequence[tuple[np.ndarray, Camera]] | None = None,
     side_views: Mapping[str, np.ndarray] | None = None,
     side_cameras: Mapping[str, Camera] | None = None,
 ) -> FixtureEstimate | None:
-    """Fixture pose from a calibrated wrist view, falling back to `side_views` when the wrist view fails."""
-    pose, conf, full_iou = _fit_single_view(bgr, camera, with_tray=True, half_m=config.FIXTURE_COARSE_HALF_M)
+    """Fixture pose from a calibrated wrist view, optional `extra_views` fusion, and `side_views` fallback."""
+    if extra_views:
+        fused = estimate_fixture_multiview([(bgr, camera), *extra_views])
+        if fused is not None:
+            return fused
+    cm, value = _cyan_and_value(bgr)
+    filled, outer = _largest_filled(cm)
+    pre = (filled, outer, value)
+    pose, conf, full_iou = _fit_single_view(
+        bgr, camera, with_tray=True, half_m=config.FIXTURE_COARSE_HALF_M, precomputed=pre
+    )
     if pose is None and 0.35 <= full_iou < 0.70:
         # Block-top-only fallback (e.g. close-up views where the tray is out of frame, or synthetic top-face renders).
-        pose, conf, _ = _fit_single_view(bgr, camera, with_tray=False, half_m=config.FIXTURE_COARSE_HALF_M)
+        pose, conf, _ = _fit_single_view(
+            bgr, camera, with_tray=False, half_m=config.FIXTURE_COARSE_HALF_M, precomputed=pre
+        )
     if pose is not None:
         yaw = (float(pose[2]) + math.pi) % (2.0 * math.pi) - math.pi
         return FixtureEstimate(
