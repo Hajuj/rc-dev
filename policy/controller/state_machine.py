@@ -24,6 +24,7 @@ from policy.controller.grasp import (
     tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
+from policy.controller.nut_on_edge import nut_edge_grasp
 from policy.controller.pads import opening_for_gap
 from policy.controller.standing_tray import standing_bolt_grasp, standing_in_tray, standing_tray_release
 from policy.controller.washer_place import (
@@ -273,7 +274,11 @@ class Controller:
                 if st.nut_toppled_xy is not None:
                     raise PlanningError(f"no fresh pose after toppling {part.track_id}")
                 rot = quat_to_matrix(part.orientation)
-                if part.kit.kind == PartKind.NUT and classify_nut(rot) == StartState.ON_EDGE:
+                on_edge = part.kit.kind == PartKind.NUT and classify_nut(rot) == StartState.ON_EDGE
+                if (on_edge and placement.seat == "tray" and not placement.pose
+                        and st.topples >= p.nut_edge_grasp_after_pushes):
+                    self._pregrasp(scene, part, placement, target, nut_edge_grasp(part, part.kit, p))
+                elif on_edge:
                     self._topple(scene, part, placement, target)
                 else:
                     grasp = (washer_grasp(part, scene.fixture, p) if washer

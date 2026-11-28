@@ -44,6 +44,10 @@ class ControllerParams:
     topple_overtravel_m: float = 0.02         # end this far past the far face
     topple_speed_mps: float = 0.10
     settle_steps: int = 10                    # let a pushed part come to rest before re-reading the scene
+    # A nut on edge that goes to the tray is gripped as it stands (policy/controller/nut_on_edge.py) once this
+    # many pushes have left it on edge: 0 = at once, without a push; a large number = never.
+    nut_edge_grasp_after_pushes: int = 99
+    nut_edge_tip_clearance_m: float = 0.002   # fingertips above the table, closed on the nut's faces
     # Bolts into holes (B08)
     bolt_grip_below_head_m: float = 0.017     # grasp point this far below the head (pad half-width 13.5 mm + margin)
     bolt_upright_min_tip_span_m: float = 0.039  # tip-to-grip span to keep the wrist mount clear at shallow seating
