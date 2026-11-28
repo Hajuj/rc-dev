@@ -63,8 +63,10 @@ def _shapes() -> tuple[_Shape, ...]:
             head = np.concatenate(_rings(part.across_flats / np.sqrt(3), (bearing, end), 6, 0))
             shaft_r = part.shank_diameter / 2
             shaft = np.concatenate(_rings(shaft_r, (-end, bearing), _RING_SAMPLES, 0))
+            # The shaft tip and the wider head flat both touch the table.
+            lying_tilt = 90 + float(np.degrees(np.arctan2(part.across_flats / 2 - shaft_r, part.length)))
             for state, tilt, period in (
-                (StartState.LYING, (90,), 360),
+                (StartState.LYING, (lying_tilt,), 360),
                 (StartState.ON_HEAD, (0,), 60),
                 (StartState.LEANING, _LEAN_TILT_GRID_DEG, 360),
                 (StartState.HEAD_UP, (180,), 60),
