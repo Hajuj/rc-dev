@@ -1,7 +1,7 @@
 """Goal-image cross-check (B18): which fixture seats are filled in the goal picture, and the TaskSpec fix-up.
 
-The goal wrist image is rendered with the arm at `GOAL_ARM_Q` (the wrist looks straight down on the fixture
-from ~0.6 m) and the episode's own fixture pose, so the fixture estimate from the live step-0 image applies.
+The goal wrist image uses the same arm and fixture poses as the live step-0 image, so the live fixture
+estimate applies.
 Each seat is projected into the goal image and classified by colour: grey PLA (a part) vs cyan floor
 (empty hex pocket) or a dark opening (empty bore). Seats are typed (each takes one kit part), so a filled
 seat says which part the goal puts where; washers over a bore and bolts in it look alike, so those keep the
@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
-from policy.common.kit import FIXTURE_TOP_Z, SEATS, SeatKind, matching_seat
+from policy.common.kit import FIXTURE_TOP_Z, KIT, SEATS, PartKind, SeatKind, matching_seat
 from policy.common.types import FixtureEstimate, Placement, SceneEstimate, TaskSpec
 from policy.perception import config as pconfig
 from policy.perception.camera import Camera
@@ -90,31 +90,84 @@ def goal_occupancy(goal_bgr: np.ndarray, camera: Camera, fixture: FixtureEstimat
     return GoalDiff(out)
 
 
-def _part_for_seat(seat_id: str, scene: SceneEstimate, taken: set[str]) -> str:
-    """The observed part whose matching seat this is (bolt for a bore, nut for a pocket), or ""."""
+def _part_for_seat(seat_id: str, scene: SceneEstimate, taken: set[str],
+                   *, allow_nearest: bool = False) -> str:
+    """The observed part whose matching seat this is (bolt for a bore, nut for a pocket), or "".
+
+    When `allow_nearest` is True and no exact `matching_seat` exists, fall back to the nearest-size
+    unclaimed part of a compatible kind (nut for hex pocket; bolt or washer for hole), then any
+    unclassified part.
+    """
     for p in scene.parts:
         if p.track_id in taken or p.kit is None:
             continue
         seat = matching_seat(p.kit.part_id)
         if seat is not None and seat.seat_id == seat_id:
             return p.track_id
-    return ""
+    if not allow_nearest:
+        return ""
+    seat = SEATS[seat_id]
+    seat_metric = KIT[seat.part_id].metric
+    compatible = (PartKind.NUT,) if seat.kind is SeatKind.HEX_POCKET else (PartKind.BOLT, PartKind.WASHER)
+    cands = [p for p in scene.parts if p.track_id not in taken and p.kit is not None and p.kit.kind in compatible]
+    if cands:
+        # Prefer task parts, then parts that fit in the seat (metric <= seat_metric), then closest metric.
+        cands.sort(key=lambda p: (
+            not p.kit.task_part,
+            p.kit.metric > seat_metric,
+            abs(p.kit.metric - seat_metric),
+            0 if p.kit.kind is PartKind.BOLT else 1,
+        ))
+        return cands[0].track_id
+    unknown = [p for p in scene.parts if p.track_id not in taken and p.kit is None]
+    return unknown[0].track_id if unknown else ""
+
+
+def _seat_for_part(part_track_id: str, seat_kind: SeatKind | None, spare: list[str],
+                   scene: SceneEstimate) -> str:
+    """Pick the best unclaimed filled seat for a bound part: exact matching_seat first, else nearest size."""
+    if not spare:
+        return ""
+    part = next((p for p in scene.parts if p.track_id == part_track_id), None)
+    if part is not None and part.kit is not None:
+        m = matching_seat(part.kit.part_id)
+        if m is not None and m.seat_id in spare:
+            return m.seat_id
+        want_kind = seat_kind or (SeatKind.HEX_POCKET if part.kit.kind is PartKind.NUT else SeatKind.HOLE)
+        typed = [s for s in spare if SEATS[s].kind is want_kind] or spare
+        return min(typed, key=lambda s: (KIT[SEATS[s].part_id].metric < part.kit.metric,
+                                         abs(KIT[SEATS[s].part_id].metric - part.kit.metric)))
+    typed = [s for s in spare if seat_kind is None or SEATS[s].kind is seat_kind] or spare
+    return typed[0]
 
 
 def reconcile(spec: TaskSpec, diff: GoalDiff, scene: SceneEstimate) -> TaskSpec:
     """Fix the parse's fixture seats with the goal picture; returns the spec unchanged when they agree.
 
-    * A placement into a seat the goal shows empty moves to a filled, unclaimed seat of the same kind
-      (or is dropped when the goal shows the part's kind nowhere on the fixture).
-    * A filled seat no placement claims gets the observed part that matches it.
+    * A placement into a seat the goal shows empty moves to a filled, unclaimed seat of the same kind.
+    * A still-unbound placement (`->`, `part->`, or `->seat`) is bound from unclaimed filled seats in
+      the goal picture (exact `matching_seat()` first, then nearest-size compatible part).
+    * When the parse produced 0 placements, build the spec from `goal_occupancy` alone (exact match
+      first, then nearest-size fallback) and record it in `notes`.
+    * Any remaining filled seat no placement claims gets the observed part that matches it.
     Bores filled in the goal stay with the parse's part (bolt in it, or washer over it look the same).
     """
     filled, empty = diff.filled_seats(), diff.empty_seats()
-    claimed = {p.seat for p in spec.placements if p.seat in SEATS}
+    parsed_empty = len(spec.placements) == 0
+    claimed = {p.seat for p in spec.placements if p.part_track_id and p.seat in SEATS}
+    taken = {p.part_track_id for p in spec.placements if p.part_track_id} | set(spec.excluded)
     notes = list(spec.notes)
     placements: list[Placement] = []
     changed = False
+
+    # Pass 1: adjust bound placements whose seat is empty in the goal; defer unbound placements.
+    pending_unbound: list[int] = []
     for p in spec.placements:
+        is_bound = bool(p.part_track_id) and bool(p.seat or p.on)
+        if not is_bound:
+            pending_unbound.append(len(placements))
+            placements.append(p)
+            continue
         if p.seat in SEATS and p.seat in empty:
             kind = SEATS[p.seat].kind
             spare = sorted(s for s in filled - claimed if SEATS[s].kind is kind)
@@ -124,18 +177,70 @@ def reconcile(spec: TaskSpec, diff: GoalDiff, scene: SceneEstimate) -> TaskSpec:
                 p = replace(p, seat=spare[0])
                 changed = True
         placements.append(p)
-    taken = {p.part_track_id for p in placements}
-    for seat_id in sorted(filled - claimed):
-        if SEATS[seat_id].kind is SeatKind.HOLE and any(p.seat == seat_id for p in placements):
-            continue
-        track = _part_for_seat(seat_id, scene, taken)
-        if track:
-            notes.append(f"goal-diff: added {track} -> {seat_id}")
-            placements.append(Placement(track, seat_id, SEATS[seat_id].kind))
-            taken.add(track)
-            changed = True
+
+    # Pass 2: bind still-unbound placements from unclaimed filled seats in the goal image.
+    for idx in pending_unbound:
+        p = placements[idx]
+        if p.part_track_id and not (p.seat or p.on):
+            spare = sorted(s for s in filled - claimed
+                           if p.seat_kind is None or SEATS[s].kind is p.seat_kind)
+            seat_id = _seat_for_part(p.part_track_id, p.seat_kind, spare, scene)
+            if seat_id:
+                notes.append(f"goal-diff: bound seat {p.part_track_id} -> {seat_id}")
+                placements[idx] = replace(p, seat=seat_id, seat_kind=SEATS[seat_id].kind)
+                claimed.add(seat_id)
+                changed = True
+        elif not p.part_track_id and p.seat in SEATS:
+            seat_id = p.seat
+            if seat_id in empty or seat_id in claimed:
+                spare = sorted(s for s in filled - claimed if SEATS[s].kind is SEATS[seat_id].kind)
+                if spare:
+                    seat_id = spare[0]
+                elif seat_id in claimed:
+                    continue
+            track = _part_for_seat(seat_id, scene, taken, allow_nearest=True)
+            if track:
+                notes.append(f"goal-diff: bound part {track} -> {seat_id}")
+                placements[idx] = replace(p, part_track_id=track, seat=seat_id, seat_kind=SEATS[seat_id].kind)
+                taken.add(track)
+                claimed.add(seat_id)
+                changed = True
+        elif not p.part_track_id and not (p.seat or p.on):
+            spare = sorted(s for s in filled - claimed
+                           if p.seat_kind is None or SEATS[s].kind is p.seat_kind) or sorted(filled - claimed)
+            matched = False
+            for allow_nearest in (False, True):
+                for seat_id in spare:
+                    track = _part_for_seat(seat_id, scene, taken, allow_nearest=allow_nearest)
+                    if track:
+                        notes.append(f"goal-diff: bound unbound -> {track}->{seat_id}")
+                        placements[idx] = replace(p, part_track_id=track, seat=seat_id, seat_kind=SEATS[seat_id].kind)
+                        taken.add(track)
+                        claimed.add(seat_id)
+                        changed = True
+                        matched = True
+                        break
+                if matched:
+                    break
+
+    # Pass 3: add any remaining unclaimed filled seats — exact matching_seat first so fallback never steals one.
+    for allow_nearest in ((False, True) if parsed_empty else (False,)):
+        for seat_id in sorted(filled - claimed):
+            if SEATS[seat_id].kind is SeatKind.HOLE and any(p.seat == seat_id for p in placements):
+                continue
+            track = _part_for_seat(seat_id, scene, taken, allow_nearest=allow_nearest)
+            if track:
+                notes.append(f"goal-diff: added {track} -> {seat_id}")
+                placements.append(Placement(track, seat_id, SEATS[seat_id].kind))
+                taken.add(track)
+                claimed.add(seat_id)
+                changed = True
+
+    if parsed_empty and placements:
+        notes.append(f"goal-diff: built {len(placements)} placement(s) from goal_occupancy (parse had 0)")
+
     if not changed:
-        agree = all(p.seat not in SEATS or p.seat in filled for p in spec.placements)
+        agree = bool(spec.placements) and all(p.seat not in SEATS or p.seat in filled for p in spec.placements)
         return replace(spec, confidence=min(1.0, spec.confidence + (C.GOAL_AGREE_BONUS if agree else 0.0)))
     return replace(spec, placements=tuple(placements), notes=tuple(notes),
                    confidence=max(spec.confidence, C.GOAL_FIXED_CONFIDENCE))

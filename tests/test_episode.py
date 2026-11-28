@@ -17,7 +17,7 @@ from policy.kinematics import Kinematics  # noqa: E402
 from policy.safety import chunk, hold, joint_delta, sanitize, validate_action  # noqa: E402
 
 PACK = Path(__file__).resolve().parents[1] / "pack"
-VENUE_PACK = "f864e36"
+VENUE_PACKS = ("f864e36", "a4979fcf")
 N_STEPS = 300
 
 
@@ -30,8 +30,8 @@ def kin() -> Kinematics:
 def engine():
     """An in-process engine episode (bolt_to_tray, seed 0, rendering off) and its JointDelta type."""
     published = (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").strip() if (PACK / "PUBLISHED_FROM").is_file() else ""
-    if not published.startswith(VENUE_PACK):
-        pytest.skip(f"needs the venue pack {VENUE_PACK} unzipped in pack/")
+    if not published.startswith(VENUE_PACKS):
+        pytest.skip(f"needs a venue pack {VENUE_PACKS} unzipped in pack/")
     pytest.importorskip("PIL")
     sys.path.insert(0, str(PACK / "engine"))
     try:

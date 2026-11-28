@@ -10,6 +10,12 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 
+ACT_BUDGET_S = 60.0  # EngineExchange dashboard, “Run rules · v7”, per repetition.
+ACT_BUDGET_RESERVE_S = 15.0
+ACT_CALL_LIMIT_S = 1.5
+ACT_STEP0_LIMIT_S = 1.0
+
+
 @dataclass(frozen=True)
 class ControllerParams:
     # Motion
@@ -29,6 +35,19 @@ class ControllerParams:
     max_grasp_retries: int = 2
     # Release: part bottom this far above the tray floor
     release_clearance_m: float = 0.015
+    # Nuts (B09). Closed on a nut, the lowest fingertip sits ~0.134 m below the TCP (grip probe, M24/M36).
+    fingertip_below_tcp_m: float = 0.134
+    pocket_fingertip_margin_m: float = 0.004  # fingertips this far above the fixture top with the nut seated
+    pocket_release_gap_m: float = 0.002       # nut bottom above the pocket floor at release
+    topple_height_frac: float = 0.7           # push a standing nut at this fraction of its height
+    topple_standoff_m: float = 0.03           # start this far outside the near face
+    topple_overtravel_m: float = 0.02         # end this far past the far face
+    topple_speed_mps: float = 0.10
+    settle_steps: int = 10                    # let a pushed part come to rest before re-reading the scene
+    # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
+    settle_before_grasp_steps: int = 4
+    settle_over_seat_steps: int = 6
+    settle_before_release_steps: int = 4
 
 
 DEFAULT_PARAMS = ControllerParams()

@@ -29,7 +29,9 @@ when all four do. Arms start a few seconds apart (Modal's app-create rate limit)
 Runs every (arm, profile) as one `modal_eval` run at once (~$0.007 per episode: 31 tasks × 3 seeds × 2 profiles
 = 186 episodes per arm, ~$1.3 per arm), reusing any earlier complete run with the same commit, weights, pack, tasks,
 seeds and profile (so the last submission's arm is usually free). PASS = strictly better on mean points, then
-completion, mean Q on completions, fewer median steps. Exit code 0 only on PASS. Report: `runs/<HHMM>-gate/report.md`.
+completion, mean Q on completions, fewer median steps, **and** no more protective stops and no more reps over the real
+arm's force/momentum/power limits than the last submission (a safety regression is a FAIL whatever the points),
+and no candidate rep at the 60 s `/act` budget. The report adds the paired bootstrap 95% CI of the points difference. Exit code 0 only on PASS. Report: `runs/<HHMM>-gate/report.md`.
 `--dry-run` prints which arms are cached and which would launch (with the GPU split), without starting anything.
 
 ## Modal (the default for real numbers)
@@ -52,6 +54,10 @@ MODAL_PROFILE=<you> modal run -m tools.eval.modal_eval --revision <model sha> \
   `RC_EVAL_GPUS` sets the GPU fallback order (default L4,A10G,L40S); `RC_ENGINE_GPU=none` runs on CPU.
 - Infra errors (a shard or task group that crashed) are listed at the end and noted in the ledger row; they never
   count as failures in the table.
+- `--budget-usd` (default 5) refuses a launch whose planned cost is over it: episodes × $0.008 (measured) × 1.5 margin,
+  i.e. ~$0.012 per episode. Register anything above the default on BOARD first.
+- Each episode row keeps the engine's `protective_stop` {limit, value, step} (pack `a4979fcf`+); the table's
+  "ended by" column shows e.g. `protective_stop:speed:tcp ×3`.
 - L4s can queue 10-13 min before the first container starts.
 
 ## Local

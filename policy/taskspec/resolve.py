@@ -184,10 +184,12 @@ def resolve(program: Program, scene: SceneEstimate) -> TaskSpec:
     confidence = 1.0 if program.steps else 0.0
     used: set[str] = set()
     placed_seat: dict[str, tuple[str, SeatKind | None]] = {}
+    excluded: list[str] = []
     for ref in program.avoid:                  # "the nut stays put": never pick it
         avoided = _pick(ref, scene, used, avoid=True)
         if avoided.part is not None and avoided.confidence >= 1.0:
             used.add(avoided.part.track_id)
+            excluded.append(avoided.part.track_id)
     previous: list[PartEstimate] = []
     for step in program.steps:
         picks = _expand(step.part, scene, used, previous)
@@ -220,4 +222,4 @@ def resolve(program: Program, scene: SceneEstimate) -> TaskSpec:
                 placed_seat[part.track_id] = (seat_id, seat_kind)
             placements.append(Placement(part.track_id if part else "", seat_id, seat_kind, on=on_id, pose=pose))
     return TaskSpec(tuple(placements), ordered=program.ordered, instruction=program.text,
-                    confidence=confidence, notes=tuple(notes))
+                    confidence=confidence, notes=tuple(notes), excluded=tuple(excluded))

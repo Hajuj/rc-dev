@@ -68,3 +68,44 @@ def test_gpu_budget_is_split_over_launched_arms_only() -> None:
     assert per_arm_gpus(40, 2) == 20  # last submission cached: only candidate public + eval
     assert per_arm_gpus(40, 0) == 40  # all cached: nothing launches
     assert per_arm_gpus(3, 4) == 1
+
+
+def test_new_protective_stops_fail_even_with_more_points() -> None:
+    base = keyed(_rows([(False, 0.0, None, 1200), (False, 0.0, None, 1200)]), "public")
+    cand_rows = _rows([(False, 0.08, None, 251), (False, 0.0, None, 1200)])
+    cand_rows[0]["end_reason"] = "protective_stop"
+    result = compare(keyed(cand_rows, "public"), base, expected=2)
+    assert result["verdict"] == "FAIL" and "safety regression" in result["reason"]
+    assert (result["candidate"]["protective_stops"], result["new_stops"]) == (1, 1)
+    forceful = _rows([(True, 80.0, 0.9, 300), (False, 0.0, None, 1200)])
+    forceful[0]["safety_peaks"] = {"tcp_force_n": 151.0, "momentum_kg_m_s": 1.0, "power_w": 10.0}
+    assert compare(keyed(forceful, "public"), base, expected=2)["verdict"] == "FAIL"
+    fixed = compare(base, keyed(cand_rows, "public"), expected=2)  # fewer stops than the last submission
+    assert fixed["verdict"] == "FAIL" and fixed["reason"].startswith("not better")
+
+
+def test_act_budget_overrun_fails_and_ci_is_reported() -> None:
+    from tools.eval.gate import bootstrap_ci
+
+    base = keyed(_rows([(False, 0.0, None, 1200), (False, 0.0, None, 1200)]), "public")
+    slow = _rows([(True, 80.0, 0.9, 300), (False, 5.0, None, 1200)])
+    slow[1]["policy_seconds"] = 61.0
+    result = compare(keyed(slow, "public"), base, expected=2)
+    assert result["verdict"] == "FAIL" and result["reason"].startswith("/act budget")
+    fast = _rows([(True, 80.0, 0.9, 300), (False, 5.0, None, 1200)])
+    ok = compare(keyed(fast, "public"), base, expected=2)
+    assert ok["verdict"] == "PASS" and ok["points_diff"] == 42.5
+    lo, hi = ok["points_diff_ci95"]
+    assert 5.0 <= lo <= hi <= 80.0
+    assert bootstrap_ci([0.0, 0.0, 0.0]) == (0.0, 0.0)
+
+
+def test_peaks_can_be_a_warning_but_stops_never_are() -> None:
+    base = keyed(_rows([(False, 0.0, None, 1200), (False, 0.0, None, 1200)]), "public")
+    forceful = _rows([(True, 80.0, 0.9, 300), (False, 0.0, None, 1200)])
+    forceful[0]["safety_peaks"] = {"tcp_force_n": 435.0}
+    assert compare(keyed(forceful, "public"), base, expected=2)["verdict"] == "FAIL"
+    warned = compare(keyed(forceful, "public"), base, expected=2, peaks_as_warning=True)
+    assert warned["verdict"] == "PASS" and "WARNING (sim only" in warned["reason"]
+    forceful[1]["end_reason"] = "protective_stop"
+    assert compare(keyed(forceful, "public"), base, expected=2, peaks_as_warning=True)["verdict"] == "FAIL"

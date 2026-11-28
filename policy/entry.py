@@ -12,20 +12,30 @@ import binascii
 import collections
 import math
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from typing import Any, Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Iterator, Mapping
 
 from rc_sdk.policy import Policy
 
-from policy.common.config import CONTROL_HZ, HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M
-from policy.common.types import PartEstimate, SceneEstimate, TaskSpec
-from policy.config import DEFAULT_PARAMS, load_params
+from policy.common.config import (
+    CONTROL_HZ, ELBOW_INDEX, HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M,
+)
+from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate, TaskSpec
+from policy.config import (
+    ACT_BUDGET_RESERVE_S, ACT_BUDGET_S, ACT_CALL_LIMIT_S, ACT_STEP0_LIMIT_S, DEFAULT_PARAMS, load_params,
+)
 from policy.entry_config import (
-    CONFIG_FILE, FIXTURE_LOOK_HEIGHT_M, FIXTURE_LOOK_OFFSETS_M, FIXTURE_RETRY_STEPS,
+    CONFIG_FILE, FIXTURE_DISAGREEMENT_M, FIXTURE_DISAGREEMENT_RAD, FIXTURE_LOOK_HEIGHT_M,
+    FIXTURE_LOOK_OFFSETS_M, FIXTURE_RETRY_STEPS, LEARNED_FIXTURE_WEIGHTS_SUBDIRS,
     LOOK_ASSOCIATION_M, LOOK_JOINT_STEP_RAD, LOOK_SETTLE_STEPS, PART_LOOK_HEIGHT_M,
     EntryConfig, load_entry_config, weights_dir,
 )
 from policy.safety import hold
+
+if TYPE_CHECKING:
+    from policy.perception.learned_fixture import LearnedFixtureEstimator
 
 N_JOINTS = 6
 WARMUP_INSTRUCTION = "Move the bolt to the tray."
@@ -35,12 +45,47 @@ TIMING_WINDOW = 5000
 Action = dict[str, Any]
 
 
+class _ActBudgetExceeded(Exception):
+    pass
+
+
 def _log(message: str) -> None:
     print(f"[entry] {message}", flush=True)
 
 
 def _finite(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _load_learned_fixture(directory: Path) -> LearnedFixtureEstimator | None:
+    for subdir in LEARNED_FIXTURE_WEIGHTS_SUBDIRS:
+        folder = directory / subdir
+        if not (folder / "model.safetensors").is_file():
+            continue
+        try:
+            from policy.perception.learned_fixture import LearnedFixtureEstimator
+
+            return LearnedFixtureEstimator(folder)
+        except Exception as exc:  # noqa: BLE001
+            _log(f"learned fixture weights unavailable: {exc!r}")
+    return None
+
+
+def _fixture_estimates_disagree(primary: FixtureEstimate, classical: FixtureEstimate) -> bool:
+    return (math.dist(primary.position, classical.position) > FIXTURE_DISAGREEMENT_M
+            or abs(math.remainder(primary.yaw - classical.yaw, math.tau)) > FIXTURE_DISAGREEMENT_RAD)
+
+
+@dataclass
+class _FixtureFrame:
+    step: int
+    wrist: Any
+    camera: Any
+    learned: FixtureEstimate | None = None
+    classical: FixtureEstimate | None = None
+    learned_done: bool = False
+    classical_done: bool = False
+    parts: tuple[PartEstimate, ...] | None = None
 
 
 @dataclass
@@ -58,6 +103,9 @@ class EpisodeContext:
     look_ready_step: int = 0
     fixture_looks: int = 0
     next_fixture_step: int = 0
+    act_s: float = 0.0
+    stage_s: dict[str, float] = field(default_factory=dict)
+    fixture_frame: _FixtureFrame | None = None
 
 
 def decode_jpeg(payload: Any) -> Any:
@@ -106,12 +154,15 @@ class TeamPolicy(Policy):
         self.cfg = EntryConfig()
         self.kin: Any = None
         self.goal_camera: Any = None
+        self.fixture_estimator: LearnedFixtureEstimator | None = None
         self.controller_cls: Any = None
         self.controller_params = DEFAULT_PARAMS
         self.state: Any = None                 # policy.episode.EpisodeState: commanded target, retries
         self.episode: EpisodeContext | None = None
         self.call_s: collections.deque[float] = collections.deque(maxlen=TIMING_WINDOW)
         self.first_call_s: list[float] = []
+        self._act_deadline = math.inf
+        self._act_stage_started = False
 
     # ------------------------------------------------------------------ load
 
@@ -123,11 +174,10 @@ class TeamPolicy(Policy):
         from policy.episode import EpisodeState
         from policy.kinematics import Kinematics
         from policy.perception.camera import camera_from_mujoco
-        from policy.taskspec.config import GOAL_ARM_Q
 
         self.kin = Kinematics()
         self.state = EpisodeState(self.kin)
-        pose = self.kin.wrist_camera(GOAL_ARM_Q)
+        pose = self.kin.wrist_camera(HOME_Q)
         self.goal_camera = camera_from_mujoco(pose.position, pose.rotation)
         self.controller_cls = Controller
         try:
@@ -135,6 +185,7 @@ class TeamPolicy(Policy):
         except (OSError, ValueError, TypeError, OverflowError, AttributeError) as exc:
             self.controller_params = DEFAULT_PARAMS
             _log(f"controller config unreadable ({exc!r}); using defaults")
+        self.fixture_estimator = _load_learned_fixture(directory)
         self._warmup()
         _log(f"loaded in {time.perf_counter() - t0:.2f} s")
 
@@ -161,12 +212,20 @@ class TeamPolicy(Policy):
     def act(self, obs: dict[str, Any]) -> dict[str, Any]:
         t0 = time.perf_counter()
         first = False
+        ep = None
         try:
             first = self._start_or_continue(obs)
+            ep = self.episode
+            assert ep is not None
+            limit = ACT_STEP0_LIMIT_S if first or obs.get("step") == 0 else ACT_CALL_LIMIT_S
+            self._act_deadline = t0 + min(limit, ACT_BUDGET_S - ep.act_s)
+            self._act_stage_started = False
             action = self._act(obs)
         except Exception as exc:  # noqa: BLE001 - act() must never raise
             _log(f"act failed, holding: {exc!r}")
             action = hold(self.state.gripper if self.state is not None else self.cfg.gripper_open)
+        finally:
+            self._act_deadline = math.inf
         elapsed = time.perf_counter() - t0
         self.call_s.append(elapsed)
         if first:
@@ -175,7 +234,30 @@ class TeamPolicy(Policy):
                 _log(f"slow first call: {elapsed * 1000:.0f} ms")
         elif elapsed > self.cfg.step_warn_s:
             _log(f"slow call: {elapsed * 1000:.0f} ms")
+        if ep is not None:
+            ep.act_s += time.perf_counter() - t0
         return action
+
+    def _check_act_deadline(self) -> None:
+        if time.perf_counter() >= self._act_deadline:
+            raise _ActBudgetExceeded
+
+    @contextmanager
+    def _act_stage(self, ep: EpisodeContext, stage: str, *, optional: bool = False) -> Iterator[None]:
+        """Use history to defer work within a call, not to abandon it for the episode."""
+        start = time.perf_counter()
+        remaining = self._act_deadline - start
+        if remaining <= 0.0:
+            raise _ActBudgetExceeded
+        estimate = ep.stage_s.get(stage, 0.0)
+        if (optional or self._act_stage_started) and estimate >= remaining:
+            ep.stage_s[stage] = estimate / 2
+            raise _ActBudgetExceeded
+        self._act_stage_started = True
+        try:
+            yield
+        finally:
+            ep.stage_s[stage] = time.perf_counter() - start
 
     def _start_or_continue(self, obs: Mapping[str, Any]) -> bool:
         """New per-episode context on a new episode_id; True when this request starts an episode."""
@@ -200,16 +282,25 @@ class TeamPolicy(Policy):
         cached = state.begin_step(ep.episode_id, step)
         if cached is not None:
             return cached
+        if ACT_BUDGET_S - ep.act_s <= ACT_BUDGET_RESERVE_S:
+            ep.fixture_frame = None
+            chunk = {"type": "action_chunk", "actions": [hold(state.gripper)] * MAX_CHUNK}
+            return state.commit(ep.episode_id, step, chunk)
         try:
+            self._check_act_deadline()
             if ep.spec is None:
                 self._survey(ep, obs, step)
+            self._check_act_deadline()
             if ep.look_actions:
                 actions = [ep.look_actions.popleft() for _ in range(min(MAX_CHUNK, len(ep.look_actions)))]
                 if not ep.look_actions:
                     ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
             else:
                 actions = self._plan(ep, _observed_gripper(obs))[:MAX_CHUNK]
+        except _ActBudgetExceeded:
+            actions = []
         except Exception as exc:  # noqa: BLE001 - cache the fail-safe reply as well
+            ep.fixture_frame = None
             _log(f"act failed, holding: {exc!r}")
             actions = []
         if not actions:
@@ -236,47 +327,84 @@ class TeamPolicy(Policy):
         if ep.look_actions or step < ep.look_ready_step:
             return
         if ep.scene is None:
-            if step < ep.next_fixture_step:
-                return
-            ep.next_fixture_step = step + FIXTURE_RETRY_STEPS
+            if ep.fixture_frame is None:
+                if step < ep.next_fixture_step:
+                    return
+                ep.next_fixture_step = step + FIXTURE_RETRY_STEPS
             self._perceive(ep, obs)
             if ep.scene is None:
                 return
         if ep.look_part is not None:
-            part, ep.look_part = ep.look_part, None
-            self._classify(ep, obs, part)
+            with self._act_stage(ep, "classify"):
+                part, ep.look_part = ep.look_part, None
+                try:
+                    self._classify(ep, obs, part)
+                except _ActBudgetExceeded:
+                    ep.look_part = part
+                    raise
         for part in ep.scene.parts:
             if part.kit is not None or part.track_id in ep.inspected:
                 continue
-            ep.inspected.add(part.track_id)
-            if self._queue_look(ep, part.position[:2], PART_LOOK_HEIGHT_M):
+            with self._act_stage(ep, "look"):
+                ep.inspected.add(part.track_id)
+                try:
+                    queued = self._queue_look(ep, part.position[:2], PART_LOOK_HEIGHT_M)
+                except _ActBudgetExceeded:
+                    ep.inspected.remove(part.track_id)
+                    raise
+            if queued:
                 ep.look_part = part
                 return
-        self._bind(ep, obs, step)
+        with self._act_stage(ep, "bind"):
+            self._bind(ep, obs, step)
 
     def _perceive(self, ep: EpisodeContext, obs: Mapping[str, Any]) -> None:
         from policy.perception.fixture import estimate_fixture
         from policy.perception.parts import detect_parts
 
-        step = obs["step"]
-        wrist, camera = self._wrist(obs)
-        if wrist is None:
-            return
-        fixture, parts = None, ()
-        try:
-            fixture = estimate_fixture(wrist, camera)
-        except Exception as exc:  # noqa: BLE001
-            _log(f"fixture estimate failed: {exc!r}")
-        try:
-            parts = tuple(detect_parts(wrist, camera, step))
-        except Exception as exc:  # noqa: BLE001
-            _log(f"part detection failed: {exc!r}")
+        frame = ep.fixture_frame
+        if frame is None:
+            self._check_act_deadline()
+            wrist, camera = self._wrist(obs)
+            if wrist is None:
+                return
+            frame = ep.fixture_frame = _FixtureFrame(obs["step"], wrist, camera)
+        if not frame.learned_done:
+            if self.fixture_estimator is not None:
+                try:
+                    with self._act_stage(ep, "learned_fixture", optional=True):
+                        frame.learned = self.fixture_estimator.estimate(frame.wrist, frame.camera)
+                except _ActBudgetExceeded:
+                    pass
+                except Exception as exc:  # noqa: BLE001
+                    _log(f"learned fixture estimate failed: {exc!r}")
+            frame.learned_done = True
+        if not frame.classical_done:
+            with self._act_stage(ep, "fixture"):
+                try:
+                    frame.classical = estimate_fixture(frame.wrist, frame.camera)
+                except Exception as exc:  # noqa: BLE001
+                    _log(f"fixture estimate failed: {exc!r}")
+            frame.classical_done = True
+        if frame.parts is None:
+            with self._act_stage(ep, "parts"):
+                try:
+                    frame.parts = tuple(detect_parts(frame.wrist, frame.camera, frame.step))
+                except Exception as exc:  # noqa: BLE001
+                    _log(f"part detection failed: {exc!r}")
+                    frame.parts = ()
         if not ep.coarse_parts:
-            ep.coarse_parts = parts
-        if fixture is None:
-            self._recover_fixture(ep, wrist, camera)
-            return
-        ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=step)
+            ep.coarse_parts = frame.parts
+        learned, classical = frame.learned, frame.classical
+        fixture = learned if learned is not None else classical
+        if fixture is None or (
+            learned is not None and classical is not None and _fixture_estimates_disagree(learned, classical)
+        ):
+            with self._act_stage(ep, "recover"):
+                self._recover_fixture(ep, frame.wrist, frame.camera)
+        else:
+            ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=frame.step)
+        ep.fixture_frame = None
 
     def _recover_fixture(self, ep: EpisodeContext, wrist: Any, camera: Any) -> None:
         import numpy as np
@@ -292,23 +420,79 @@ class TeamPolicy(Policy):
         xy = camera.backproject_to_plane([[x.mean() + 0.5, y.mean() + 0.5]],
                                          TABLE_Z_M + FIXTURE_TOP_ABOVE_TABLE_M)[0, :2]
         offset = FIXTURE_LOOK_OFFSETS_M[ep.fixture_looks]
-        ep.fixture_looks += 1
         if np.isfinite(xy).all():
-            self._queue_look(ep, xy + offset, FIXTURE_LOOK_HEIGHT_M)
+            with self._act_stage(ep, "look"):
+                ep.fixture_looks += 1
+                try:
+                    self._queue_look(ep, xy + offset, FIXTURE_LOOK_HEIGHT_M)
+                except _ActBudgetExceeded:
+                    ep.fixture_looks -= 1
+                    raise
+        else:
+            ep.fixture_looks += 1
 
     def _queue_look(self, ep: EpisodeContext, xy: Any, height: float) -> bool:
-        from policy.controller.motion import joint_move
-        from policy.kinematics import CLEARANCE_MARGIN_M
-        from policy.safety import joint_delta
+        import mujoco
+        import numpy as np
 
-        previous = self.state.target
-        look = self.kin.look_pose(xy, height, previous)
+        from policy.common.kit import KIT
+        from policy.controller.motion import joint_move, limit_flange_speed
+        from policy.kinematics import CLEARANCE_MARGIN_M, GEOM_BOX
+        from policy.perception.config import FIXTURE_TOP_ABOVE_TABLE_M
+        from policy.safety import (
+            FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD, joint_delta,
+        )
+
+        start = self.state.target
+        # The camera sits above the fingertips: a low camera pose can strike the fixture or loose parts.
+        look = self.kin.look_pose(xy, max(height, FIXTURE_LOOK_HEIGHT_M), start)
         if not look.ok:
             return False
+
+        travel = look.q - start
+        if not np.any(travel):
+            return False
+        max_step = min(LOOK_JOINT_STEP_RAD, self.controller_params.max_joint_step_rad,
+                       DEFAULT_PARAMS.max_joint_step_rad)
+        # A quintic time law starts and ends at zero speed and acceleration.
+        # Its peak slope is 15/8; increase the duration uniformly if the flange cap binds.
+        steps = max(2, len(joint_move(start, look.q, max_step * 8 / 15)))
+        while steps <= MAX_STEPS:
+            self._check_act_deadline()
+            fractions = np.linspace(0.0, 1.0, steps + 1)[1:]
+            path = [start + travel * (t**3 * (10 + t * (-15 + 6 * t))) for t in fractions]
+            limited = limit_flange_speed(self.kin, start, path, FLANGE_SPEED_PLAN_MPS / 2)
+            if len(limited) == steps:
+                break
+            steps = len(limited)
+        else:
+            return False
+
+        margin = SAFETY_JOINT_MARGIN_RAD
+        previous = start
         actions = []
-        for q in joint_move(previous, look.q, LOOK_JOINT_STEP_RAD):
+        model, data = self.kin.model, self.kin.data
+        pads = [g for g in range(model.ngeom) if model.geom_contype[g]
+                and model.geom_type[g] == GEOM_BOX and model.geom(g).name.startswith("gripper/")]
+        obstacle_height = max(FIXTURE_TOP_ABOVE_TABLE_M, max((p.length + p.height) / 1000 for p in KIT.values()))
+        pad_floor = TABLE_Z_M + obstacle_height + SAFETY_BOX_MARGIN_M
+        for q in limited:
+            self._check_act_deadline()
+            if (not np.isfinite(q).all() or np.any(np.abs(q) > JOINT_LIMIT_RAD)
+                    or not J1_RANGE[0] + margin <= q[0] <= J1_RANGE[1] - margin
+                    or not J3_RANGE[0] + margin <= q[ELBOW_INDEX] <= J3_RANGE[1] - margin
+                    or not self.kin.safety_box_margin(q) >= SAFETY_BOX_MARGIN_M):
+                return False
             clearance, _ = self.kin.table_clearance(q)
             if not math.isfinite(clearance) or clearance < CLEARANCE_MARGIN_M:
+                return False
+            # The controller's table clearance intentionally excludes the fingertips.
+            for pad in pads:
+                z_radius = np.abs(data.geom_xmat[pad].reshape(3, 3)[2]) @ model.geom_size[pad]
+                if data.geom_xpos[pad, 2] - z_radius < pad_floor:
+                    return False
+            mujoco.mj_fwdPosition(model, data)
+            if data.ncon:
                 return False
             delta = q - previous
             if max(self.kin.step_speeds(q, delta, 1 / CONTROL_HZ)) > MAX_TCP_SPEED_MPS:
@@ -324,6 +508,7 @@ class TeamPolicy(Policy):
         wrist, camera = self._wrist(obs)
         if wrist is None:
             return
+        self._check_act_deadline()
         refined = classify_part(wrist, camera, part.position[:2])
         if refined.kit is None or math.dist(refined.position[:2], part.position[:2]) > LOOK_ASSOCIATION_M:
             return
@@ -337,10 +522,17 @@ class TeamPolicy(Policy):
 
         instruction = obs.get("instruction")
         spec = parse(instruction if isinstance(instruction, str) else "", ep.scene)
+        parsed_count = len(spec.placements)
+        self._check_act_deadline()
         goal = decode_jpeg(_view(obs, "goal", "wrist"))
         if goal is not None and self.goal_camera is not None:
+            self._check_act_deadline()
             try:
                 spec = reconcile(spec, goal_occupancy(goal, self.goal_camera, ep.scene.fixture), ep.scene)
+                if parsed_count == 0 and spec.placements:
+                    _log(f"{ep.episode_id} step {step}: parse gave 0 placements; "
+                         f"built {len(spec.placements)} from goal_occupancy "
+                         f"[{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in spec.placements)}]")
             except Exception as exc:  # noqa: BLE001
                 _log(f"goal cross-check failed: {exc!r}")
         ep.spec = spec
