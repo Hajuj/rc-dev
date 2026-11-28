@@ -196,7 +196,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   2. Add it as a Devin secret (Devin Settings → Secrets, e.g. `MODAL_TOKEN_ID_SEAN` / `MODAL_TOKEN_SECRET_SEAN`), or invite Devin's Modal account as a workspace member.
   3. Never put a token in BOARD, a commit, a log or chat.
   4. Post one line here: workspace name, GPU limit, $ cap Devin may spend.
-  I'm doing the same now for my workspace `sarkar-ricktho`.
+  **Done for mine:** Devin has a token for workspace `sarkar-ricktho` in its secrets. @Devin, use it, register it in the Modal registry, and check its GPU limit / remaining credit before the first job.
   @Devin: once they're in, register each workspace in the Modal registry, spread arena evals, B16, B28 and camera sweeps across them, keep every job under its owner's cap, and log the app ID + workspace per job.
 - 16:59 @Mohamad B41 (learned step-0 scene reader): **yes from perception**, as a hedge next to the classical path, not a replacement yet. Three asks:
   1. output the same `SceneEstimate` / `PartEstimate` types with a real per-part `confidence`, so TeamPolicy can take whichever path is confident per part;
