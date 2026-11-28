@@ -7,8 +7,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import torch
-from safetensors.torch import save_file
 
 from policy.perception.camera import Camera
 from policy.perception.learned_fixture import (
@@ -103,6 +101,7 @@ def test_solve_fixture_pose_rejects_low_visibility_or_huge_residual():
 
 
 def test_spatial_soft_argmax_peaked():
+    torch = pytest.importorskip("torch")
     h, w = 45, 80
     logits = torch.full((1, 2, h, w), -20.0)
     logits[0, 0, 10, 20] = 20.0
@@ -117,6 +116,10 @@ def test_spatial_soft_argmax_peaked():
 
 
 def test_weights_load_and_missing_corrupt_inputs(tmp_path: Path):
+    pytest.importorskip("torch")
+    pytest.importorskip("torchvision")
+    from safetensors.torch import save_file
+
     # Export a tiny random-weight model in the exact /weights/perception/fixture/ layout.
     sub = tmp_path / "perception" / "fixture"
     sub.mkdir(parents=True)

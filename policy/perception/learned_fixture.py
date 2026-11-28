@@ -19,11 +19,21 @@ from typing import Any, Mapping
 
 import cv2
 import numpy as np
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from safetensors.torch import load_file
-from torchvision.models import resnet18
+
+try:
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+    from safetensors.torch import load_file
+    from torchvision.models import resnet18
+    _NN_MODULE = nn.Module
+except ImportError:  # pragma: no cover - CPU-only CI environments without torch
+    torch = None  # type: ignore[assignment]
+    nn = None  # type: ignore[assignment]
+    F = None  # type: ignore[assignment]
+    load_file = None  # type: ignore[assignment]
+    resnet18 = None  # type: ignore[assignment]
+    _NN_MODULE = object
 
 from policy.common.config import TABLE_Z_M
 from policy.common.kit import FIXTURE_TOP_Z, SEATS
@@ -78,11 +88,13 @@ OUTLIER_TRIM_M: float = 0.004
 MAX_SPREAD_PX: float = 8.0
 
 
-class FixtureKeypointNet(nn.Module):
+class FixtureKeypointNet(_NN_MODULE):  # type: ignore[misc]
     """ResNet-18 encoder + lightweight FPN decoder -> stride-2 heatmaps + per-keypoint visibility."""
 
     def __init__(self, num_keypoints: int = len(KEYPOINT_NAMES), fpn_channels: int = 64,
                  pretrained_weights: Any = None) -> None:
+        if torch is None or nn is None or resnet18 is None:
+            raise ImportError("FixtureKeypointNet requires torch and torchvision")
         super().__init__()
         self.num_keypoints = num_keypoints
         self.fpn_channels = fpn_channels
