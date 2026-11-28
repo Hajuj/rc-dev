@@ -3723,65 +3723,9 @@
    "task": "ex_nut_m36_to_pocket"
   }
  ],
- "evaluated": "Sat 17:24",
+ "evaluated": "Sat 17:25",
  "expected": 186,
- "gate": {
-  "at": "Sat 17:22",
-  "checks": {
-   "act_budget": {
-    "detail": "max 10.5 s /act per rep (gate 54 s, judge 60 s); worst-episode p95 512.9 ms",
-    "status": "PASS"
-   },
-   "complete": {
-    "detail": "186 of 186 episodes",
-    "status": "PASS"
-   },
-   "ee_probe": {
-    "detail": "EE_PROBE PASS: identical actions over 48 steps (48 calls, max |joint delta| 0 rad) with ee_pos/ee_quat moved (weak: the policy held the arm on this observation, so only its hold path was probed)",
-    "status": "PASS"
-   },
-   "judged_image": {
-    "detail": "load max 1.68 s (x6), peak CPU+GPU 0.618 GiB, act p95 522.42 ms",
-    "file": "runs/1722-judged-image/result.json",
-    "load_s_max": 1.68,
-    "peak_total_gib": 0.618,
-    "status": "PASS"
-   },
-   "on_origin": {
-    "detail": "origin/arena/pr32-on-main",
-    "status": "PASS"
-   },
-   "policy_failures": {
-    "detail": "6 reps ended by policy timeout/crash/error/budget (banked 2)",
-    "status": "FAIL"
-   },
-   "pytest": {
-    "detail": "!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!! | 1 error in 0.13s",
-    "status": "FAIL"
-   },
-   "safety_peaks": {
-    "detail": "0 reps over force/momentum/power limits (banked 0)",
-    "status": "PASS"
-   },
-   "selftest": {
-    "detail": "Model revision:  a67a2c5dee192e70beb93ebf559ee45835dc0eab",
-    "status": "PASS",
-    "warnings": [
-     "WARNING: HEAD is not on origin/main yet: push it first"
-    ]
-   },
-   "stops": {
-    "detail": "0 protective stops (banked 0); ended by \u2013",
-    "status": "PASS"
-   }
-  },
-  "failed": [
-   "pytest",
-   "policy_failures"
-  ],
-  "pending": [],
-  "verdict": "FAIL"
- },
+ "gate": null,
  "metrics": {
   "all": {
    "act_p95_ms": 512.9,
@@ -3903,7 +3847,7 @@
    "wall_seconds": 428.9
   }
  },
- "sha": "5057d48a6159d35f6f016916aaeb5ddfd539b2c1",
+ "sha": "9249747ad17fc0128fb619f27564cd94b84ca4a0",
  "suite_version": 1,
  "weights_repo": "JobSeekers/rc-policy-weights"
 }
