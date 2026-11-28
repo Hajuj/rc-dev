@@ -40,6 +40,12 @@ TEST_SESSION_ID = "test-session"
 SESSION_API = f"/api/sessions/{TEST_SESSION_ID}/rc/"
 
 
+@pytest.fixture(autouse=True)
+def isolated_engineexchange_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("EE_BASE_URL", "EE_SESSION_COOKIE", "EE_SESSION_ID", "EE_SUBMIT_BODY_MAP"):
+        monkeypatch.delenv(name, raising=False)
+
+
 class MockEngineExchange:
     """In-process HTTP server mocking EngineExchange's /api/* endpoints."""
 

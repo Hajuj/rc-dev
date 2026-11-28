@@ -388,6 +388,7 @@ def run_pytest_gate(
     proc = subprocess.run(
         [python_exe, "-m", "pytest", "-q"],
         cwd=repo_root,
+        env={name: value for name, value in os.environ.items() if not name.startswith("EE_")},
         text=True,
         capture_output=True,
     )
