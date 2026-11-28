@@ -60,19 +60,16 @@ def run(args) -> None:
                 active_rollout.result()
                 active_rollout = None
             rollout = active_rollout is None and monotonic() >= next_eval
-            reserve = EVALUATION_RESERVE_USD + (ROLLOUT_RESERVE_USD if rollout else 0.)
             training_posted, audit_posted = posted_spend_breakdown(args.billing_start)
             posted = max(0., training_posted - baseline)
             audit_floor = max(args.audit_reserve, audit_posted)
             training_budget = args.budget - audit_floor
-            booking = reserve_cost(booked, posted, reserve, training_budget)
+            booking = reserve_cost(booked, posted, EVALUATION_RESERVE_USD, training_budget)
             if booking is None:
-                print(f"Budget cannot cover publication/eval at {step}: phase posted=${posted:.2f}, "
-                      f"reserved=${booked:.2f}, next=${reserve:.2f}", flush=True)
+                print(f"Budget cannot cover publication/eval at {step}: phase posted=${posted + audit_posted:.2f}, "
+                      f"reserved=${booked + audit_floor:.2f}, next=${EVALUATION_RESERVE_USD:.2f}", flush=True)
                 return
             booked = booking
-            booking = reserve_cost(booked, posted, TRAIN_RESERVE_USD, training_budget)
-            train = None
             cache_id = args.cache_id
             ready = getattr(args, "cache_ready", None)
             if ready is not None and ready.is_file():
@@ -80,12 +77,17 @@ def run(args) -> None:
                 if filtered["normalization_unchanged"] is not True or not filtered["excluded"]:
                     raise ValueError("force-filtered cache was not validated")
                 cache_id = filtered["cache_id"]
-            if booking is not None and reserve_cost(booking, posted, EVALUATION_RESERVE_USD, training_budget) is not None:
+
+            def start_training():
+                nonlocal booked
+                booking = reserve_cost(booked, posted, TRAIN_RESERVE_USD, training_budget)
+                if booking is None or reserve_cost(booking, posted, EVALUATION_RESERVE_USD, training_budget) is None:
+                    return None
                 booked = booking
-                train = pool.submit(job, f"b28-contact-train-{step}", "launch", 2, TRAIN_RESERVE_USD,
-                                    *train_args(step, args.manifest, args.run_id, cache_id))
-            print(f"Step {step}: phase posted=${posted + audit_posted:.2f}, reserved=${booked + audit_floor:.2f}, "
-                  f"train={train is not None}, cache={cache_id}, paired rollout={rollout}", flush=True)
+                return pool.submit(job, f"b28-contact-train-{step}", "launch", 2, TRAIN_RESERVE_USD,
+                                   *train_args(step, args.manifest, args.run_id, cache_id))
+
+            train = start_training() if not rollout else None
             published = job(f"b28-contact-publish-{step}", "publish", 0, 0.10, *run_flags, "--step", str(step))
             heldout = job(f"b28-contact-holdout-{step}", "holdout_main", 1, EVALUATION_RESERVE_USD - 0.10,
                           *run_flags, "--cache-id", args.holdout_cache, "--steps", str(step))
@@ -94,8 +96,21 @@ def run(args) -> None:
             print(json.dumps({"step": step, "revision": published["revision"], "holdout_mean": score,
                               "best_step": best[1], "best_holdout_mean": best[0]}), flush=True)
             if rollout:
-                next_eval = monotonic() + EVAL_SECONDS
-                active_rollout = pool.submit(eval_rollout, best[1], step)
+                training_posted, audit_posted = posted_spend_breakdown(args.billing_start)
+                posted = max(0., training_posted - baseline)
+                audit_floor = max(args.audit_reserve, audit_posted)
+                training_budget = args.budget - audit_floor
+                booking = reserve_cost(booked, posted, ROLLOUT_RESERVE_USD, training_budget)
+                if booking is None:
+                    print(f"Budget cannot cover paired rollout at {step}", flush=True)
+                else:
+                    booked = booking
+                    next_eval = monotonic() + EVAL_SECONDS
+                    active_rollout = pool.submit(eval_rollout, best[1], step)
+                train = start_training()
+            print(f"Step {step}: phase posted=${posted + audit_posted:.2f}, reserved=${booked + audit_floor:.2f}, "
+                  f"train={train is not None}, cache={cache_id}, paired rollout={active_rollout is not None}",
+                  flush=True)
             if train is None:
                 if active_rollout is not None:
                     active_rollout.result()

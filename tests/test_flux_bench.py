@@ -441,6 +441,33 @@ def test_flux_billing_separates_force_audit_from_other_phase_jobs(monkeypatch):
     assert continue_lora.posted_spend_breakdown("2026-11-28") == (10., 0.5)
 
 
+@pytest.mark.parametrize("budget,entries", [
+    (12., ["publish", "holdout_main"]),
+    (15., ["publish", "holdout_main", "main"]),
+])
+def test_contact_continuation_prioritizes_checkpoint_over_due_rollout(tmp_path, monkeypatch, budget, entries):
+    from types import SimpleNamespace
+
+    from tools.train.flux import contact_continuation as contact
+
+    initial = tmp_path / "initial"
+    initial.write_text('{\n  "updates": 900\n}')
+    calls = []
+
+    def run_job(name, entry, gpus, reserve, logs, *flags, **kwargs):
+        calls.append(entry)
+        return {"revision": "rev", "scores": [{"mean_loss": 0.2}], "variants": {}}
+
+    monkeypatch.setattr(contact, "run_job", run_job)
+    monkeypatch.setattr(contact, "posted_spend_breakdown", lambda _: (46., 0.))
+    contact.run(SimpleNamespace(
+        initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
+        holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
+        initial_reserve=8., budget=budget, first_eval_in=0, audit_reserve=0.,
+    ))
+    assert calls == entries
+
+
 def test_final_benchmark_does_not_launch_if_posted_spend_overtakes_reserve(tmp_path, monkeypatch, capsys):
     from types import SimpleNamespace
 
