@@ -13,21 +13,26 @@ import collections
 import math
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Mapping
 
 from rc_sdk.policy import Policy
 
 from policy.common.config import (
     CONTROL_HZ, ELBOW_INDEX, HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M,
 )
-from policy.common.types import PartEstimate, SceneEstimate, TaskSpec
+from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate, TaskSpec
 from policy.config import DEFAULT_PARAMS, load_params
 from policy.entry_config import (
-    CONFIG_FILE, FIXTURE_LOOK_HEIGHT_M, FIXTURE_LOOK_OFFSETS_M, FIXTURE_RETRY_STEPS,
+    CONFIG_FILE, FIXTURE_DISAGREEMENT_M, FIXTURE_DISAGREEMENT_RAD, FIXTURE_LOOK_HEIGHT_M,
+    FIXTURE_LOOK_OFFSETS_M, FIXTURE_RETRY_STEPS, LEARNED_FIXTURE_WEIGHTS_SUBDIRS,
     LOOK_ASSOCIATION_M, LOOK_JOINT_STEP_RAD, LOOK_SETTLE_STEPS, PART_LOOK_HEIGHT_M,
     EntryConfig, load_entry_config, weights_dir,
 )
 from policy.safety import hold
+
+if TYPE_CHECKING:
+    from policy.perception.learned_fixture import LearnedFixtureEstimator
 
 N_JOINTS = 6
 WARMUP_INSTRUCTION = "Move the bolt to the tray."
@@ -43,6 +48,25 @@ def _log(message: str) -> None:
 
 def _finite(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _load_learned_fixture(directory: Path) -> LearnedFixtureEstimator | None:
+    for subdir in LEARNED_FIXTURE_WEIGHTS_SUBDIRS:
+        folder = directory / subdir
+        if not (folder / "model.safetensors").is_file():
+            continue
+        try:
+            from policy.perception.learned_fixture import LearnedFixtureEstimator
+
+            return LearnedFixtureEstimator(folder)
+        except Exception as exc:  # noqa: BLE001
+            _log(f"learned fixture weights unavailable: {exc!r}")
+    return None
+
+
+def _fixture_estimates_disagree(primary: FixtureEstimate, classical: FixtureEstimate) -> bool:
+    return (math.dist(primary.position, classical.position) > FIXTURE_DISAGREEMENT_M
+            or abs(math.remainder(primary.yaw - classical.yaw, math.tau)) > FIXTURE_DISAGREEMENT_RAD)
 
 
 @dataclass
@@ -108,6 +132,7 @@ class TeamPolicy(Policy):
         self.cfg = EntryConfig()
         self.kin: Any = None
         self.goal_camera: Any = None
+        self.fixture_estimator: LearnedFixtureEstimator | None = None
         self.controller_cls: Any = None
         self.controller_params = DEFAULT_PARAMS
         self.state: Any = None                 # policy.episode.EpisodeState: commanded target, retries
@@ -136,6 +161,7 @@ class TeamPolicy(Policy):
         except (OSError, ValueError, TypeError, OverflowError, AttributeError) as exc:
             self.controller_params = DEFAULT_PARAMS
             _log(f"controller config unreadable ({exc!r}); using defaults")
+        self.fixture_estimator = _load_learned_fixture(directory)
         self._warmup()
         _log(f"loaded in {time.perf_counter() - t0:.2f} s")
 
@@ -263,9 +289,14 @@ class TeamPolicy(Policy):
         wrist, camera = self._wrist(obs)
         if wrist is None:
             return
-        fixture, parts = None, ()
+        learned, classical, parts = None, None, ()
+        if self.fixture_estimator is not None:
+            try:
+                learned = self.fixture_estimator.estimate(wrist, camera)
+            except Exception as exc:  # noqa: BLE001
+                _log(f"learned fixture estimate failed: {exc!r}")
         try:
-            fixture = estimate_fixture(wrist, camera)
+            classical = estimate_fixture(wrist, camera)
         except Exception as exc:  # noqa: BLE001
             _log(f"fixture estimate failed: {exc!r}")
         try:
@@ -274,7 +305,10 @@ class TeamPolicy(Policy):
             _log(f"part detection failed: {exc!r}")
         if not ep.coarse_parts:
             ep.coarse_parts = parts
-        if fixture is None:
+        fixture = learned if learned is not None else classical
+        if fixture is None or (
+            learned is not None and classical is not None and _fixture_estimates_disagree(learned, classical)
+        ):
             self._recover_fixture(ep, wrist, camera)
             return
         ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=step)
