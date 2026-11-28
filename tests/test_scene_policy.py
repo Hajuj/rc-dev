@@ -200,7 +200,7 @@ def test_laid_bolt_relook_rejects_decoy(policy: ScenePolicy, monkeypatch: pytest
     old = PartDetection("bolt_m24x70", "on_head", 0.9, (0.58, -0.25, TABLE_Z_M), 0.0, (300, 100))
     decoy_id = old.kit_id if tracked else "bolt_m30x100"
     decoy = PartDetection(decoy_id, "lying", 0.9, (0.61, 0.25, TABLE_Z_M), 0.5, (300, 100))
-    previous = PartDetection(decoy_id, "lying", 0.9, (0.62, 0.25, TABLE_Z_M), 0.5, (300, 100))
+    previous = PartDetection(decoy_id, "lying", 0.9, (0.615, 0.25, TABLE_Z_M), 0.5, (300, 100))
     scene = scene_estimate(fixture, [old, previous] if tracked else [old])
     ep = Episode("decoy", scene=scene)
     reader = _StubReader()
@@ -209,6 +209,28 @@ def test_laid_bolt_relook_rejects_decoy(policy: ScenePolicy, monkeypatch: pytest
 
     assert not policy._refresh_part(ep, "part0", None, None, laid_xy=(0.60, 0.25))
     assert ep.scene is scene
+
+
+@pytest.mark.parametrize("neighbor_id", ["bolt_m16x50", "bolt_m24x70"], ids=["different-size", "same-size"])
+def test_laid_bolt_relook_accepts_target_near_other_track(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch,
+                                                        neighbor_id: str) -> None:
+    from policy.learned.scene_policy import Episode
+    from policy.learned.scene_reader import scene_estimate
+
+    fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
+    old = PartDetection("bolt_m24x70", "on_head", 0.9, (0.58, -0.25, TABLE_Z_M), 0.0, (300, 100))
+    laid = PartDetection(old.kit_id, "lying", 0.9, (0.605, 0.25, TABLE_Z_M), 0.5, (300, 100))
+    neighbor_x = 0.608 if neighbor_id != old.kit_id else 0.625
+    neighbor = PartDetection(neighbor_id, "lying", 0.9, (neighbor_x, 0.25, TABLE_Z_M), 0.5, (300, 100))
+    scene = scene_estimate(fixture, [old, neighbor])
+    ep = Episode("nearby-target", scene=scene)
+    reader = _StubReader()
+    monkeypatch.setattr(reader, "read", lambda *args: ViewReading(fixture, 8, 0.001, (laid,)))
+    monkeypatch.setattr(policy, "scene_reader", reader)
+
+    assert policy._refresh_part(ep, "part0", None, None, laid_xy=(0.60, 0.25))
+    assert ep.scene.part("part0").position[:2] == laid.position[:2]
+    assert ep.scene.part("part1") is scene.part("part1")
 
 
 def test_washer_over_bore_gets_a_block_look(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:

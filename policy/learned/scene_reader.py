@@ -278,7 +278,7 @@ def refreshed(scene: SceneEstimate, track_id: str, detections: Sequence[PartDete
               state: str | None = None) -> SceneEstimate | None:
     """Refresh a track with a nearby detection (same kit id preferred).
 
-    A state-constrained re-look requires the same kit id and excludes detections near other tracks of that kind.
+    A state-constrained re-look requires the same kit id and leaves closer detections to nearby tracks of that size.
     """
     part = scene.part(track_id)
     if part is None or part.kit is None:
@@ -287,10 +287,10 @@ def refreshed(scene: SceneEstimate, track_id: str, detections: Sequence[PartDete
     candidates = [d for d in detections if d.kind == part.kit.kind and (state is None or d.state == state) and
                   math.dist(d.position[:2], centre) < radius_m]
     if state is not None:
-        other_centres = [p.position[:2] for p in scene.parts
-                         if p.track_id != track_id and p.kit is not None and p.kit.kind == part.kit.kind]
+        other_centres = [p.position[:2] for p in scene.parts if p.track_id != track_id and p.part_id == part.part_id]
         candidates = [d for d in candidates if d.kit_id == part.part_id and
-                      all(math.dist(d.position[:2], xy) >= MERGE_RADIUS_M for xy in other_centres)]
+                      all(math.dist(d.position[:2], xy) >= min(MERGE_RADIUS_M, math.dist(d.position[:2], centre))
+                          for xy in other_centres)]
     if not candidates:
         return None
     best = min(candidates, key=lambda d: (d.kit_id != part.part_id, math.dist(d.position[:2], centre)))
