@@ -94,7 +94,7 @@ prints ALL PASS. To publish only the submitted commit, push it to a fresh repo (
 | **Ground-truth harness** | Engine `/reset`/`/step` with `render_pose: true`: JPEGs + every body's pose, incl. wrist look poses; one label format shared with datagen | Perception v0/v1 metrics and training, insert correction | B35 |
 | **Perturbed inserts** | Expert inserts with injected perception error (±5 mm/±5°) and the true offset as label | Learned insert correction | B31 |
 | **Organisers' real data** | `w3joe/reality-check-dataset` v3.0: 93 real UR12e episodes (absolute joint actions) | Real-image checks for perception, E2E/FLUX co-training | B16, B23, B28 |
-| **Instruction paraphrases** | LLM-generated (OpenAI $50 credit / Claude) paraphrases of every instruction shape, checked by hand; the closed grammar stays the parser's basis | Parser tests (B17), FLUX/E2E language augmentation | B36 |
+| **Instruction paraphrases** | LLM-generated (OpenAI $50 credit / Claude) paraphrases of every instruction shape, checked by hand; the closed grammar stays the parser's basis. *Optional, value unclear:* a small Prolific study ($100 credit) for human-written phrasings, only if LLM paraphrases miss real-world wording | Parser tests (B17), FLUX/E2E language augmentation | B36 |
 
 ### NVIDIA stack (Isaac Lab / Replicator / Cosmos): where it fits
 
