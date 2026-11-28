@@ -27,7 +27,7 @@ class SeatOccupancy:
     seat_id: str
     filled: float      # fraction of visible seat samples that look like grey PLA
     visible: float     # fraction of seat samples that land inside the image
-    washer_part_id: str = ""
+    part_id: str = ""    # kit id when different from the seat's default part
 
 
 @dataclass(frozen=True)
@@ -90,16 +90,31 @@ def _sample_score(mask: np.ndarray, camera: Camera, fixture: FixtureEstimate,
     return float(hits.mean()), float(inside.mean())
 
 
+def _pocket_score(mask: np.ndarray, camera: Camera, fixture: FixtureEstimate,
+                  seat: FixtureSeat) -> tuple[float, float, str]:
+    nuts = sorted(
+        (p for p in KIT.values() if p.kind is PartKind.NUT and p.across_flats < seat.size),
+        key=lambda p: p.across_flats, reverse=True,
+    )
+    scores = []
+    for nut in nuts:
+        samples = _annulus_samples_local(seat, nut.metric, nut.across_flats, seat.floor_z + nut.height)
+        filled, visible = _sample_score(mask, camera, fixture, samples)
+        scores.append((filled, visible, nut.part_id))
+    filled, visible, part_id = max(scores, key=lambda s: (s[1] >= C.GOAL_MIN_VISIBLE, s[0], s[1]))
+    if visible < C.GOAL_MIN_VISIBLE or filled < C.GOAL_FILLED_MIN or part_id == seat.part_id:
+        part_id = ""
+    return filled, visible, part_id
+
+
 def goal_occupancy(goal_bgr: np.ndarray, camera: Camera, fixture: FixtureEstimate) -> GoalDiff:
     """Classify every fixture seat in the goal image as filled or not."""
     mask = part_mask(goal_bgr)
     out: dict[str, SeatOccupancy] = {}
     for seat_id, seat in SEATS.items():
-        washer_part_id = ""
+        part_id = ""
         if seat.kind is SeatKind.HEX_POCKET:
-            nut = KIT[seat.part_id]
-            samples = _annulus_samples_local(seat, nut.metric, nut.across_flats, seat.floor_z + nut.height)
-            filled, visible = _sample_score(mask, camera, fixture, samples)
+            filled, visible, part_id = _pocket_score(mask, camera, fixture, seat)
         else:
             filled, visible = _sample_score(mask, camera, fixture, _seat_samples_local(seat_id))
             if visible >= C.GOAL_MIN_VISIBLE and filled <= C.GOAL_EMPTY_MAX:
@@ -110,22 +125,23 @@ def goal_occupancy(goal_bgr: np.ndarray, camera: Camera, fixture: FixtureEstimat
                                                   FIXTURE_TOP_Z + washer.height)
                     rim, rim_visible = _sample_score(mask, camera, fixture, ring)
                     if rim_visible >= C.GOAL_MIN_VISIBLE and rim >= C.GOAL_FILLED_MIN:
-                        filled, visible, washer_part_id = rim, min(visible, rim_visible), washer.part_id
+                        filled, visible, part_id = rim, min(visible, rim_visible), washer.part_id
                         break
-        out[seat_id] = SeatOccupancy(seat_id, filled, visible, washer_part_id)
+        out[seat_id] = SeatOccupancy(seat_id, filled, visible, part_id)
     return GoalDiff(out)
 
 
 def _part_for_seat(seat_id: str, scene: SceneEstimate, taken: set[str],
-                   washer_part_id: str = "", *, allow_nearest: bool = False) -> str:
-    """The observed part whose matching seat this is (bolt for a bore, nut for a pocket), or "".
+                   diff: GoalDiff, *, allow_nearest: bool = False) -> str:
+    """The unique image-identified part, or the observed part whose matching seat this is.
 
     When `allow_nearest` is True and no exact `matching_seat` exists, fall back to the nearest-size
     unclaimed part of a compatible kind (nut for hex pocket; bolt or washer for hole), then any
     unclassified part.
     """
-    if washer_part_id:
-        candidates = [p.track_id for p in scene.parts if p.track_id not in taken and p.part_id == washer_part_id]
+    occupancy = diff.seats.get(seat_id)
+    if occupancy is not None and occupancy.part_id:
+        candidates = [p.track_id for p in scene.parts if p.track_id not in taken and p.part_id == occupancy.part_id]
         return candidates[0] if len(candidates) == 1 else ""
     for p in scene.parts:
         if p.track_id in taken or p.kit is None:
@@ -155,8 +171,8 @@ def _part_for_seat(seat_id: str, scene: SceneEstimate, taken: set[str],
 def _seats_for_part(spare: list[str], part_track_id: str, scene: SceneEstimate, diff: GoalDiff) -> list[str]:
     part = scene.part(part_track_id)
     part_id = part.part_id if part else ""
-    detected = [s for s in spare if diff.seats[s].washer_part_id and diff.seats[s].washer_part_id == part_id]
-    return detected or [s for s in spare if not diff.seats[s].washer_part_id]
+    detected = [s for s in spare if diff.seats[s].part_id and diff.seats[s].part_id == part_id]
+    return detected or [s for s in spare if not diff.seats[s].part_id]
 
 
 def _seat_for_part(part_track_id: str, seat_kind: SeatKind | None, spare: list[str],
@@ -236,7 +252,7 @@ def reconcile(spec: TaskSpec, diff: GoalDiff, scene: SceneEstimate) -> TaskSpec:
                     seat_id = spare[0]
                 elif seat_id in claimed:
                     continue
-            track = _part_for_seat(seat_id, scene, taken, diff.seats[seat_id].washer_part_id, allow_nearest=True)
+            track = _part_for_seat(seat_id, scene, taken, diff, allow_nearest=True)
             if track:
                 notes.append(f"goal-diff: bound part {track} -> {seat_id}")
                 placements[idx] = replace(p, part_track_id=track, seat=seat_id, seat_kind=SEATS[seat_id].kind)
@@ -249,7 +265,7 @@ def reconcile(spec: TaskSpec, diff: GoalDiff, scene: SceneEstimate) -> TaskSpec:
             matched = False
             for allow_nearest in (False, True):
                 for seat_id in spare:
-                    track = _part_for_seat(seat_id, scene, taken, diff.seats[seat_id].washer_part_id, allow_nearest=allow_nearest)
+                    track = _part_for_seat(seat_id, scene, taken, diff, allow_nearest=allow_nearest)
                     if track:
                         notes.append(f"goal-diff: bound unbound -> {track}->{seat_id}")
                         placements[idx] = replace(p, part_track_id=track, seat=seat_id, seat_kind=SEATS[seat_id].kind)
@@ -266,7 +282,7 @@ def reconcile(spec: TaskSpec, diff: GoalDiff, scene: SceneEstimate) -> TaskSpec:
         for seat_id in sorted(filled - claimed):
             if SEATS[seat_id].kind is SeatKind.HOLE and any(p.seat == seat_id for p in placements):
                 continue
-            track = _part_for_seat(seat_id, scene, taken, diff.seats[seat_id].washer_part_id, allow_nearest=allow_nearest)
+            track = _part_for_seat(seat_id, scene, taken, diff, allow_nearest=allow_nearest)
             if track:
                 notes.append(f"goal-diff: added {track} -> {seat_id}")
                 placements.append(Placement(track, seat_id, SEATS[seat_id].kind))

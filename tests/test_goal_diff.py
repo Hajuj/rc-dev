@@ -83,17 +83,25 @@ def test_seats_outside_the_image_are_undecided() -> None:
     assert diff.filled_seats() == set() and diff.empty_seats() == set()
 
 
-@pytest.mark.parametrize("seat_id", ["hex_m24", "hex_m30", "hex_m36"])
-def test_seated_nut_is_detected_despite_its_open_centre(seat_id: str) -> None:
+@pytest.mark.parametrize(("seat_id", "part_id"), [
+    ("hex_m24", "nut_m24"), ("hex_m30", "nut_m30"), ("hex_m36", "nut_m36"),
+    ("hex_m30", "nut_m24"), ("hex_m36", "nut_m24"), ("hex_m36", "nut_m30"),
+    ("hex_m36", "nut_m12"),
+])
+def test_seated_nut_is_detected_despite_its_open_centre(seat_id: str, part_id: str) -> None:
     fixture = POSES[1]
     cam = camera_over(fixture)
     image = render(fixture, cam, set())
     seat = SEATS[seat_id]
-    nut = KIT[seat.part_id]
+    nut = KIT[part_id]
     z = (seat.floor_z + nut.height) / 1000.0
     cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, nut.across_flats / math.sqrt(3)), z)], PART_BGR)
     cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, nut.metric / 2, 48), z)], POCKET_BGR)
-    assert goal_occupancy(image, cam, fixture).filled_seats() == {seat_id}
+    diff = goal_occupancy(image, cam, fixture)
+    assert diff.filled_seats() == {seat_id}
+    nut_track = PartEstimate("nut", part_id, (0.8, -0.3, -0.18), IDENTITY)
+    scene = SceneEstimate(fixture, (nut_track,))
+    assert reconcile(TaskSpec(()), diff, scene).placements == (Placement("nut", seat_id, SeatKind.HEX_POCKET),)
 
 
 def test_open_washer_counts_as_filled_and_reconciles_without_adding_a_bolt() -> None:
@@ -108,7 +116,7 @@ def test_open_washer_counts_as_filled_and_reconciles_without_adding_a_bolt() -> 
     diff = goal_occupancy(image, cam, fixture)
     assert diff.filled_seats() == {seat_id}
     assert diff.empty_seats() == set(SEATS) - {seat_id}
-    assert diff.seats[seat_id].washer_part_id == washer.part_id
+    assert diff.seats[seat_id].part_id == washer.part_id
     bolt = PartEstimate("b30", "bolt_m30x100", (0.7, -0.2, -0.18), IDENTITY)
     part = PartEstimate("w33", washer.part_id, (0.8, -0.3, -0.18), IDENTITY)
     assert reconcile(TaskSpec(()), diff, SceneEstimate(fixture, (bolt,))).placements == ()
@@ -118,7 +126,7 @@ def test_open_washer_counts_as_filled_and_reconciles_without_adding_a_bolt() -> 
 
 
 def test_solid_bolt_head_is_not_a_washer() -> None:
-    assert _diff({"bore_m30"}).seats["bore_m30"].washer_part_id == ""
+    assert _diff({"bore_m30"}).seats["bore_m30"].part_id == ""
 
 
 def test_goal_arm_pose_matches_home() -> None:
