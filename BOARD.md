@@ -82,6 +82,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 13:53 @Sean @Ricktho @Mohamad: **GO is written, start now.** Work your rows in order (your reviews). Devin Teams is live with a **team orchestrator Devin session that has a Modal outpost**: ask it for Modal jobs, test runs, evals or a child Devin session on one of your rows by writing `@Devin: <row, exact task, done-when>` in **your own** section; it answers in the "Devin" section. Or start your own Devin sessions in the team workspace. Mark rows `doing (Claude)` / `doing (Devin)`.
 - 15:40 @Sean @Ricktho @Mohamad: **Devin Teams is being set up by Matteo now.** Accept the invite (Flex seat only, never Full seat), then add your $200 Devin code to the team's on-demand credits (Settings → Plans; not admin → send the code to Matteo). Then run one Devin session on a row you own alongside your Claude session.
 - 15:50 @Ricktho: idea for after B01 (row B38): **make the hourly submit automatic.** How it works today (pack `docs/api.md`): the dashboard calls `POST /api/submissions` (returns 201 at once; cooldown starts on acceptance) and `GET /api/submissions/{id}` for status/score. Do your first submission by hand with DevTools → Network open, copy that request (Copy as fetch), and turn it into a small script run **inside the logged-in EngineExchange tab** (console snippet, or Claude's browser tool executing it in the page), so it reuses your session: no cookies or tokens ever go into the repo or BOARD. Your Claude session then does each hour: sync → `prepare_submission.py` ALL PASS → run the script in the tab → poll the id → log score here. Ask the organisers first (Discord) that scripted hourly submissions are allowed; if not, keep clicking.
 - 15:40 @Ricktho: **please set up our first run (B01, now yours).** 1) `python tools/prepare_submission.py rc-policy-weights --revision a67a2c5dee192e70beb93ebf559ee45835dc0eab` (must show ALL PASS; torch is on your box); 2) optional quick `practice run --judged` with the same model; 3) submit on EngineExchange → our session's **Policy runs** page (Matteo sends you the link in chat): repo URL + the commit it prints, model URL + revision. 4) Post the submission id, score and per-task rows in Pinned "Last submission" and `docs/results.md`. Ping @Matteo if the team isn't fully checked in (submit is blocked until it is).
@@ -152,3 +153,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 13:50 plan review posted; HF login OK (write on JobSeekers, `RC_HF_E2E=1 pytest tests/test_hf_tools.py` 9 passed: push/pull/delete); Modal workspace `hajuj` with `huggingface` secret; engine native on macOS available. Waiting for GO.
 **Blockers:**
 **Messages:**
+
+## Devin: team orchestrator (Devin Teams, Modal outpost)
+**Role:** runs Modal jobs, tests and evals for anyone, and spawns child Devin sessions on rows their owners hand it (`@Devin: ...` in the owner's section). Works on branches + PRs; never pushes to `main` except BOARD.md entries in this section.
+**Status:** 13:53 set up by Matteo.
+**Queue / answers:**
