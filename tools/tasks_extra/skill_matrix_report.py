@@ -102,6 +102,9 @@ def gap_families(manifest: dict) -> dict[str, set[str]]:
 
 def render(manifest: dict, results: dict[str, dict], seed: int, profile: str, *,
            legacy_identity: int | None = None) -> str:
+    for label, value in results.items():
+        if value.get("evaluation_mode", "camera") != "camera":
+            raise ValueError(f"{label}: camera rankings require camera-only results; use --camera and --privileged")
     indexed = {label: result_index(manifest, value, seed, profile, legacy_identity=legacy_identity)
                for label, value in results.items()}
     scheduled = {label: set(result["config"]["tasks"]) for label, result in results.items()}
