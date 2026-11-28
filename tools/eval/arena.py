@@ -44,6 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ARENA = REPO_ROOT / "arena"
 CANDIDATES = ARENA / "candidates"
 RESULTS = ARENA / "results"
+IMAGES = ("scripted", "v13-learned")
 MAX_ARENA_GPUS = 10
 LEADERBOARD = ARENA / "ARCH_LEADERBOARD.md"
 BANKED = ARENA / "banked.json"
@@ -342,7 +343,7 @@ def result_path(cand: Candidate, image: str = "scripted") -> Path:
 
 
 def load_result(cand: Candidate, image: str | None = None) -> dict[str, Any] | None:
-    for mode in ("scripted", "v13-learned") if image is None else (image,):
+    for mode in IMAGES if image is None else (image,):
         path = result_path(cand, mode)
         if not path.is_file():
             continue
@@ -838,27 +839,30 @@ def proxy_gap_lines() -> list[str]:
     rows = ["| candidate | ranked proxy pts | public split pts | predicted official | official total | official public | "
             "gap (official - predicted) | submission id |", "|---|---|---|---|---|---|---|---|"]
     for cand in candidates():
-        res = load_result(cand)
-        if not res or res.get("official") is None:
-            continue
-        o = res["official"]
-        proxy = res["metrics"]["ranked"]["mean_points"]
-        pred = predicted_official(res["metrics"])
-        rows.append(f"| {cand.name} | {proxy:.2f} | {res['metrics']['public']['mean_points']:.2f} | {pred:.2f} | {o} | "
-                    f"{res.get('official_public', '–')} | {float(o) - pred:+.2f} | {res.get('official_id', '–')} |")
+        for image in IMAGES:
+            res = load_result(cand, image)
+            if not res or res.get("official") is None:
+                continue
+            o = res["official"]
+            proxy = res["metrics"]["ranked"]["mean_points"]
+            pred = predicted_official(res["metrics"])
+            name = cand.name if image == "scripted" else f"{cand.name} ({image})"
+            rows.append(f"| {name} | {proxy:.2f} | {res['metrics']['public']['mean_points']:.2f} | {pred:.2f} | {o} | "
+                        f"{res.get('official_public', '–')} | {float(o) - pred:+.2f} | {res.get('official_id', '–')} |")
     return rows if len(rows) > 2 else ["No official results recorded yet (`python -m tools.eval.arena official`)."]
 
 
-def select(image: str = "scripted") -> dict[str, Any]:
+def select(image: str | None = None) -> dict[str, Any]:
     """Best gated candidate on this suite vs the banked best -> arena/NEXT_SUBMISSION.json. Run after every gate PASS
     and hourly; Devin submits from it once the commit is on origin/main and the rolling 60-min cooldown is over."""
     banked = load_banked()
     base_rows = keyed(banked["episodes"]) if banked and banked.get("suite_version") == SUITE["version"] else {}
     pool = []
     for cand in candidates():
-        res = load_result(cand, image)
-        if res and res.get("complete") and (res.get("gate") or {}).get("verdict") == "PASS":
-            pool.append((res["metrics"]["ranked"]["mean_points"], cand, res))
+        for mode in IMAGES if image is None else (image,):
+            res = load_result(cand, mode)
+            if res and res.get("complete") and (res.get("gate") or {}).get("verdict") == "PASS":
+                pool.append((res["metrics"]["ranked"]["mean_points"], cand, res))
     decision: dict[str, Any] = {"at": time.strftime("%a %H:%M"), "suite_version": SUITE["version"],
                                 "banked": banked and {k: banked[k] for k in ("name", "sha", "weights_repo", "revision")}}
     if not pool:
@@ -876,6 +880,7 @@ def select(image: str = "scripted") -> dict[str, Any]:
             public_ok = (not banked or not SUITE.get("hidden_proxy_uncalibrated")
                          or res["metrics"]["public"]["mean_points"] >= banked["metrics"]["public"]["mean_points"] - 1e-9)
             decision.update(candidate=cand.name, sha=res["sha"], weights_repo=cand.weights_repo,
+                            image=res.get("image", "scripted"),
                             revision=cand.revision, ranked_points=score,
                             banked_points=banked["metrics"]["ranked"]["mean_points"] if banked else None, ci=ci,
                             on_origin=on_origin(res["sha"]))
@@ -901,7 +906,13 @@ def select(image: str = "scripted") -> dict[str, Any]:
 
 
 def record_official(cand: Candidate, score: float, submission_id: str, public: float | None) -> None:
-    res = load_result(cand)
+    handoff = json.loads(NEXT.read_text()) if NEXT.is_file() else {}
+    image = None
+    if (handoff.get("action") == "submit" and handoff.get("candidate") == cand.name
+            and handoff.get("sha", "")[:7] == cand.sha[:7] and handoff.get("revision", "")[:7] == cand.revision[:7]
+            and handoff.get("weights_repo") == cand.weights_repo):
+        image = handoff.get("image", "scripted")
+    res = load_result(cand, image)
     if res is None:
         raise SystemExit(f"[arena] {cand.name} has no suite v{SUITE['version']} result")
     res.update(official=score, official_id=submission_id, official_public=public)
@@ -910,6 +921,7 @@ def record_official(cand: Candidate, score: float, submission_id: str, public: f
     if banked is None or score > float(banked.get("official") or -1):
         BANKED.write_text(json.dumps({**{k: res[k] for k in ("name", "sha", "weights_repo", "revision",
                                                               "suite_version", "metrics", "episodes")},
+                                      "image": res.get("image", "scripted"),
                                       "official": score, "official_id": submission_id}, indent=1) + "\n")
         print(f"[arena] banked best is now {cand.name} (official {score})", flush=True)
 
@@ -982,15 +994,15 @@ def main(argv: list[str] | None = None) -> int:
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
     ev.add_argument("--gpus", type=int, default=min(MAX_ARENA_GPUS, max_gpus(MAX_ARENA_GPUS)))
-    ev.add_argument("--image", choices=("scripted", "v13-learned"), default="scripted",
+    ev.add_argument("--image", choices=IMAGES, default="scripted",
                     help="v13-learned uses the judged v13 policy dependencies and one policy per GPU")
     gt = sub.add_parser("gate")
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
-    gt.add_argument("--image", choices=("scripted", "v13-learned"), default="scripted")
+    gt.add_argument("--image", choices=IMAGES, default="scripted")
     sub.add_parser("board")
     sel = sub.add_parser("select")
-    sel.add_argument("--image", choices=("scripted", "v13-learned"), default="scripted")
+    sel.add_argument("--image", choices=IMAGES, help="restrict selection to this image (default: all images)")
     of = sub.add_parser("official")
     of.add_argument("name")
     of.add_argument("--score", type=float, required=True)

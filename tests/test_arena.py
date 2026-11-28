@@ -105,8 +105,38 @@ def test_gate_and_select_use_requested_result(tmp_path, monkeypatch, flags, imag
 
     other = arena.load_result(cand, other_image)
     arena.save_result(cand, {**other, "gate": {"verdict": "PASS"}})
-    assert arena.main(["select", *flags]) == 0
+    assert arena.main(["select", "--image", image]) == 0
     assert json.loads(next_submission.read_text())["ranked_points"] == 5.0
+
+
+@pytest.mark.parametrize("has_scripted", [False, True])
+def test_unrestricted_select_and_official_use_learned_winner(tmp_path, monkeypatch, has_scripted):
+    monkeypatch.setattr(arena, "RESULTS", tmp_path)
+    monkeypatch.setattr(arena, "NEXT", tmp_path / "next.json")
+    monkeypatch.setattr(arena, "BANKED", tmp_path / "banked.json")
+    cand = arena.Candidate("candidate", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")
+    base = {"name": cand.name, "sha": cand.sha, "weights_repo": cand.weights_repo, "revision": cand.revision,
+            "suite_version": arena.SUITE["version"], "complete": True, "gate": {"verdict": "PASS"}, "episodes": []}
+    scripted = {**base, "metrics": {"ranked": {"mean_points": 5.0}}}
+    if has_scripted:
+        arena.save_result(cand, scripted)
+    metrics = {"ranked": {"mean_points": 10.0}, "public": {"mean_points": 10.0}}
+    arena.save_result(cand, {**base, "image": "v13-learned", "metrics": metrics})
+    monkeypatch.setattr(arena, "candidates", lambda: [cand])
+    monkeypatch.setattr(arena, "by_name", lambda name: cand)
+    monkeypatch.setattr(arena, "on_origin", lambda sha: ["origin/main"])
+    monkeypatch.setattr(arena, "board", lambda: None)
+
+    assert arena.main(["select"]) == 0
+    handoff = json.loads(arena.NEXT.read_text())
+    assert (handoff["action"], handoff["image"], handoff["ranked_points"]) == ("submit", "v13-learned", 10.0)
+    assert arena.main(["official", cand.name, "--score", "42.5", "--id", "111", "--public", "33"]) == 0
+
+    learned = arena.load_result(cand, "v13-learned")
+    assert (learned["official"], learned["official_id"], learned["official_public"]) == (42.5, "111", 33.0)
+    assert arena.load_result(cand, "scripted") == (scripted if has_scripted else None)
+    assert arena.load_banked()["image"] == "v13-learned"
+    assert "| candidate (v13-learned) | 10.00 | 10.00 | 10.00 | 42.5 | 33.0 | +32.50 | 111 |" in arena.proxy_gap_lines()
 
 
 def test_flat_yaml_parses_comments_and_quotes():
