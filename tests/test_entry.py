@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_sdk/rc_sdk
     sys.path.insert(0, str(ROOT / "rc_sdk"))
 
-from policy.common.config import ELBOW_INDEX, ELBOW_LIMIT_RAD, HOME_Q, MAX_JOINT_STEP_RAD  # noqa: E402
-from policy.entry import TargetTracker, TeamPolicy  # noqa: E402
+from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD  # noqa: E402
+from policy.entry import TeamPolicy  # noqa: E402
 
 SAMPLE_DIR = ROOT / "scripts" / "sample_obs"
 VIEWS = ("wrist", "left", "right")
@@ -69,19 +69,6 @@ def test_garbage_requests_hold(obs) -> None:
     action = TeamPolicy().act(obs)
     assert_well_formed(action)
     assert is_hold(action)
-
-
-def test_tracker_clamps_like_the_runner() -> None:
-    tracker = TargetTracker()
-    applied = tracker.apply([0.2, -0.2, 0.0, 0.01, 0.0, 0.0])
-    assert applied[:2] == [MAX_JOINT_STEP_RAD, -MAX_JOINT_STEP_RAD]
-    assert tracker.q[0] == HOME_Q[0] + MAX_JOINT_STEP_RAD
-    near = list(HOME_Q)
-    near[ELBOW_INDEX] = -ELBOW_LIMIT_RAD + 0.01
-    tracker = TargetTracker(near)
-    applied = tracker.apply([0.0, 0.0, -0.05, 0.0, 0.0, 0.0])
-    assert tracker.q[ELBOW_INDEX] == -ELBOW_LIMIT_RAD
-    assert applied[ELBOW_INDEX] == pytest.approx(-0.01)
 
 
 # --------------------------------------------------------------------------- loaded policy
@@ -153,14 +140,13 @@ def test_repeated_step_returns_identical_action(policy: TeamPolicy) -> None:
 
 def test_new_episode_resets_state(policy: TeamPolicy) -> None:
     policy.act(sample_obs(0, "reset-a"))
-    ep_a = policy.episode
-    ep_a.tracker.q[0] += 0.3
-    ep_a.gripper = 0.2
+    ctx_a = policy.episode
+    policy.state.tracker.apply([0.05, 0.0, 0.0, 0.0, 0.0, 0.0])
+    policy.state.gripper = 0.2
     policy.act(sample_obs(0, "reset-b"))
-    ep_b = policy.episode
-    assert ep_b is not ep_a and ep_b.episode_id == "reset-b"
-    assert ep_b.tracker.q == list(HOME_Q) and ep_b.gripper == 1.0
-    assert list(ep_b.cache) == [0]
+    assert policy.episode is not ctx_a and policy.episode.episode_id == "reset-b"
+    assert policy.state.episode_id == "reset-b"
+    assert list(policy.state.target) == pytest.approx(list(HOME_Q), abs=1e-12) and policy.state.gripper == 1.0
 
 
 class _ScriptedController:
@@ -174,21 +160,23 @@ class _ScriptedController:
 
 
 def test_controller_chunks_are_clamped_and_tracked(policy: TeamPolicy) -> None:
+    from policy.episode import TargetTracker
+
     policy.act(sample_obs(0, "track"))
     ep = policy.episode
     if not ep.spec.placements:
         pytest.skip("sample scene parsed to no placements; controller is not called")
     ep.controller = _ScriptedController()
-    start = list(ep.tracker.q)
     action = policy.act(sample_obs(1, "track"))
     assert_well_formed(action)
-    assert action["type"] == "action_chunk" and action["chunk_len"] == 3
-    assert ep.next_step == 4
-    total = [sum(a["values"][j] for a in action["actions"]) for j in range(6)]
-    assert ep.tracker.q == pytest.approx([s + t for s, t in zip(start, total)], abs=1e-12)
-    assert ep.gripper == 0.5
+    assert action["type"] == "action_chunk" and len(action["actions"]) == 3
     assert policy.act(sample_obs(1, "track")) == action          # cached, not re-applied
-    assert ep.tracker.q == pytest.approx([s + t for s, t in zip(start, total)], abs=1e-12)
+    policy.act(sample_obs(4, "track"))                           # the chunk ran on steps 1-3
+    replay = TargetTracker(policy.kin)
+    for a in action["actions"]:
+        replay.apply(a["values"])
+    assert list(policy.state.target) == pytest.approx(list(replay.target), abs=1e-12)
+    assert policy.state.gripper == 0.5
 
 
 def test_malformed_controller_output_holds(policy: TeamPolicy) -> None:

@@ -13,13 +13,14 @@ import binascii
 import collections
 import math
 import time
-from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Mapping
 
 from rc_sdk.policy import Policy
 
-from policy.common.config import ELBOW_INDEX, ELBOW_LIMIT_RAD, HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_JOINT_STEP_RAD
+from policy.common.config import HOME_Q, MAX_CHUNK
 from policy.common.types import FixtureEstimate, SceneEstimate, TaskSpec
+from policy.safety import hold
 from policy.entry_config import EntryConfig, load_entry_config
 
 N_JOINTS = 6
@@ -38,49 +39,15 @@ def _finite(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _joint_limit(joint: int) -> float:
-    return ELBOW_LIMIT_RAD if joint == ELBOW_INDEX else JOINT_LIMIT_RAD
-
-
-class TargetTracker:
-    """The runner's commanded joint target, rebuilt from the actions we send.
-
-    TODO(B06): switch to `policy.episode` once Sean lands it; this is the minimal private copy.
-    """
-
-    def __init__(self, start: Sequence[float] = HOME_Q) -> None:
-        self.q = [float(v) for v in start]
-
-    def apply(self, values: Sequence[float]) -> list[float]:
-        """Clamp like the runner (±0.05 rad per step, then joint limits); add; return the applied increments."""
-        applied = []
-        for j, raw in enumerate(values):
-            step = max(-MAX_JOINT_STEP_RAD, min(MAX_JOINT_STEP_RAD, float(raw)))
-            limit = _joint_limit(j)
-            new = max(-limit, min(limit, self.q[j] + step))
-            if new != self.q[j] + step:
-                step = new - self.q[j]
-            self.q[j] = new
-            applied.append(step)
-        return applied
-
-
 @dataclass
-class EpisodeState:
+class EpisodeContext:
+    """What the policy works out once per episode (target tracking and retries live in `policy.episode`)."""
+
     episode_id: str
-    tracker: TargetTracker
-    gripper: float
     controller: Any = None
     scene: SceneEstimate | None = None
     spec: TaskSpec | None = None
     perceived: bool = False
-    next_step: int = 0
-    cache: dict[int, Action] = field(default_factory=dict)
-
-
-def hold_action(gripper: float) -> Action:
-    g = float(gripper) if _finite(gripper) else 1.0
-    return {"type": "joint_delta", "values": [0.0] * N_JOINTS, "gripper": max(0.0, min(1.0, g))}
 
 
 def decode_jpeg(payload: Any) -> Any:
@@ -121,7 +88,8 @@ class TeamPolicy(Policy):
         self.kin: Any = None
         self.goal_camera: Any = None
         self.controller_cls: Any = None
-        self.episode: EpisodeState | None = None
+        self.state: Any = None                 # policy.episode.EpisodeState: commanded target, retries
+        self.episode: EpisodeContext | None = None
         self.call_s: collections.deque[float] = collections.deque(maxlen=TIMING_WINDOW)
         self.first_call_s: list[float] = []
 
@@ -134,7 +102,10 @@ class TeamPolicy(Policy):
         from policy.perception.camera import camera_from_mujoco
         from policy.taskspec.config import GOAL_ARM_Q
 
+        from policy.episode import EpisodeState
+
         self.kin = Kinematics()
+        self.state = EpisodeState(self.kin)
         pose = self.kin.wrist_camera(GOAL_ARM_Q)
         self.goal_camera = camera_from_mujoco(pose.position, pose.rotation)
         try:
@@ -159,6 +130,7 @@ class TeamPolicy(Policy):
         self.act(obs)
         self.act(dict(obs, step=1))
         self.episode = None
+        self.state = type(self.state)(self.kin)
         self.call_s.clear()
         self.first_call_s.clear()
 
@@ -172,7 +144,7 @@ class TeamPolicy(Policy):
             action = self._act(obs)
         except Exception as exc:  # noqa: BLE001 - act() must never raise
             _log(f"act failed, holding: {exc!r}")
-            action = hold_action(self.episode.gripper if self.episode else self.cfg.gripper_open)
+            action = hold(self.state.gripper if self.state is not None else self.cfg.gripper_open)
         elapsed = time.perf_counter() - t0
         self.call_s.append(elapsed)
         if first:
@@ -184,7 +156,7 @@ class TeamPolicy(Policy):
         return action
 
     def _start_or_continue(self, obs: Mapping[str, Any]) -> bool:
-        """Reset per-episode state on a new episode_id; True when this request starts an episode."""
+        """New per-episode context on a new episode_id; True when this request starts an episode."""
         episode_id = str(obs.get("episode_id"))
         if self.episode is not None and self.episode.episode_id == episode_id:
             return False
@@ -194,33 +166,33 @@ class TeamPolicy(Policy):
                 controller = self.controller_cls()
             except Exception as exc:  # noqa: BLE001
                 _log(f"controller init failed ({exc!r}); holding")
-        self.episode = EpisodeState(episode_id, TargetTracker(), self.cfg.gripper_open, controller)
+        self.episode = EpisodeContext(episode_id, controller)
         return True
 
     def _act(self, obs: Mapping[str, Any]) -> Action:
-        ep = self.episode
-        assert ep is not None
+        ep, state = self.episode, self.state
+        assert ep is not None and state is not None
         step = obs.get("step")
-        if not isinstance(step, int) or isinstance(step, bool):
-            return hold_action(ep.gripper)
-        if step in ep.cache:
-            return ep.cache[step]
-        if step < ep.next_step:
-            # An earlier step we never answered: answering now would double-count the target.
-            _log(f"step {step} after {ep.next_step - 1} in {ep.episode_id}; holding without tracking")
-            return hold_action(ep.gripper)
+        if not isinstance(step, int) or isinstance(step, bool) or step < 0:
+            return hold(state.gripper)
+        cached = state.begin_step(ep.episode_id, step)
+        if cached is not None:
+            return cached
         if not ep.perceived:
             ep.perceived = True
             self._perceive(ep, obs)
-        actions = self._plan(ep)
-        action = self._commit(ep, actions)
-        ep.cache[step] = action
-        ep.next_step = step + (len(action["actions"]) if action["type"] == "action_chunk" else 1)
-        return action
+        actions = self._plan(ep)[:MAX_CHUNK]
+        if not actions:
+            raw: Any = hold(state.gripper)
+        elif len(actions) == 1:
+            raw = actions[0]
+        else:
+            raw = {"type": "action_chunk", "actions": actions}
+        return state.commit(ep.episode_id, step, raw)   # sanitized: a malformed plan becomes a hold
 
     # ------------------------------------------------------------ perception
 
-    def _perceive(self, ep: EpisodeState, obs: Mapping[str, Any]) -> None:
+    def _perceive(self, ep: EpisodeContext, obs: Mapping[str, Any]) -> None:
         """Scene + TaskSpec from the first request of an episode. Each stage degrades on its own."""
         from policy.perception.camera import camera_from_mujoco
         from policy.perception.fixture import estimate_fixture
@@ -229,7 +201,7 @@ class TeamPolicy(Policy):
         from policy.taskspec.goal_diff import goal_occupancy, reconcile
 
         step = obs.get("step") if isinstance(obs.get("step"), int) else 0
-        q = _joint_pos(obs) or ep.tracker.q
+        q = _joint_pos(obs) or [float(v) for v in self.state.target]
         wrist = decode_jpeg(_view(obs, "images", "wrist"))
         goal = decode_jpeg(_view(obs, "goal", "wrist"))
         fixture, parts = None, ()
@@ -269,40 +241,12 @@ class TeamPolicy(Policy):
 
     # ------------------------------------------------------------- control
 
-    def _plan(self, ep: EpisodeState) -> list[Any]:
+    def _plan(self, ep: EpisodeContext) -> list[Any]:
         if ep.controller is None or ep.scene is None or ep.spec is None or not ep.spec.placements:
             return []
         try:
-            return list(ep.controller.plan(ep.scene, ep.spec, tuple(ep.tracker.q), ep.gripper))
+            return list(ep.controller.plan(ep.scene, ep.spec, tuple(float(v) for v in self.state.target),
+                                           self.state.gripper))
         except Exception as exc:  # noqa: BLE001 - NotImplementedError included
             _log(f"controller failed, holding: {exc!r}")
             return []
-
-    def _commit(self, ep: EpisodeState, actions: list[Any]) -> Action:
-        """Validate the controller's actions, apply them to the tracked target, and build the reply.
-
-        TODO(B06): move validation to `policy.safety` once it exists.
-        """
-        clean = [a for a in (self._sanitize(a, ep.gripper) for a in actions[:MAX_CHUNK]) if a is not None]
-        if len(clean) != len(actions[:MAX_CHUNK]) or not clean:
-            if actions:
-                _log("controller returned a malformed action; holding")
-            clean = [([0.0] * N_JOINTS, ep.gripper)]
-        out = []
-        for values, gripper in clean:
-            out.append({"type": "joint_delta", "values": ep.tracker.apply(values), "gripper": gripper})
-            ep.gripper = gripper
-        if len(out) == 1:
-            return out[0]
-        return {"type": "action_chunk", "actions": out, "chunk_len": len(out)}
-
-    @staticmethod
-    def _sanitize(action: Any, gripper: float) -> tuple[list[float], float] | None:
-        if not isinstance(action, Mapping):
-            return None
-        values = action.get("values")
-        if not isinstance(values, (list, tuple)) or len(values) != N_JOINTS or not all(_finite(v) for v in values):
-            return None
-        g = action.get("gripper", gripper)
-        g = max(0.0, min(1.0, float(g))) if _finite(g) else gripper
-        return [max(-MAX_JOINT_STEP_RAD, min(MAX_JOINT_STEP_RAD, float(v))) for v in values], g
