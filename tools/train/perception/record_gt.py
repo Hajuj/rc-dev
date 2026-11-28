@@ -162,14 +162,14 @@ def record_episode(engine: str, out: Path, task: dict, seed: int, profile: str, 
                    action_source: ActionSource = look_action, *, action_uses_response: bool = False,
                    finish_metadata: Callable[[dict, dict, dict], None] | None = None) -> dict:
     """Drive one public episode, publish its folder, and return recording statistics."""
-    if not 1 <= max_steps <= MAX_STEPS or frame_every < 1:
-        raise ValueError(f"steps must be in [1, {MAX_STEPS}] and frame_every must be positive")
+    if not 0 <= max_steps <= MAX_STEPS or frame_every < 1:
+        raise ValueError(f"steps must be in [0, {MAX_STEPS}] and frame_every must be positive")
     start = time.perf_counter()
     options = {"profile": profile}
     if room is not None:
         options["room"] = room
     result = post(engine, "/reset", {"task_id": task["task_id"], "seed": seed, "options": options,
-                                     "max_steps": max_steps, "render_pose": True})
+                                     "max_steps": max(1, max_steps), "render_pose": True})
     meta = episode_metadata(task, seed, result, frame_every)
     if meta["profile"] != profile or (room is not None and meta["room"] != room):
         raise ValueError("engine did not apply the requested room/profile")

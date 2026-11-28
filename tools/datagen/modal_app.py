@@ -93,7 +93,8 @@ def _capture(run: str, start: int, jobs: list[tuple[str, int, str | None, str]],
                 def finish(meta, result, stats):
                     if scan and meta["room"] != room:
                         raise ValueError(f"planned room {room!r}, got {meta['room']!r} at seed {seed}")
-                    meta.update({key: result[key] for key in ("success", "quality", "score", "done", "quality_limit")})
+                    meta.update(success=bool(result.get("success")), done=result["done"],
+                                **{key: result.get(key) for key in ("quality", "score", "quality_limit")})
                     meta.update(stats, mjtgeom_int_clearance=clearance_fix,
                                 simready_parts={body: part_catalog[kit] for body, (kit, _) in meta["parts"].items()},
                                 expert_notes=list(controller.state.notes) if controller else [])
@@ -120,8 +121,9 @@ def _capture(run: str, start: int, jobs: list[tuple[str, int, str | None, str]],
             **({"results": results} if scan else {})}
 
 
-def _scan(run: str, start: int, jobs: list[tuple[str, int, str, str]], part_catalog: dict[str, dict]) -> dict:
-    return _capture(run, start, jobs, SCAN_STEPS, part_catalog, scan=True)
+def _scan(run: str, start: int, jobs: list[tuple[str, int, str, str]], part_catalog: dict[str, dict],
+          steps: int) -> dict:
+    return _capture(run, start, jobs, steps, part_catalog, scan=True)
 
 
 scan_cpu = app.function(name="scan_cpu", image=capture_image, cpu=CAPTURE_CPUS, memory=CAPTURE_MEMORY_MIB,
@@ -150,6 +152,8 @@ def publish_perception(run: str, episodes: list[dict], repo_name: str, pack: str
         "rooms": sorted({e["room"] for e in episodes}),
         "profiles": sorted({e["profile"] for e in episodes}),
         "mjtgeom_int_clearance": all(e["mjtgeom_int_clearance"] for e in episodes),
+        "splits": {split: sum(e["split"] == split for e in episodes)
+                   for split in sorted({e["split"] for e in episodes})},
     }
     (root / "episode_results.jsonl").write_text("".join(json.dumps(e) + "\n" for e in episodes))
     (root / "README.md").write_text(perception_card(repo_name, stats, pack))
@@ -240,8 +244,10 @@ def main(task: str = "bolt_to_tray", seeds: str = "0-9", rooms: str = "all", pro
 
 @app.local_entrypoint()
 def perception(benchmark: bool = False, backend: str = "l4", episodes: int = 2000,
-               repo_name: str = "b20-perception-labels", background: bool = False) -> None:
-    from tools.datagen.rollout import perception_sweep
+               repo_name: str = "b20-perception-labels", background: bool = False, steps: int = SCAN_STEPS,
+               profiles: str = "public,eval", rooms: str = "all", exclude_rooms: str = "",
+               holdout_rooms: str = "", task_set: str = "all") -> None:
+    from tools.datagen.rollout import ROOMS, perception_sweep
     from tools.eval.packs import EVAL_PROFILE, TASKS_EXTRA
     from tools.train.perception.record_gt import load_tasks
 
@@ -249,6 +255,21 @@ def perception(benchmark: bool = False, backend: str = "l4", episodes: int = 200
         raise ValueError("expected cpu or l4 and a bare HF dataset name")
     if not 1 <= episodes <= PERCEPTION_MAX_EPISODES:
         raise ValueError(f"expected 1–{PERCEPTION_MAX_EPISODES} episodes")
+    if not 0 <= steps <= SCAN_STEPS:
+        raise ValueError(f"expected 0–{SCAN_STEPS} scan steps; 0 captures step zero only")
+    selected_profiles = tuple(dict.fromkeys(profiles.split(",")))
+    if not set(selected_profiles) <= {"public", "eval"}:
+        raise ValueError("expected profiles public, eval, or public,eval")
+    selected_rooms = ROOMS if rooms == "all" else tuple(dict.fromkeys(rooms.split(",")))
+    excluded = set(exclude_rooms.split(",")) if exclude_rooms else set()
+    holdout = set(holdout_rooms.split(",")) if holdout_rooms else set()
+    if not set(selected_rooms) | excluded | holdout <= set(ROOMS):
+        raise ValueError("expected all or comma-separated venue rooms")
+    selected_rooms = tuple(room for room in selected_rooms if room not in excluded)
+    if not selected_rooms or not holdout <= set(selected_rooms):
+        raise ValueError("held-out rooms must be included in the sweep, not excluded")
+    if task_set not in ("public", "tasks_extra", "all"):
+        raise ValueError("task-set must be public, tasks_extra or all")
     pack = PACK_REVISION.read_text().strip()
     if not pack.startswith("f864e36a"):
         raise ValueError("perception capture requires the f864e36a venue pack")
@@ -258,29 +279,32 @@ def perception(benchmark: bool = False, backend: str = "l4", episodes: int = 200
     variation.load_eval_profile(EVAL_PROFILE.parents[1])
     public = sorted(load_tasks(ENGINE_SRC / "assets/tasks"))
     extra = sorted(load_tasks(TASKS_EXTRA))
-    tasks = public + extra
+    tasks = (public if task_set != "tasks_extra" else []) + (extra if task_set != "public" else [])
     if benchmark:
-        tasks = public + extra[::max(1, len(extra) // 2)][:2]
-        episodes = len(tasks) * 16
-    profiles = {profile: variation.profile_named(profile) for profile in ("public", "eval")}
-    jobs = perception_sweep(tasks, episodes, lambda seed, profile: variation.draw_room(seed, profiles[profile]))
+        tasks = [task for task in public + extra[::max(1, len(extra) // 2)][:2] if task in tasks]
+        episodes = len(tasks) * len(selected_profiles) * len(selected_rooms) * 2
+    profile_objects = {profile: variation.profile_named(profile) for profile in selected_profiles}
+    jobs = perception_sweep(tasks, episodes,
+                            lambda seed, profile: variation.draw_room(seed, profile_objects[profile]),
+                            profiles=selected_profiles, rooms=selected_rooms)
     part_catalog = load_catalog(ENGINE_SRC / "assets/fasteners/manifest.json")
     run = f"b20-perception-{uuid4().hex}"
     print(f"Recording {len(jobs)} scans on {backend} into rc-out:/{run} from pack {pack}", flush=True)
     if benchmark:
-        _scan_batches(run, jobs, part_catalog, backend)
+        _scan_batches(run, jobs, part_catalog, backend, steps)
     elif background:
-        call = perception_pipeline.spawn(run, jobs, part_catalog, backend, repo_name, pack)
+        call = perception_pipeline.spawn(run, jobs, part_catalog, backend, repo_name, pack, steps, sorted(holdout))
         print(f"Detached perception call: {call.object_id}", flush=True)
     else:
-        print(json.dumps(perception_pipeline.remote(run, jobs, part_catalog, backend, repo_name, pack)), flush=True)
+        print(json.dumps(perception_pipeline.remote(
+            run, jobs, part_catalog, backend, repo_name, pack, steps, sorted(holdout))), flush=True)
 
 
 def _scan_batches(run: str, jobs: list[tuple[str, int, str, str]], part_catalog: dict[str, dict],
-                  backend: str) -> list[dict]:
+                  backend: str, steps: int) -> list[dict]:
     worker = scan_cpu if backend == "cpu" else scan_l4
     started = time.perf_counter()
-    captures = list(worker.starmap((run, i, jobs[i:i + PERCEPTION_BATCH], part_catalog)
+    captures = list(worker.starmap((run, i, jobs[i:i + PERCEPTION_BATCH], part_catalog, steps)
                                    for i in range(0, len(jobs), PERCEPTION_BATCH)))
     results = [episode for batch in captures for episode in batch["results"]]
     print(json.dumps({"capture_episodes": len(results), "backend": backend,
@@ -292,9 +316,11 @@ def _scan_batches(run: str, jobs: list[tuple[str, int, str, str]], part_catalog:
 
 @app.function(image=export_image, cpu=1, memory=1024, timeout=10800)
 def perception_pipeline(run: str, jobs: list[tuple[str, int, str, str]], part_catalog: dict[str, dict],
-                        backend: str, repo_name: str, pack: str) -> dict:
+                        backend: str, repo_name: str, pack: str, steps: int, holdout_rooms: list[str]) -> dict:
     started = time.perf_counter()
-    results = _scan_batches(run, jobs, part_catalog, backend)
+    results = _scan_batches(run, jobs, part_catalog, backend, steps)
+    for episode in results:
+        episode["split"] = "eval" if episode["room"] in holdout_rooms else "train"
     result = publish_perception.remote(run, results, repo_name, pack)
     summary = {**result, "wall_seconds": round(time.perf_counter() - started, 2)}
     print(json.dumps(summary), flush=True)

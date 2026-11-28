@@ -48,6 +48,10 @@ def test_perception_grid_balances_both_profiles_and_every_room(episodes, counts)
     assert all(room == room_at(seed, profile) for _, seed, room, profile in jobs)
     with pytest.raises(ValueError, match="one episode per task/profile/room"):
         perception_sweep(tasks, 255, room_at)
+    selected = perception_sweep(["task_0"], 4, room_at, profiles=("eval",), rooms=("office",))
+    assert len(selected) == 4
+    assert all(room == "office" and profile == "eval" and room_at(seed, profile) == room
+               for _, seed, room, profile in selected)
 
 
 def test_b35_archive_and_lerobot_alignment(tmp_path):

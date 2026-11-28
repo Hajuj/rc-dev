@@ -54,12 +54,21 @@ allow for CPU publication and volume storage, then run:
 
 ```sh
 modal run --detach -m tools.datagen.modal_app::perception --backend <cpu-or-l4> \
-  --episodes 8000 --repo-name b20-perception-labels --background
+  --episodes 8000 --repo-name b20-perception-labels --holdout-rooms real_cell --background
 ```
 
 At 8,000 episodes, each of the 31 tasks × four rooms × two profiles gets
 32–33 seeds. These are all the rooms, profiles, and public tabletop tasks
 available with the venue pack and task extensions.
+
+For a step-0-only dataset, use `--steps 0`: each B35 archive contains the
+three reset frames, the three goal views, and one ground-truth pose row.
+Use `--profiles public,eval`, `--rooms all`, and `--task-set all` for B16,
+or select a profile, room list, or `public`/`tasks_extra` task set explicitly.
+`--holdout-rooms real_cell` retains that room and marks it `split: eval` in
+`episode_results.jsonl`; use `--exclude-rooms real_cell` to omit it entirely.
+The command prints the staging path under `rc-out` and publishes to the
+specified JobSeekers dataset via `hf_push`.
 The app selects seeds using the engine's room draw and checks the actual
 room after reset. Up to 64 containers process 16 episodes per batch.
 The B35 scripted wrist-view sweep records 16 steps and samples frames every

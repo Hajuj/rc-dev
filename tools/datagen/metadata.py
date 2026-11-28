@@ -100,7 +100,8 @@ The MuJoCo 4.0.1 arm clearance enum fix was {clearance} during capture.
 - Profiles: {', '.join(stats['profiles'])} (the latter terminology uses the engine's
   `eval` profile for the team's wider jitter, not the organisers' hidden evaluation).
 
-The index is `episode_results.jsonl`. Extract each listed `b35/*.tar` to get
+The index is `episode_results.jsonl`. Its `split` field explicitly marks
+held-out rooms as `eval`, independently of the jitter profile. Extract each listed `b35/*.tar` to get
 `meta.json`, `steps.jsonl`, three synchronized wrist/left/right frame streams,
 and goal views. `frame_every` in the metadata is the frame sampling stride;
 ground-truth poses and proprioception are recorded on every simulator step.

@@ -37,17 +37,19 @@ def sweep(tasks: str, seeds: str, rooms: str, profile: str,
     return grid[:episodes] if episodes else grid
 
 
-def perception_sweep(tasks: list[str], episodes: int, room_at: Callable[[int, str], str]
+def perception_sweep(tasks: list[str], episodes: int, room_at: Callable[[int, str], str],
+                     *, profiles: tuple[str, ...] = ("public", "eval"), rooms: tuple[str, ...] = ROOMS,
                      ) -> list[tuple[str, int, str, str]]:
-    cells = list(itertools.product(sorted(tasks), ("public", "eval"), ROOMS))
+    cells = list(itertools.product(sorted(tasks), profiles, rooms))
     if not cells or episodes < len(cells):
         raise ValueError(f"need at least one episode per task/profile/room ({len(cells)} total)")
     per_cell, extra = divmod(episodes, len(cells))
     seeds: dict[tuple[str, str], list[int]] = {}
-    for profile in ("public", "eval"):
-        pools = {room: [] for room in ROOMS}
+    for profile in profiles:
+        pools = {room: [] for room in rooms}
         for seed in range(100 * (per_cell + 1)):
-            pools[room_at(seed, profile)].append(seed)
+            if (room := room_at(seed, profile)) in pools:
+                pools[room].append(seed)
             if min(map(len, pools.values())) > per_cell:
                 break
         else:

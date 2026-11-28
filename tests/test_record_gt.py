@@ -138,6 +138,16 @@ def test_response_action_and_terminal_metadata(tmp_path, transcript):
     assert all(row["joint_vel"] == [0.12] * 6 for row in rows)
 
 
+def test_record_step_zero_without_requesting_any_action(tmp_path, transcript):
+    task, _, _, _, calls = transcript
+    recorded = record_gt.record_episode("http://engine", tmp_path, task, 3, "public", "office",
+                                        0, 4, TargetTracker(Kinematics()), lambda _: pytest.fail("unexpected action"))
+    _, rows = record_gt.read_episode(tmp_path / recorded["episode"])
+    assert recorded["steps"] == 0 and recorded["files"] == 8
+    assert len(calls) == 1 and calls[0][0] == "/reset" and calls[0][1]["max_steps"] == 1
+    assert len(rows) == 1 and rows[0]["action"] is None
+
+
 @pytest.mark.parametrize("room", ["..", "office/workshop", "office\\workshop"])
 def test_rejects_unsafe_engine_room(tmp_path, transcript, room):
     task, _, _, responses, _ = transcript
