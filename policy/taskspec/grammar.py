@@ -535,8 +535,13 @@ def _merge_fragments(clauses: list[list[str]]) -> list[list[str]]:
                 placement, _, _ = _strip_position(clauses[i + 1])
                 if any(not _is_part_mention(m) for m in _mentions(placement)):
                     continue
-                context_kind = _kind_in(clause)
-                clause = clause[:clause.index(context_kind) + 1]
+                context, _ = _strip_standing(clause)
+                part_end = context.index(_kind_in(context)) + 1
+                seat_start = next((m.index for m in _mentions(context) if not _is_part_mention(m)), len(context))
+                if seat_start < len(context):
+                    seat_start = next((j for j in range(seat_start - 1, part_end - 1, -1)
+                                       if context[j] in _LEADING_PREPOSITIONS), seat_start)
+                clause = context[:seat_start]
             lead = lead + clause
         elif _mentions_part(clause):
             merged.append(lead + clause)
