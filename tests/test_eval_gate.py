@@ -59,6 +59,11 @@ def test_reuse_runs_that_cover_the_request() -> None:
            "episodes": [{"task": f"t{i}", "seed": s} for i in range(40) for s in range(5)][8:]}  # a lost shard
     assert matches(big, arm, [f"t{i}" for i in range(40)], [0, 1, 2, 3, 4], "public", "f864e36a")
     assert wanted(episodes, ["u"], [1, 2]) == [{"task": "u", "seed": 1}, {"task": "u", "seed": 2}]
+    learned_arm = Arm("baseline", head, "a67a2c5dee192e70", "v13-learned")
+    learned_payload = {**payload, "meta": {**payload["meta"], "image": "v13-learned"}}
+    assert matches(learned_payload, learned_arm, ["t"], [0, 1], "public", "f864e36a")
+    assert not matches(payload, learned_arm, ["t"], [0, 1], "public", "f864e36a")
+    assert not matches(learned_payload, arm, ["t"], [0, 1], "public", "f864e36a")
 
 
 def test_gpu_budget_is_split_over_launched_arms_only() -> None:

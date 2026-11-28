@@ -15,6 +15,26 @@ def ep(task: str, seed: int, profile: str, points: float, success: bool = False,
             "clamps": 0, "act_s": 1.0, "act_p95_ms": 5.0, "peaks": extra.pop("peaks", {}), **extra}
 
 
+@pytest.mark.parametrize(("flags", "image"), [([], "scripted"), (["--image", "v13-learned"], "v13-learned")])
+def test_eval_image_is_opt_in(monkeypatch, flags, image):
+    seen = []
+    monkeypatch.setattr(arena, "by_name", lambda name: name)
+    monkeypatch.setattr(arena, "evaluate", lambda name, gpus, **kw: seen.append((name, gpus, kw["image"])))
+    monkeypatch.setattr(arena, "board", lambda: None)
+    assert arena.main(["eval", "candidate", "--gpus", "4", *flags]) == 0
+    assert seen == [("candidate", 4, image)]
+
+
+def test_learned_result_is_not_a_scripted_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(arena, "RESULTS", tmp_path)
+    cand = arena.Candidate("candidate", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")
+    result = {"sha": cand.sha, "revision": cand.revision, "suite_version": arena.SUITE["version"],
+              "image": "v13-learned"}
+    arena.save_result(cand, result)
+    assert arena.load_result(cand, "v13-learned") == result
+    assert arena.load_result(cand, "scripted") is None
+
+
 def test_flat_yaml_parses_comments_and_quotes():
     data = arena.parse_flat_yaml("# c\nname: x\nnotes: 'a: b'\n\nsha: abc1234\n")
     assert data == {"name": "x", "notes": "a: b", "sha": "abc1234"}

@@ -2,16 +2,16 @@
 
     python -m tools.eval.arena list                      # registered candidates and their state on the current suite
     python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--merge-main]
-    MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 20]   # score on the fixed suite
+    MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 10] [--image v13-learned]
     python -m tools.eval.arena gate NAME [--skip-tests]  # pytest + prepare_submission (selftest) + ee probe + safety
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
     python -m tools.eval.arena select                    # best gated candidate vs banked, CI, handoff (auto after gate PASS)
     python -m tools.eval.arena official NAME --score S --id ID   # record an official result; may re-bank
-    python -m tools.eval.arena cycle [--gpus 20]         # eval every new registration, then board
+    python -m tools.eval.arena cycle [--gpus 10]         # eval every new registration, then board
 
 Candidates are `arena/candidates/<name>.yaml` (flat `key: value` lines). Each is scored with `tools.eval.modal_eval`
 (the candidate commit's policy/ + rc_sdk/ + manifest.json, its HF weights) on the suite in SUITE; runs reuse
-`tools.eval.gate`'s cache, so a (commit, weights, pack, tasks, seeds, profile) is never scored twice. Results go to
+`tools.eval.gate`'s cache by commit, weights, pack, tasks, seeds, profile and image. Results go to
 `arena/results/<name>.json` (committed, compact), the leaderboard to `arena/ARCH_LEADERBOARD.md`.
 
 Ranking is by mean judged points over the proxy and wider splits (public is reported, not ranked). Promotion needs
@@ -43,6 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ARENA = REPO_ROOT / "arena"
 CANDIDATES = ARENA / "candidates"
 RESULTS = ARENA / "results"
+MAX_ARENA_GPUS = 10
 LEADERBOARD = ARENA / "ARCH_LEADERBOARD.md"
 BANKED = ARENA / "banked.json"
 NEXT = ARENA / "NEXT_SUBMISSION.json"
@@ -338,13 +339,14 @@ def result_path(cand: Candidate) -> Path:
     return RESULTS / f"{cand.name}.json"
 
 
-def load_result(cand: Candidate) -> dict[str, Any] | None:
+def load_result(cand: Candidate, image: str | None = None) -> dict[str, Any] | None:
     path = result_path(cand)
     if not path.is_file():
         return None
     data = json.loads(path.read_text())
     same = (data.get("sha", "")[:7] == cand.sha[:7] and data.get("revision", "")[:7] == cand.revision[:7]
-            and data.get("suite_version") == SUITE["version"])
+            and data.get("suite_version") == SUITE["version"]
+            and (image is None or data.get("image", "scripted") == image))
     return data if same else None
 
 
@@ -438,7 +440,8 @@ def on_origin(sha: str) -> list[str]:
 
 # ---------------------------------------------------------------- eval
 
-def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) -> dict[str, Any]:
+def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
+             image: str = "scripted") -> dict[str, Any]:
     """Score the candidate on every suite profile (cached runs reused), save arena/results/<name>.json."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -450,26 +453,32 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) ->
         raise SystemExit(f"[arena] local pack is {pack}, suite v{SUITE['version']} needs {SUITE['pack']}")
     sha = full_sha(cand)
     check_manifest(cand, sha)
-    arm = Arm(cand.name, sha, cand.revision)
+    arm = Arm(cand.name, sha, cand.revision, image)
     tasks, seeds = all_tasks(), SUITE["seeds"]
     sources: dict[str, Path] = {}
     todo = []
     for profile in SUITE["profiles"]:
-        hit = cached_run(arm, tasks, seeds, profile, pack) or same_tree_run(sha, cand, tasks, seeds, profile, pack)
+        hit = cached_run(arm, tasks, seeds, profile, pack) or same_tree_run(sha, cand, tasks, seeds, profile, pack, image)
         if hit is not None and _same_weights_repo(hit, cand):
             sources[profile] = hit
             print(f"[arena] {cand.name}/{profile}: reusing {hit.relative_to(REPO_ROOT)}", flush=True)
         else:
             todo.append(profile)
     if todo:
-        per_arm = max(1, gpus // len(todo))
+        if image == "v13-learned":
+            pairs = 1
+        gpus = min(gpus, MAX_ARENA_GPUS, max_gpus(MAX_ARENA_GPUS))
+        if gpus < 1:
+            raise SystemExit("[arena] --gpus must be at least 1")
+        workers = min(gpus, len(todo))
+        per_arm = gpus // workers
         args = argparse.Namespace(per_arm_gpus=per_arm, weights_repo=cand.weights_repo, tasks=",".join(tasks),
                                   seeds=",".join(map(str, seeds)), pairs=pairs, shard_size=shard_size)
         stamp = time.strftime("%H%M%S")
         print(f"[arena] {cand.tag}: running {', '.join(todo)} ({len(tasks) * len(seeds)} episodes each, "
               f"{per_arm} GPUs each)", flush=True)
         RUNS.mkdir(exist_ok=True)
-        with ThreadPoolExecutor(max_workers=len(todo)) as pool:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {p: pool.submit(run_arm, arm, p, f"arena{stamp}-{cand.name}-{p}", args, i * LAUNCH_GAP_S)
                        for i, p in enumerate(todo)}
             for profile, future in futures.items():
@@ -489,10 +498,10 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) ->
                           "renderers": payload.get("renderers"), "wall_seconds": payload.get("wall_seconds")}
     expected = len(tasks) * len(seeds) * len(SUITE["profiles"])
     data = {"name": cand.name, "owner": cand.owner, "branch": cand.branch, "sha": sha, "weights_repo":
-            cand.weights_repo, "revision": cand.revision, "suite_version": SUITE["version"], "pack": pack,
+            cand.weights_repo, "revision": cand.revision, "suite_version": SUITE["version"], "pack": pack, "image": image,
             "evaluated": time.strftime("%a %H:%M"), "expected": expected, "complete": len(episodes) >= 0.95 * expected,
             "runs": infra, "metrics": summarize(episodes), "episodes": episodes,
-            "gate": (load_result(cand) or {}).get("gate")}
+            "gate": (load_result(cand, image) or {}).get("gate")}
     save_result(cand, data)
     m = data["metrics"]["ranked"]
     print(f"[arena] {cand.name}: ranked {m['mean_points']:.2f} pts, {m['completed']}/{m['n']} done, "
@@ -507,7 +516,7 @@ def policy_tree(ref: str) -> str:
 
 
 def same_tree_run(sha: str, cand: Candidate, tasks: list[str], seeds: list[int], profile: str,
-                  pack: str) -> Path | None:
+                  pack: str, image: str = "scripted") -> Path | None:
     """A complete earlier run of a different commit with the identical policy tree (e.g. a BOARD-only commit)."""
     from dataclasses import replace
 
@@ -525,7 +534,7 @@ def same_tree_run(sha: str, cand: Candidate, tasks: list[str], seeds: list[int],
         if not commit or commit.endswith("+dirty") or policy_tree(commit) != want:
             continue
         other = git("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", check=False)
-        if other and matches(payload, replace(Arm(cand.name, other, cand.revision)), tasks, seeds, profile, pack):
+        if other and matches(payload, replace(Arm(cand.name, other, cand.revision, image)), tasks, seeds, profile, pack):
             return path.parent
     return None
 
@@ -965,7 +974,9 @@ def main(argv: list[str] | None = None) -> int:
                      help="score the branch merged onto origin/main (pushed as arena/<name>): what would be submitted")
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
-    ev.add_argument("--gpus", type=int, default=max_gpus(20))
+    ev.add_argument("--gpus", type=int, default=min(MAX_ARENA_GPUS, max_gpus(MAX_ARENA_GPUS)))
+    ev.add_argument("--image", choices=("scripted", "v13-learned"), default="scripted",
+                    help="v13-learned uses the judged v13 policy dependencies and one policy per GPU")
     gt = sub.add_parser("gate")
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
@@ -981,7 +992,7 @@ def main(argv: list[str] | None = None) -> int:
     bk.add_argument("--official", type=float, default=None)
     bk.add_argument("--id", default="")
     cy = sub.add_parser("cycle")
-    cy.add_argument("--gpus", type=int, default=max_gpus(20))
+    cy.add_argument("--gpus", type=int, default=min(MAX_ARENA_GPUS, max_gpus(MAX_ARENA_GPUS)))
     args = ap.parse_args(argv)
 
     if args.cmd == "list":
@@ -990,7 +1001,7 @@ def main(argv: list[str] | None = None) -> int:
         register(args)
     elif args.cmd == "eval":
         for cand in [by_name(n) for n in args.names] or [c for c in candidates() if load_result(c) is None]:
-            evaluate(cand, args.gpus)
+            evaluate(cand, args.gpus, image=args.image)
         board()
     elif args.cmd == "gate":
         verdict = gate(by_name(args.name), skip_tests=args.skip_tests)["verdict"]
