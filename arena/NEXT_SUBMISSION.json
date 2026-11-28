@@ -1,5 +1,5 @@
 {
- "at": "Sat 18:02",
+ "at": "Sat 18:07",
  "suite_version": 2,
  "banked": {
   "name": "cand-1715",
@@ -7,6 +7,22 @@
   "weights_repo": "JobSeekers/rc-policy-weights",
   "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab"
  },
+ "candidate": "cand-1830",
+ "sha": "5ab895db2961ef0f8ca9bd2427caf20a18c813b1",
+ "weights_repo": "JobSeekers/rc-policy-weights",
+ "revision": "033650d00d1f3e3fd9001c1cde5eb25782a09b30",
+ "ranked_points": 8.103038533834587,
+ "banked_points": 7.9609555137844605,
+ "ci": {
+  "n": 180,
+  "tasks": 31,
+  "delta": 0.14198452380952387,
+  "lo": 0.12324880952380961,
+  "hi": 0.16062619047619037
+ },
+ "on_origin": [
+  "origin/arena/cand-1830"
+ ],
  "action": "keep",
- "reason": "best gated candidate cand-1715 is the banked best"
+ "reason": "cand-1830 not better than banked by \u2265 1 pt beyond seed noise (\u0394 +0.14, CI [+0.12, +0.16])"
 }
