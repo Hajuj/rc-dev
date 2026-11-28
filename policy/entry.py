@@ -142,6 +142,8 @@ def _missing_instructed_part(instruction: str, scene: SceneEstimate) -> bool:
 
     required_total: collections.Counter[Any] = collections.Counter()
     required_task: collections.Counter[Any] = collections.Counter()
+    on_kinds: set[Any] = set()
+    on_task_kinds: set[Any] = set()
     for step in program.steps:
         part_ref = step.part
         if not part_ref.pronoun and part_ref.kind is not None:
@@ -162,10 +164,14 @@ def _missing_instructed_part(instruction: str, scene: SceneEstimate) -> bool:
                 return True
             if on_ref.length_mm is not None and not _has_length(on_ref.kind, on_ref.length_mm):
                 return True
-            if required_total[on_ref.kind] < 1:
-                required_total[on_ref.kind] = 1
-            if on_ref.metric is None and on_ref.length_mm is None and required_task[on_ref.kind] < 1:
-                required_task[on_ref.kind] = 1
+            on_kinds.add(on_ref.kind)
+            if on_ref.metric is None and on_ref.length_mm is None:
+                on_task_kinds.add(on_ref.kind)
+
+    for kind in on_kinds:
+        required_total[kind] = max(required_total[kind], 1)
+    for kind in on_task_kinds:
+        required_task[kind] = max(required_task[kind], 1)
 
     return (
         any(by_kind[kind] < count for kind, count in required_total.items())
