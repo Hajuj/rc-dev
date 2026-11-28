@@ -42,7 +42,8 @@ RECORD_IMAGE = (
 )
 
 
-@app.function(image=RECORD_IMAGE, gpu=["L4", "A10G", "L40S", "T4", "A100"], cpu=8, memory=16384, timeout=3600,
+@app.function(name="record_shard_resumable", image=RECORD_IMAGE, gpu=["L4", "A10G", "L40S", "T4", "A100"],
+              cpu=8, memory=16384, timeout=3600,
               max_containers=WORKERS, volumes={str(ROOT): VOLUME})
 def record_shard(run: str, index: int, jobs: list[Episode], previous_runs: tuple[str, ...] = ()) -> list[dict]:
     from tools.train.act_sean.dart import capture, recover
