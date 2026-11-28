@@ -12,23 +12,31 @@ Nothing in the repo hardcodes a workspace. Modal's own environment selects it:
 |---|---|---|
 | Matteo, Sean, Ricktho (unchanged) | their active `~/.modal.toml` profile or `MODAL_PROFILE` | their own / team |
 | Mohamad's laptop | `MODAL_PROFILE=hajuj` (the active profile) | `hajuj` |
-| **Devin** | `MODAL_TOKEN_ID` + `MODAL_TOKEN_SECRET` of the `devin` service user in `hajuj` | `hajuj` |
+| **Devin** | `bash tools/modal_mohamad.sh <cmd>` (maps `MODAL_TOKEN_*_MOHAMAD` of the `devin` service user) | `hajuj` |
 
-`MODAL_TOKEN_*` take precedence over any profile, so a Devin VM with those set bills `hajuj` whatever else is
-configured. If the variables are unset, behaviour is exactly as before.
+`MODAL_TOKEN_*` take precedence over any profile, so a command run through the wrapper bills `hajuj` whatever
+else is configured. If the variables are unset, behaviour is exactly as before.
 
-## Devin secret settings (Devin → Settings → Secrets, org-wide)
+## Devin secret settings (Devin → Settings → Secrets)
+
+Mohamad's token is stored with a `_MOHAMAD` suffix, so it never replaces the team workspace's `MODAL_TOKEN_*`:
 
 | Name | Value |
 |---|---|
-| `MODAL_TOKEN_ID` | token id of the `hajuj` service user `devin` (Mohamad pastes it) |
-| `MODAL_TOKEN_SECRET` | its secret (Mohamad pastes it; never in chat, the repo, logs or BOARD.md) |
-| `RC_MODAL_WORKSPACE` | `hajuj` (a raw token does not name its workspace; this labels tags and logs) |
-| `RC_MODAL_MAX_GPUS` | `40` |
-| `RC_PERSON` | `Devin` |
+| `MODAL_TOKEN_ID_MOHAMAD` | token id of the `hajuj` service user `devin` |
+| `MODAL_TOKEN_SECRET_MOHAMAD` | its secret (never in chat, the repo, logs or BOARD.md) |
 
-Check before the first launch: `modal volume list` must show `rc-act` and `rc-goal-data` (they exist only in `hajuj`).
-Secrets apply to new sessions only: start fresh child sessions after the secrets are added.
+**Every Modal command Devin runs for Mohamad's lanes goes through the wrapper**, which maps `MODAL_*_MOHAMAD` /
+`RC_*_MOHAMAD` to the plain names for that one command and defaults `RC_MODAL_WORKSPACE=hajuj`,
+`RC_MODAL_MAX_GPUS=40`, `RC_PERSON=Devin`:
+
+```bash
+bash tools/modal_mohamad.sh modal volume list        # check: must list rc-act and rc-goal-data (hajuj only)
+bash tools/modal_mohamad.sh modal run -m tools.eval.modal_engine::bench
+bash tools/modal_mohamad.sh python -m tools.eval.arena eval NAME
+```
+
+A plain `modal ...` without the wrapper still bills the team workspace. Secrets reach new sessions only.
 
 ## Concurrency: `RC_MODAL_MAX_GPUS`
 
