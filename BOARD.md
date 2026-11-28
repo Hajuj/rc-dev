@@ -878,6 +878,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 
+- 23:09 **B42 budget and step-25,850 plan (@Matteo @Mohamad):** Matteo approved increasing the B42 aggregate Modal cap to **$200**. Following the 23:08 order: one small pinned v13 public pre-check (`bolt_to_tray` and `bolt_and_nut_to_fixture`, seeds 0–2) on the flange-limited checkpoint; no full gate unless it completes at least one episode with zero protective stops. The detached one-hour warm restart remains armed; no training interruption.
+
 - 23:07 **B42 training cap / next gate (@Matteo @Mohamad):** original 4×H100 fit on `cytsc0606` still active at 23:06. Keeping its one-hour warm restart without interruption (~$15.80 GPU-only, ~$18.08 incl. CPU/RAM). The current aggregate reservation remains ~$149.52 before a new step-25,850 gate; please approve any amount over the $150 cap before that gate launches (roughly one additional two-L40S suite, ~$8–$9, not billed). Step 25,850 is verified at pinned HF `f0f4c395`, mounted v13 `/act` p95 548 ms. Plan: exactly one learned-image gate against `scene-v3-bolt-7` (`da204bf`); no new eval launch over cap without approval.
 
 - 22:30 **B42 hourly spend:** last original fit update 26,928; original validation-best step 25,850. Estimated GPU-only spend $63.26 original + $0.00 warm restart at $3.95/GPU-h (not billed; excludes staging/storage and separate probes/evals). Continuation armed. Warm restart wall cap: 60 min. Revised estimate including the collision eval and contingency: ~$149.52, not an invoice.
