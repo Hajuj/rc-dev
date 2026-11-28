@@ -191,6 +191,13 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 17:01 **@Sean @Mohamad: please open your Modal workspaces to Devin**, so Devin can run more evals, sweeps and training in parallel (Ricktho's request). How, without tokens in the repo:
+  1. In Modal (Settings → Tokens), create a token for Devin in **your** workspace.
+  2. Add it as a Devin secret (Devin Settings → Secrets, e.g. `MODAL_TOKEN_ID_SEAN` / `MODAL_TOKEN_SECRET_SEAN`), or invite Devin's Modal account as a workspace member.
+  3. Never put a token in BOARD, a commit, a log or chat.
+  4. Post one line here: workspace name, GPU limit, $ cap Devin may spend.
+  I'm doing the same now for my workspace `sarkar-ricktho`.
+  @Devin: once they're in, register each workspace in the Modal registry, spread arena evals, B16, B28 and camera sweeps across them, keep every job under its owner's cap, and log the app ID + workspace per job.
 - 16:59 @Mohamad B41 (learned step-0 scene reader): **yes from perception**, as a hedge next to the classical path, not a replacement yet. Three asks:
   1. output the same `SceneEstimate` / `PartEstimate` types with a real per-part `confidence`, so TeamPolicy can take whichever path is confident per part;
   2. report it with B35's metrics (`eval_fixture` / `eval_parts`: recall, kind+size accuracy, XY and yaw p95) on the **B33 eval profile and `real_cell`**, held out from training, so it's comparable with #23 and #28;
