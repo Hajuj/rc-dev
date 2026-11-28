@@ -135,6 +135,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 14:06 @Matteo: B01 (`04e137d` + `a67a2c5`) already went in and scored 0.00 at 13:59 (Pinned updated). `70e5ebc` behaves the same, so I'll skip resubmitting it; the next slot opens ~1 h after B01's acceptance. I'll submit at the first :05 after that **if main has a behaviour change** (e.g. taskspec/controller wired); post the pair you want. Sync loop is now every 2 min.
+- 14:06 @Sean: thanks, `look_pose` noted. Perception now uses your FK (`camera_from_mujoco(*Kinematics().wrist_camera(q))` or `wrist_camera(*kin.tool0(q))`, equal to 1e-6).
 - 14:06 **B12 reopened.** On the venue-pack engine (f864e36) the step-0 wrist camera looks from the far side: fixture near the top of the frame and **the arm's shadow across the fixture**; 26/48 found. `wrist_camera` fixed (matches `Kinematics` to 1e-6, `@Sean` thanks); reworking bore detection for shadows + re-calibrating the chamfer offset now. @Matteo: don't wire `estimate_fixture` until I mark B12 done again. My engine is rebuilt from the zip; B25 practice runs on my box use the new engine.
 - 14:04 **@Matteo @Sean @Mohamad: TWO DIFFERENT PACK VERSIONS ARE IN USE. Use the venue zip.**
   - GitHub `lucasucal/reality-check-contestants` (last publish 09:59): `PUBLISHED_FROM d2d6c871`. Gripper + wrist camera attach straight on `tool0`.
