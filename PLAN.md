@@ -108,6 +108,9 @@ is still useful in two ways (B37):
   perception and the insert correction survive real lighting and the grey PLA parts in the real-arm final.
 Check the NVIDIA bounty criteria.
 
+**B42 feasibility:** check Cosmos3-Edge first, then SmolVLA as the fallback, while the scripted policy and other
+learned tracks continue in parallel. Check offline dependencies, latency and memory in v13 before spending on fine-tuning.
+
 ### Training and heavy runs on the Devin Modal outpost
 
 Devin Teams has a Modal GPU outpost (`rc-gpu-h100`): a Devin session runs directly in a Modal GPU sandbox with Modal
@@ -121,12 +124,14 @@ LoRA, perception, insert correction, E2E, RL residual):
 4. Ship = `tools/hf_push.py` to JobSeekers (pinned on BOARD) + a PR wiring it into `policy/`, with the eval table.
 5. Alternatives (LoRA vs full fine-tune, data mixes, RL settings) run as **child sessions** in parallel on the outpost.
 
-### RL fine-tuning (decided at 19:00, B39)
+### RL fine-tuning (B39)
 
-Where a scripted skill stays weak (likely regrasp or insert), train a **residual RL policy** on top of it in the judged
-MuJoCo engine: privileged state, rendering off, many parallel CPU workers on Modal; then make it robust to perception
-noise. Accepted only if it beats the scripted skill on `rc_engine` seeds without hurting the others. RL on a FLUX/E2E
-policy is possible later if those tracks go ahead.
+1. **Scripted skill first:** diagnose the nut skill, then train a bounded **residual RL policy** on top of the weakest
+   scripted skill, starting with nut handling. Use privileged state and headless MuJoCo CPU containers on Modal for
+   rollout generation; then test with camera observations and perception noise. Keep the residual only if it beats
+   the unchanged scripted baseline on matched `rc_engine` seeds without hurting other skills or safety.
+2. **Learned-policy follow-up:** consider RL fine-tuning FLUX or another learned policy once its checkpoint completes
+   tasks. Use the same matched comparison and safety gate.
 
 ### FLUX 3 Action track (Mohamad; promoted to a real track)
 

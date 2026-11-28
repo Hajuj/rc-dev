@@ -1,0 +1,8 @@
+name: pr44-head
+owner: Ricktho
+branch: ricktho/side-view-parts
+sha: 584e1d8a3bf1786917841ba3cb379a5975b8fcbb
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: PR #44 head (has #32 + #36, not #41): side views in step-0 part detection

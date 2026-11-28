@@ -50,7 +50,9 @@ RUNS = REPO_ROOT / "runs"
 
 # The fixed suite. Changing anything here bumps `version`; scores are only compared within one version.
 SUITE: dict[str, Any] = {
-    "version": 1,
+    # v2 (17:50): same tasks/seeds/profiles as v1, ranked shape-balanced. EE #114 scored public 48.5 (proxy 48.4) but
+    # hidden 0.00 vs proxy 23.2: tasks_extra is 38% tray tasks, so a plain task mean over-rewards tray skill.
+    "version": 2,
     "pack": "a4979fcf",
     "public_tasks": ["bolt_to_tray", "bolt_and_nut_to_fixture"],
     "proxy_tasks": [
@@ -63,9 +65,12 @@ SUITE: dict[str, Any] = {
         "ex_two_nuts_ordered", "ex_washer_and_nut_to_tray", "ex_washer_on_standing_bolt", "ex_washer_over_bore_m30",
         "ex_washer_to_tray"],
     "seeds": [0, 1, 2],
+    # EE #114: proxy hidden 7.96 (v2) vs official hidden 0.00. True until a version reproduces that (v3).
+    "hidden_proxy_uncalibrated": True,
     "profiles": ["public", "eval"],
 }
 SPLITS = ("public", "proxy", "wider")
+TASK_DIRS = (REPO_ROOT / "tools" / "tasks_extra", REPO_ROOT / "pack" / "engine" / "rc_engine" / "assets" / "tasks")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
 ACT_BUDGET_S = 60.0  # the judge's cumulative /act seconds per repetition (EngineExchange dashboard, BOARD 16:10)
@@ -74,6 +79,7 @@ MEMORY_MARGIN = 0.85
 FAILURE_P = 0.05  # policy-failure excess over banked must be this significant to fail the gate
 ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
+MIN_GAIN = 1.0  # ranked points: identical completions with slightly better Q/steps give a tight CI but no real gain
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
 # Rep-ending failures on the policy's side (the judge shows them per hidden task: EE #38/#93 had policy_timeout).
@@ -163,6 +169,47 @@ def split_of(task: str, profile: str, suite: dict[str, Any] = SUITE) -> str:
     return "public" if task in suite["public_tasks"] else "proxy"
 
 
+def goal_kind(goal: dict[str, Any]) -> str:
+    seat, part = str(goal.get("seat", "")), str(goal.get("part", ""))
+    if goal.get("on"):
+        return "through_washer" if seat.startswith("bore") else "on_bolt"
+    if goal.get("pose") == "standing":
+        return "standing"
+    if seat == "tray":
+        return "tray"
+    if seat.startswith("bore"):
+        return "washer_hole" if part == "washer" else "hole"
+    return "pocket" if seat.startswith("hex") else "other"
+
+
+_SHAPES: dict[str, str] = {}
+
+
+def task_shape(task: str) -> str:
+    """The task's goal shape: its single goal's kind (tray, hole, pocket, washer_hole, standing, on_bolt), or "multi"
+    for two or more goals. Every shape weighs the same in the ranking: the hidden tasks' shapes are unknown."""
+    if task not in _SHAPES:
+        goals: list[dict[str, Any]] = []
+        for folder in TASK_DIRS:
+            path = folder / f"{task}.json"
+            if path.is_file():
+                data = json.loads(path.read_text())
+                goals = data.get("goals") or (data.get("variants") or [{}])[0].get("goals") or []
+                break
+        _SHAPES[task] = "multi" if len(goals) > 1 else (goal_kind(goals[0]) if goals else "unknown")
+    return _SHAPES[task]
+
+
+def shape_balanced(rows: list[dict[str, Any]]) -> tuple[float, dict[str, dict[str, Any]]]:
+    """Mean over goal shapes of each shape's mean points, and the per-shape table."""
+    by: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by.setdefault(task_shape(r["task"]), []).append(r)
+    table = {s: {"n": len(rs), "completed": sum(1 for r in rs if r["success"]),
+                 "mean_points": statistics.fmean(r["points"] for r in rs)} for s, rs in sorted(by.items())}
+    return (statistics.fmean(v["mean_points"] for v in table.values()) if table else 0.0), table
+
+
 def estimated_points(row: dict[str, Any]) -> float:
     """The judged per-rep points: 70 + Q * (5 + 10 * log2(1200 / steps)) when completed; else the runner's partial
     credit (< 15). The runner's own `score` wins when present (it is the judged number); this is the cross-check."""
@@ -242,6 +289,8 @@ def summarize(episodes: list[dict[str, Any]], suite: dict[str, Any] = SUITE) -> 
     out = {s: split_metrics(rows) for s, rows in groups.items()}
     ranked = [r for s in RANKED_SPLITS for r in groups[s]]
     out["ranked"] = split_metrics(ranked)
+    out["ranked"]["raw_mean_points"] = out["ranked"]["mean_points"]
+    out["ranked"]["mean_points"], out["shapes"] = shape_balanced(ranked)  # the ranking number
     out["all"] = split_metrics(episodes)
     return out
 
@@ -265,12 +314,18 @@ def paired_bootstrap(cand: dict[Key, dict[str, Any]], base: dict[Key, dict[str, 
     for k in shared:
         by_task.setdefault(k[0], []).append(cand[k]["points"] - base[k]["points"])
     tasks = sorted(by_task)
-    delta = statistics.fmean(d for t in tasks for d in by_task[t])
+    strata: dict[str, list[float]] = {}  # shape -> per-task mean deltas
+    for task in tasks:
+        strata.setdefault(task_shape(task), []).append(statistics.fmean(by_task[task]))
+
+    def balanced(groups: dict[str, list[float]]) -> float:
+        return statistics.fmean(statistics.fmean(v) for v in groups.values())
+
+    delta = balanced(strata)
     rng = random.Random(seed)
     means = []
     for _ in range(rounds):
-        sample = [d for t in rng.choices(tasks, k=len(tasks)) for d in by_task[t]]
-        means.append(statistics.fmean(sample))
+        means.append(balanced({s: rng.choices(v, k=len(v)) for s, v in strata.items()}))
     means.sort()
     tail = (1 - level) / 2
     lo = means[int(tail * rounds)]
@@ -720,13 +775,18 @@ def board() -> str:
         f"{len(SUITE['proxy_tasks'])} tasks_extra tasks × seeds {SUITE['seeds']} × profiles "
         f"{' + '.join(SUITE['profiles'])}, judged mode (1,200 steps, {ACT_BUDGET_S:.0f} s /act budget, as judged). Splits: public = "
         "public tasks, public profile; proxy = tasks_extra, public profile; wider = every task, our `eval` profile. "
-        "**Ranked by mean judged points over proxy + wider.** Points per rep = 70 + Q·(5 + 10·log2(1200/steps)) when "
-        "completed, < 15 otherwise. Δ = paired, task-resampled bootstrap vs the banked best (promotion needs the CI "
+        "**Ranked by shape-balanced mean judged points over proxy + wider** (each goal shape: tray, hole, pocket, "
+        "washer_hole, standing, on_bolt, multi, weighs the same; v1 ranked the plain mean and over-rewarded tray). Points per rep = 70 + Q·(5 + 10·log2(1200/steps)) when "
+        "completed, < 15 otherwise. Δ = paired, shape-stratified task bootstrap vs the banked best (promotion needs the CI "
         "above 0 and gate PASS).",
         "",
         f"**Banked best:** {banked_line}",
         "",
         *head, *lines,
+        "",
+        "## Per goal shape (proxy + wider: completed/n · mean pts)",
+        "",
+        *shape_lines(),
         "",
         "## Proxy vs official",
         "",
@@ -737,17 +797,40 @@ def board() -> str:
     return text
 
 
+def shape_lines() -> list[str]:
+    rows = [(c, load_result(c)) for c in candidates()]
+    rows = [(c, r) for c, r in rows if r and r["metrics"].get("shapes")]
+    shapes = sorted({s for _, r in rows for s in r["metrics"]["shapes"]})
+    if not rows:
+        return ["–"]
+    out = ["| candidate | " + " | ".join(shapes) + " |", "|---|" + "---|" * len(shapes)]
+    for cand, res in sorted(rows, key=lambda cr: -cr[1]["metrics"]["ranked"]["mean_points"]):
+        cells = []
+        for s in shapes:
+            v = res["metrics"]["shapes"].get(s)
+            cells.append("–" if v is None else f"{v['completed']}/{v['n']} · {v['mean_points']:.1f}")
+        out.append(f"| {cand.name} | " + " | ".join(cells) + " |")
+    return out
+
+
+def predicted_official(metrics: dict[str, Any]) -> float:
+    """The judged total from the suite: 2 public tasks (weight 1) at the public split's mean, 4 hidden (weight 1.5)
+    at the shape-balanced proxy + wider mean."""
+    return (2 * metrics["public"]["mean_points"] + 6 * metrics["ranked"]["mean_points"]) / 8
+
+
 def proxy_gap_lines() -> list[str]:
-    rows = ["| candidate | ranked proxy pts | public split pts | official total | official public | gap (official - "
-            "proxy) | submission id |", "|---|---|---|---|---|---|---|"]
+    rows = ["| candidate | ranked proxy pts | public split pts | predicted official | official total | official public | "
+            "gap (official - predicted) | submission id |", "|---|---|---|---|---|---|---|---|"]
     for cand in candidates():
         res = load_result(cand)
         if not res or res.get("official") is None:
             continue
         o = res["official"]
         proxy = res["metrics"]["ranked"]["mean_points"]
-        rows.append(f"| {cand.name} | {proxy:.2f} | {res['metrics']['public']['mean_points']:.2f} | {o} | "
-                    f"{res.get('official_public', '–')} | {float(o) - proxy:+.2f} | {res.get('official_id', '–')} |")
+        pred = predicted_official(res["metrics"])
+        rows.append(f"| {cand.name} | {proxy:.2f} | {res['metrics']['public']['mean_points']:.2f} | {pred:.2f} | {o} | "
+                    f"{res.get('official_public', '–')} | {float(o) - pred:+.2f} | {res.get('official_id', '–')} |")
     return rows if len(rows) > 2 else ["No official results recorded yet (`python -m tools.eval.arena official`)."]
 
 
@@ -772,14 +855,23 @@ def select() -> dict[str, Any]:
             decision.update(action="keep", reason=f"best gated candidate {cand.name} is the banked best")
         else:
             ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
-            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0)
+            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0 and ci["delta"] >= MIN_GAIN)
+            # Until the suite is calibrated against official hidden scores, hidden-proxy gains alone never promote:
+            # the public split (which matched official to 0.2 pts on #114) must not get worse either.
+            public_ok = (not banked or not SUITE.get("hidden_proxy_uncalibrated")
+                         or res["metrics"]["public"]["mean_points"] >= banked["metrics"]["public"]["mean_points"] - 1e-9)
             decision.update(candidate=cand.name, sha=res["sha"], weights_repo=cand.weights_repo,
                             revision=cand.revision, ranked_points=score,
                             banked_points=banked["metrics"]["ranked"]["mean_points"] if banked else None, ci=ci,
                             on_origin=on_origin(res["sha"]))
-            if not better:
-                decision.update(action="keep", reason=f"{cand.name} not better than banked beyond seed noise "
-                                                       f"(Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, {ci['hi']:+.2f}])")
+            if better and not public_ok:
+                decision.update(action="keep", reason=f"{cand.name}: hidden-proxy gain but public split "
+                                f"{res['metrics']['public']['mean_points']:.1f} < banked "
+                                f"{banked['metrics']['public']['mean_points']:.1f} (proxy uncalibrated: #114 hidden 0.00)")
+            elif not better:
+                decision.update(action="keep", reason=f"{cand.name} not better than banked by ≥ {MIN_GAIN:g} pt beyond "
+                                                       f"seed noise (Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, "
+                                                       f"{ci['hi']:+.2f}])")
             elif not decision["on_origin"]:
                 decision.update(action="blocked", reason=f"{cand.name} commit is on no origin branch")
             else:

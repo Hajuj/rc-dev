@@ -3840,7 +3840,45 @@
    "n": 180,
    "over_safety_peaks": 0,
    "policy_failures": 0,
-   "protective_stops": 0
+   "protective_stops": 0,
+   "raw_mean_points": 0.0
+  },
+  "shapes": {
+   "hole": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 24
+   },
+   "multi": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 57
+   },
+   "on_bolt": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   },
+   "pocket": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 24
+   },
+   "standing": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   },
+   "tray": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 57
+   },
+   "washer_hole": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   }
   },
   "wider": {
    "act_p95_ms": 34.1,
@@ -3897,6 +3935,6 @@
   }
  },
  "sha": "1368757644d39387dd0f64f459c3d824b63afb4c",
- "suite_version": 1,
+ "suite_version": 2,
  "weights_repo": "JobSeekers/rc-policy-weights"
 }

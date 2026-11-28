@@ -3841,14 +3841,52 @@
    "completion": 0.06111111111111111,
    "ended_by": "\u2013",
    "limits": "\u2013",
-   "mean_points": 5.758511111111111,
+   "mean_points": 2.5978245614035087,
    "mean_q": 1.0,
    "median_seconds": 22.1,
    "median_steps": 442,
    "n": 180,
    "over_safety_peaks": 8,
    "policy_failures": 2,
-   "protective_stops": 0
+   "protective_stops": 0,
+   "raw_mean_points": 5.758511111111111
+  },
+  "shapes": {
+   "hole": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 24
+   },
+   "multi": {
+    "completed": 2,
+    "mean_points": 3.522929824561403,
+    "n": 57
+   },
+   "on_bolt": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   },
+   "pocket": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 24
+   },
+   "standing": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   },
+   "tray": {
+    "completed": 9,
+    "mean_points": 14.661842105263158,
+    "n": 57
+   },
+   "washer_hole": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   }
   },
   "wider": {
    "act_p95_ms": 386.7,
@@ -3904,6 +3942,6 @@
   }
  },
  "sha": "48addff16da45b042de5767bea8e0e5c573f1245",
- "suite_version": 1,
+ "suite_version": 2,
  "weights_repo": "JobSeekers/rc-policy-weights"
 }
