@@ -1,0 +1,8 @@
+name: pr31-on-main
+owner: Mohamad
+branch: arena/pr31-on-main
+sha: 7c472500371eb0173256452285061c0b1628269f
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: main 6d8dd84 (cand-1900-force) + #31 goal-image reader (weights 033650d hold goal_reader/) [arch/goal-reader merged on main]
