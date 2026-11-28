@@ -318,6 +318,10 @@ full run launched.
 **Overnight plan (not launched).** Split B23 by episode before sampling windows;
 hold out seeds across task/profile groups and do not use the held-out episodes
 to fit normalization. Use three B23 microbatches per organiser microbatch.
+Cache holdout windows once with raw state/action labels: no `--stats-cache`
+is needed. Each checkpoint is scored with its own saved normalization on
+those same windows. The normalized losses are directly comparable only
+when normalization matches; the evaluation output records the bounds.
 After the mixed 25-update pilot (24 B23 training episodes and four organiser
 episodes), use one B200 for a 400-update B23-only gate (160 training episodes,
 384 cached windows), and a

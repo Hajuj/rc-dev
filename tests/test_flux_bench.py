@@ -1,5 +1,6 @@
 import json
 import sys
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,6 +18,7 @@ from tools.train.flux.modal_bench import (
     estimate_act_seconds,
     load_offline_frames,
 )
+from tools.train.flux import modal_lora
 from tools.train.flux.modal_lora import (
     B23, DATASET, DATASET_REV, HORIZON, PACK, approved_sources, b23_trajectories, cache_source_index,
     check_holdout_split, latent_frame_indices, latest_checkpoint_step, publish_adapter, select_b23_rows,
@@ -159,6 +161,52 @@ def test_holdout_rejects_shared_b23_seeds_even_when_episode_files_differ():
         check_holdout_split(training, holdout)
     check_holdout_split(training, {**holdout, "b23_seeds": [1012],
                                    "b23_files": ["episodes/nut__eval__1012.npz"]})
+
+
+def test_holdout_uses_each_checkpoints_saved_normalization_on_the_same_cache(tmp_path, monkeypatch):
+    revision = {"b23_revision": "d" * 40}
+    training, holdout, run = [tmp_path / name for name in ("train", "holdout", "run")]
+    for path in (training, holdout, run):
+        path.mkdir()
+    (training / "cache.json").write_text(json.dumps({"manifest": revision, "b23_files": [],
+                                                     "stats": {"old": True}}))
+    (holdout / "cache.json").write_text(json.dumps({"manifest": {**revision, "b23_split": "holdout"},
+                                                   "b23_files": [], "windows": 1}))
+    expected = [{"state_normalization": {"q01": [step]}, "action_normalization": None} for step in (25, 50)]
+    for step, stats in zip((25, 50), expected, strict=True):
+        path = run / f"step-{step:04d}"
+        path.mkdir()
+        (path / "run.json").write_text(json.dumps({"config": stats, "cache_id": "train"}))
+
+    seen_stats, seen_windows = [], []
+
+    class Policy:
+        def eval(self):
+            pass
+
+        def __call__(self, _, *, prepared):
+            return prepared, None
+
+    def build(stats, seed, *, cached):
+        seen_stats.append(stats)
+        return Policy(), []
+
+    def load_window(_, path):
+        seen_windows.append(path)
+        return 1.0
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        manual_seed=lambda _: None, inference_mode=nullcontext, autocast=lambda *_, **__: nullcontext(),
+        bfloat16=None, isfinite=lambda value: SimpleNamespace(item=lambda: np.isfinite(value)),
+    ))
+    monkeypatch.setattr(modal_lora, "LATENT_CACHE", tmp_path)
+    monkeypatch.setattr(modal_lora, "build_policy", build)
+    monkeypatch.setattr(modal_lora, "load_adapter", lambda *_: None)
+    monkeypatch.setattr(modal_lora, "cached_window", load_window)
+
+    scores = modal_lora.evaluate_holdout(run, holdout, [25, 50], 42)
+    assert seen_stats == [score["normalization"] for score in scores] == expected
+    assert seen_windows == [holdout / "00000.safetensors"] * 2
 
 
 def test_b23_maps_observed_joints_to_state_and_next_targets_to_actions():

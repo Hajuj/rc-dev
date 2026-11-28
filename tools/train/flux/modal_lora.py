@@ -342,8 +342,7 @@ def cache_source_index(shard: int, sources: int) -> int:
     return sources - 1 if shard % ACCUMULATION == ACCUMULATION - 1 else 0
 
 
-def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: int,
-                       training_stats: dict[str, Any] | None = None) -> dict[str, Any]:
+def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: int) -> dict[str, Any]:
     import torch
     from safetensors.torch import save_file
 
@@ -363,9 +362,8 @@ def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: i
             selected_seeds = {row["seed"] for row in dataset.episodes}
         else:
             sources.append(load_source(repo, revision, episodes))
-    if manifest.get("b23_split") == "holdout" and training_stats is None:
-        raise ValueError("holdout encoding requires normalization from the training cache")
-    stats = training_stats or {
+    evaluation = manifest.get("b23_split") == "holdout"
+    stats = dict(state_normalization=None, action_normalization=None) if evaluation else {
         f"{kind}_normalization": normalization([arrays[key] for _, _, arrays in sources])
         for kind, key in (("state", "observation.state"), ("action", "action"))}
     cfg = ur12e_config(stats)
@@ -375,7 +373,6 @@ def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: i
     rng = np.random.default_rng(seed)
     captions = {}
     started = perf_counter()
-    evaluation = manifest.get("b23_split") == "holdout"
     if evaluation and count != len(sources[0][0].episodes):
         raise ValueError("holdout cache must encode one window per selected episode")
     holdout_starts = sources[0][0].holdout_starts(seed) if evaluation else None
@@ -632,16 +629,19 @@ def evaluate_holdout(run: Path, holdout: Path, steps: list[int], seed: int) -> l
     info = json.loads((holdout / "cache.json").read_text())
     if info["manifest"].get("b23_split") != "holdout":
         raise ValueError("evaluation requires a separate B23 holdout cache")
-    policy, _ = build_policy(info["stats"], seed, cached=True)
-    policy.eval()
+    policy, stats = None, None
     scores = []
     for step in steps:
         path = run / f"step-{step:04d}"
         saved = json.loads((path / "run.json").read_text())
         training = json.loads((LATENT_CACHE / saved["cache_id"] / "cache.json").read_text())
         check_holdout_split(training, info)
-        if training["stats"] != info["stats"]:
-            raise ValueError("holdout must match the training normalization")
+        checkpoint_stats = {key: saved["config"][key] for key in ("state_normalization", "action_normalization")}
+        if checkpoint_stats != stats:
+            policy = None
+            policy, _ = build_policy(checkpoint_stats, seed, cached=True)
+            policy.eval()
+            stats = checkpoint_stats
         load_adapter(policy, path)
         torch.manual_seed(seed)
         losses = []
@@ -652,7 +652,7 @@ def evaluate_holdout(run: Path, holdout: Path, steps: list[int], seed: int) -> l
                 if not torch.isfinite(loss).item():
                     raise ValueError(f"non-finite holdout loss at step {step}, window {idx}")
                 losses.append(float(loss))
-        scores.append({"step": step, "windows": len(losses), "mean_loss": float(np.mean(losses)),
+        scores.append({"step": step, "windows": len(losses), "normalization": stats, "mean_loss": float(np.mean(losses)),
                        "median_loss": float(np.median(losses)), "losses": losses})
     return scores
 
@@ -854,28 +854,20 @@ if modal is not None:
     @app.function(image=job_image, volumes={"/cache": cache, "/data": latent_data}, gpu="B200",
                   secrets=[modal.Secret.from_name("huggingface")],
                   cpu=8, memory=65536, timeout=1800, single_use_containers=True)
-    def encode_windows(manifest: dict[str, Any], cache_id: str, windows: int, seed: int, stats_cache: str = ""):
-        stats = None
-        if stats_cache:
-            training = json.loads((LATENT_CACHE / stats_cache / "cache.json").read_text())
-            if (training["manifest"].get("b23_split", "train") != "train"
-                    or training["manifest"].get("b23_revision") != manifest.get("b23_revision")):
-                raise ValueError("holdout requires normalization from the same pinned B23 training revision")
-            stats = training["stats"]
+    def encode_windows(manifest: dict[str, Any], cache_id: str, windows: int, seed: int):
         with MemoryPeaks() as memory:
-            result = precompute_windows(manifest, LATENT_CACHE / cache_id, windows, seed, stats)
+            result = precompute_windows(manifest, LATENT_CACHE / cache_id, windows, seed)
             latent_data.commit()
         return {**result, "sampled_combined_gib": memory.combined_gib,
                 "sampled_gpu_gib": memory.gpu_gib, "memory_sampling_error": str(memory.error) if memory.error else None}
 
     @app.local_entrypoint()
-    def encode(manifest: str, cache_id: str, windows: int = PILOT_CACHE_WINDOWS, seed: int = 42, stats_cache: str = ""):
+    def encode(manifest: str, cache_id: str, windows: int = PILOT_CACHE_WINDOWS, seed: int = 42):
         data = json.loads(Path(manifest).read_text())
         approved_sources(data)
-        if windows < 1 or not re.fullmatch(r"[\w-]+", cache_id) or (
-                stats_cache and not re.fullmatch(r"[\w-]+", stats_cache)):
+        if windows < 1 or not re.fullmatch(r"[\w-]+", cache_id):
             raise ValueError("requires positive window count and a valid cache ID")
-        print(json.dumps(encode_windows.remote(data, cache_id, windows, seed, stats_cache), indent=2))
+        print(json.dumps(encode_windows.remote(data, cache_id, windows, seed), indent=2))
 
     @app.function(image=job_image, volumes={"/cache": cache, "/out": checkpoints,
                                              "/data": latent_data.with_mount_options(read_only=True)}, gpu="B200",
