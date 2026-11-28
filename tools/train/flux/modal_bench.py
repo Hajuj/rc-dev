@@ -192,10 +192,12 @@ def load_offline_frames(root: Path, episode: int, frames: int) -> tuple[list[dic
     if info["episode"] != episode or len(info["sample_indices"]) != frames:
         raise ValueError("offline inputs don't match the requested episode and frame count")
     with np.load(root / "frames.npz", allow_pickle=False) as data:
-        return [
-            {key: [str(data[key][i])] if key == "task" else data[key][i:i + 1]
-             for key in data.files} for i in range(frames)
-        ], info
+        arrays = {key: data[key] for key in data.files}
+    tasks = arrays.pop("task")
+    return [
+        {**{key: values[i:i + 1] for key, values in arrays.items()}, "task": [str(tasks[i])]}
+        for i in range(frames)
+    ], info
 
 
 def deny_hub_calls() -> list[str]:

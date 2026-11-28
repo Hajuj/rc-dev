@@ -104,6 +104,7 @@ def test_offline_frame_fixture_checks_episode_and_retains_batch_dimensions(tmp_p
     observations, _ = load_offline_frames(tmp_path, 2, 2)
     assert observations[1]["task"] == ["second"]
     assert observations[1]["state"].shape == (1, 8)
+    assert observations[0]["state"].base is observations[1]["state"].base
     with pytest.raises(ValueError, match="requested"):
         load_offline_frames(tmp_path, 0, 2)
 
