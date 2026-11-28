@@ -1,0 +1,8 @@
+name: sean-act-v2
+owner: Sean
+branch: arena/sean-act-v2
+sha: dfadc35d5c49891c9e600ec6a74979bad0fd7caa
+weights_repo: JobSeekers/rc-act-sean-v2
+revision: 97ea18c569c97699606b277fbe3ff77188edb285
+entrypoint: policy.learned.act_sean:SeanACTPolicy
+notes: B43 ACT v2 (Sean + Devin): ACT entry on main 6d8dd84, best holdout step 8000; score with --image v13-learned
