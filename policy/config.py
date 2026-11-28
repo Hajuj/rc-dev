@@ -38,6 +38,17 @@ class ControllerParams:
     topple_overtravel_m: float = 0.02         # end this far past the far face
     topple_speed_mps: float = 0.10
     settle_steps: int = 10                    # let a pushed part come to rest before re-reading the scene
+    # Bolts into holes (B08)
+    bolt_grip_below_head_m: float = 0.017     # grasp point this far below the head (pad half-width 13.5 mm + margin)
+    fingertip_clear_tcp_m: float = 0.137      # lowest TCP height that keeps closed fingertips off the table
+    bolt_insert_depth_m: float = 0.010        # minimum tip depth below the fixture top at release (chamfer 8 mm)
+    pad_half_width_m: float = 0.0135          # finger pad half-extent along TCP x (bolt axis when upright)
+    pad_fixture_margin_m: float = 0.005       # pads' lowest edge above the fixture top at release
+    bolt_preinsert_above_m: float = 0.04      # tip this far above the top before the straight insert
+    bolt_reorient_clearance_m: float = 0.06   # lowest bolt point above the fixture top while turning upright
+    bolt_topple_height_frac: float = 0.85     # push a standing bolt this high up
+    bolt_retreat_back_m: float = 0.06         # back off along -approach after release, before lifting
+    insert_speed_mps: float = 0.10            # final straight insert
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
