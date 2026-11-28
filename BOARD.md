@@ -6,8 +6,17 @@ inside **your own** section as `@Ricktho: ...`. Status values: `todo`, `doing`, 
 New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
-- 17:31 EE **#114 received** — cand-1715 (PR #32), `Hajuj/rc-dev@22470155ef9745ad73a9d82b5f3f70933c493337` + `JobSeekers/rc-policy-weights@a67a2c5dee192e70beb93ebf559ee45835dc0eab`. ARENA v1 PASS: 14.91 ranked points, 31/186 completions, 0 protective stops, 0 reps at or above 150 N, max /act 7.6 s/rep. Official score pending.
-- **Best score:** none yet
+- 17:31 EE **#114 received** — cand-1715 (PR #32), `Hajuj/rc-dev@22470155ef9745ad73a9d82b5f3f70933c493337` + `JobSeekers/rc-policy-weights@a67a2c5dee192e70beb93ebf559ee45835dc0eab`. ARENA v1 PASS: 14.91 ranked points, 31/186 completions, 0 protective stops, 0 reps at or above 150 N, max /act 7.6 s/rep.
+- **Best score: 12.13** — EE [#114](https://www.aiengine.exchange/sessions/045d4495-f69a-4c4a-bd6c-91b3394e84c3/policy/114), scored 17:39. Public: `bolt_to_tray` 97.04, 4/4, Q=1 each (rep 1–4 steps/points: 270/96.52, 281/95.94, 218/99.61, 278/96.10); `bolt_and_nut_to_fixture` 0.00, 0/4 (1,200 steps and 0 points each). All 8 public reps had `end_reason=done` and no action clamping. Resources: 1.0 GiB peak, load 0.8/1.0 s, 4,316 calls, `/act` p50/p95 2.7/3.6 ms. `notes.safety_stop` **absent**, not a measured zero.
+
+  | Hidden task | Points | Rep 1 | Rep 2 | Rep 3 | Rep 4 |
+  |---|---:|---|---|---|---|
+  | 1 | 0.00 | Withheld | Withheld | Withheld | Withheld |
+  | 2 | 0.00 | Withheld | Withheld | Withheld | Withheld |
+  | 3 | 0.00 | Withheld | Withheld | Withheld | Withheld |
+  | 4 | 0.00 | Withheld | Withheld | Withheld | Withheld |
+
+  Each “Withheld” cell means no per-rep end reason, steps, notes, safety stop or timeout fields are exposed. Hidden aggregate: **2 `policy_timeout`**, 0 `policy_crashed`, 0 `policy_error`, 0 `act_budget_exceeded`; the API does not identify the affected tasks/reps.
 - 16:15 memory probe submitted: EE #93, `devin/memory-probe@01c6aca` + `rc-policy-weights@a67a2c5`, 60 GiB alloc, scores 0 by design (Devin).
 - 16:40 EE #93 **scored 0.00 by design**. Peak combined memory **64.2 GiB** with no reported memory failure; the exact cap is still unknown. Next submission eligible about **17:15 London** (confirm cooldown via API).
 - **Last submission:** Sat 13:59 scored (B01, Ricktho, policy run #38): `Hajuj/rc-dev@04e137d` + `JobSeekers/rc-policy-weights@a67a2c5`, starter example → **0.00** (all 8 public reps missed, hidden 0.00 each, all hidden reps ended normally); peak 3.4 GiB, /act p50 2 ms / p95 3 ms. Check warning (unguarded `import modal`) fixed in `d8f9797`.
