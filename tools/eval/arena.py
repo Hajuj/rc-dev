@@ -1,11 +1,11 @@
 """Arena: the team's evaluate -> select -> submit pipeline over registered candidates (B22, extended).
 
     python -m tools.eval.arena list                      # registered candidates and their state on the current suite
-    python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--notes ..]
+    python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--merge-main]
     MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 20]   # score on the fixed suite
     python -m tools.eval.arena gate NAME [--skip-tests]  # pytest + prepare_submission (selftest) + ee probe + safety
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
-    python -m tools.eval.arena select                    # :40 freeze: best gated candidate vs banked, CI, handoff
+    python -m tools.eval.arena select                    # best gated candidate vs banked, CI, handoff (auto after gate PASS)
     python -m tools.eval.arena official NAME --score S --id ID   # record an official result; may re-bank
     python -m tools.eval.arena cycle [--gpus 20]         # eval every new registration, then board
 
@@ -62,13 +62,13 @@ SUITE: dict[str, Any] = {
 SPLITS = ("public", "proxy", "wider")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
-ACT_BUDGET_S = 90.0  # the judge's hard limit on cumulative /act seconds per repetition (Devin for Matteo, 15:58)
-MEMORY_LIMIT_GIB: float | None = None  # combined CPU+GPU cap: "on the dashboard", not published yet; set when known
-MEMORY_MARGIN = 0.85
-ACT_GATE_S = 75.0  # gate: max /act seconds per rep, 15 s under the limit. Suite runs use 60 s (stricter, cached)
+ACT_BUDGET_S = 60.0  # the judge's cumulative /act seconds per repetition (EngineExchange dashboard, BOARD 16:10)
+ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
+# Rep-ending failures on the policy's side (the judge shows them per hidden task: EE #38/#93 had policy_timeout).
+POLICY_FAILURES = ("policy_timeout", "policy_crashed", "policy_error", "act_budget_exceeded")
 SAFE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
@@ -216,6 +216,7 @@ def split_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "median_steps": statistics.median(r["steps"] for r in done) if done else None,
         "median_seconds": statistics.median(r["steps"] for r in done) / 20.0 if done else None,  # 20 Hz control
         "protective_stops": sum(1 for r in rows if r.get("end") == "protective_stop"),
+        "policy_failures": sum(1 for r in rows if r.get("failure") in POLICY_FAILURES),
         "over_safety_peaks": over,
         "clamped_reps": sum(1 for r in rows if r.get("clamps")),
         "act_p95_ms": max(p95s) if p95s else None,  # worst episode's p95: conservative
@@ -310,6 +311,53 @@ def full_sha(cand: Candidate) -> str:
     return sha
 
 
+def check_manifest(cand: Candidate, sha: str) -> None:
+    """The commit must run the entry point the candidate claims (a PR branch cut before the manifest switch still runs
+    the starter example: PR #24 at 16:03)."""
+    try:
+        entry = json.loads(git("show", f"{sha}:manifest.json")).get("entry_point", "")
+    except (subprocess.CalledProcessError, ValueError) as exc:
+        raise SystemExit(f"[arena] {cand.name}: no readable manifest.json at {sha[:10]}") from exc
+    if cand.entrypoint not in ("", "example") and entry != cand.entrypoint:
+        raise SystemExit(f"[arena] {cand.name}: manifest at {sha[:10]} runs {entry!r}, candidate says "
+                         f"{cand.entrypoint!r} (register it with --merge-main to score the PR on top of main)")
+
+
+RUNTIME_PATHS = ("policy/", "rc_sdk/", "manifest.json", "scripts/", "tests/", "tools/")
+
+
+def merged_on_main(name: str, branch: str) -> str:
+    """origin/main + the branch, merged in a throwaway worktree and pushed as arena/<name>: what would ship.
+    Conflicts in ledgers/docs (docs/results.md, BOARD.md) take main's side; any runtime conflict stops it."""
+    branches = [b for b in branch.split("+") if b]  # "a+b": several PRs merged on main in order
+    git("fetch", "--quiet", "origin", "main", *branches)
+    main_sha = git("rev-parse", "origin/main")
+    heads = [git("rev-parse", f"origin/{b}") for b in branches]
+    tmp = RUNS / "wt" / f"arena-merge-{name}"
+    if tmp.exists():
+        git("worktree", "remove", "--force", str(tmp), check=False)
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "--detach", str(tmp), main_sha)
+    try:
+        def in_tmp(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["git", *args], cwd=tmp, capture_output=True, text=True, check=check)
+        for b, head in zip(branches, heads):
+            msg = f"[Mohamad] arena: {b} merged on main {main_sha[:7]} (scoring tree, not for merging)"
+            if in_tmp("merge", "--no-ff", "--no-edit", "-m", msg, head, check=False).returncode != 0:
+                conflicts = in_tmp("diff", "--name-only", "--diff-filter=U").stdout.split()
+                runtime = [f for f in conflicts if f.startswith(RUNTIME_PATHS)]
+                if runtime or not conflicts:
+                    raise SystemExit(f"[arena] {b} conflicts in {runtime or 'the merge'}: ask the owner to rebase")
+                in_tmp("checkout", "--ours", "--", *conflicts)
+                in_tmp("add", "--", *conflicts)
+                in_tmp("commit", "--no-edit", "-m", msg)
+        merged = in_tmp("rev-parse", "HEAD").stdout.strip()
+    finally:
+        git("worktree", "remove", "--force", str(tmp), check=False)
+    git("push", "--quiet", "origin", f"{merged}:refs/heads/arena/{name}")
+    return merged
+
+
 def on_origin(sha: str) -> list[str]:
     """Remote branches containing the commit: the judge fetches the commit from the public repo."""
     out = git("branch", "-r", "--contains", sha, check=False)
@@ -329,6 +377,7 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) ->
     if pack != SUITE["pack"]:
         raise SystemExit(f"[arena] local pack is {pack}, suite v{SUITE['version']} needs {SUITE['pack']}")
     sha = full_sha(cand)
+    check_manifest(cand, sha)
     arm = Arm(cand.name, sha, cand.revision)
     tasks, seeds = all_tasks(), SUITE["seeds"]
     sources: dict[str, Path] = {}
@@ -471,8 +520,15 @@ UV_TEST = ["uv", "run", "--no-project", "--python", "3.12", "--with", "pytest", 
            "--with", "qpsolvers", "--with", "torch", "--with", "httpx==0.28.1"]
 
 
-def _tail(text: str, lines: int = 3) -> str:
-    return " | ".join(line.strip() for line in text.strip().splitlines()[-lines:])
+NOISE = ("Fetching ", "it/s]", "Installed ", "Downloading", "Resolved ")
+
+
+def _tail(text: str, lines: int = 3, prefer: str = "") -> str:
+    """Last meaningful lines (progress bars dropped); a line starting with `prefer` wins when present."""
+    keep = [line.strip() for line in text.strip().splitlines()
+            if line.strip() and not any(n in line for n in NOISE)]
+    chosen = [line for line in keep if prefer and line.startswith(prefer)]
+    return " | ".join((chosen or keep)[-lines:])
 
 
 def run_pytest(tree: Path) -> dict[str, Any]:
@@ -490,7 +546,8 @@ def run_prepare(tree: Path, cand: Candidate) -> dict[str, Any]:
     all_pass = any(line.strip() == "ALL PASS" for line in out.splitlines())
     warnings = [line.strip() for line in out.splitlines() if "HOME_Q" in line or line.startswith("WARNING")]
     status = "PASS" if all_pass and "FAIL:" not in out else "FAIL"
-    return {"status": status, "detail": _tail(out, 2), "warnings": warnings[:5]}
+    return {"status": status, "detail": _tail(out, 2, prefer="Model revision") or _tail(out, 2),
+            "warnings": warnings[:5]}
 
 
 def run_ee_probe(tree: Path, cand: Candidate) -> dict[str, Any]:
@@ -500,7 +557,7 @@ def run_ee_probe(tree: Path, cand: Candidate) -> dict[str, Any]:
     proc = subprocess.run([*UV_TEST, "python", str(probe), "--tree", str(tree), "--weights-repo", cand.weights_repo,
                            "--revision", cand.revision], cwd=REPO_ROOT, capture_output=True, text=True, timeout=1200)
     status = "PASS" if proc.returncode == 0 else "FAIL"
-    return {"status": status, "detail": _tail(proc.stdout + proc.stderr, 2)}
+    return {"status": status, "detail": _tail(proc.stdout + proc.stderr, 1, prefer="EE_PROBE")}
 
 
 def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -518,6 +575,9 @@ def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
         "act_budget": {"status": "PASS" if m["act_s_max_rep"] <= ACT_GATE_S else "FAIL",
                        "detail": f"max {m['act_s_max_rep']:.1f} s /act per rep (gate {ACT_GATE_S:.0f} s, judge "
                                  f"{ACT_BUDGET_S:.0f} s); worst-episode p95 {m['act_p95_ms']} ms"},
+        "policy_failures": {"status": "PASS" if m.get("policy_failures", 0) <= base.get("policy_failures", 0)
+                            else "FAIL", "detail": f"{m.get('policy_failures', 0)} reps ended by policy timeout/crash/"
+                                                   f"error/budget (banked {base.get('policy_failures', 0)})"},
         "complete": {"status": "PASS" if result.get("complete") else "FAIL",
                      "detail": f"{m['n']} of {result['expected']} episodes"},
     }
@@ -622,8 +682,7 @@ def board() -> str:
         "",
         f"**Suite v{SUITE['version']}** (pack `{SUITE['pack']}`): {len(SUITE['public_tasks'])} public + "
         f"{len(SUITE['proxy_tasks'])} tasks_extra tasks × seeds {SUITE['seeds']} × profiles "
-        f"{' + '.join(SUITE['profiles'])}, judged mode (1,200 steps, 60 s /act budget: stricter than the judge's "
-        f"{ACT_BUDGET_S:.0f} s). Splits: public = "
+        f"{' + '.join(SUITE['profiles'])}, judged mode (1,200 steps, {ACT_BUDGET_S:.0f} s /act budget, as judged). Splits: public = "
         "public tasks, public profile; proxy = tasks_extra, public profile; wider = every task, our `eval` profile. "
         "**Ranked by mean judged points over proxy + wider.** Points per rep = 70 + Q·(5 + 10·log2(1200/steps)) when "
         "completed, < 15 otherwise. Δ = paired, task-resampled bootstrap vs the banked best (promotion needs the CI "
@@ -657,7 +716,8 @@ def proxy_gap_lines() -> list[str]:
 
 
 def select() -> dict[str, Any]:
-    """The :35 freeze: best gated candidate on this suite vs the banked best; Devin submits at :44 from NEXT."""
+    """Best gated candidate on this suite vs the banked best -> arena/NEXT_SUBMISSION.json. Run after every gate PASS
+    and hourly; Devin submits from it once the commit is on origin/main and the rolling 60-min cooldown is over."""
     banked = load_banked()
     base_rows = keyed(banked["episodes"]) if banked and banked.get("suite_version") == SUITE["version"] else {}
     pool = []
@@ -729,7 +789,12 @@ def register(args: argparse.Namespace) -> Path:
     if not SAFE_NAME.match(args.name):
         raise SystemExit("name: lowercase letters, digits, . _ -")
     git("fetch", "--quiet", "origin", args.branch, check=False)
-    sha = args.sha or git("rev-parse", f"origin/{args.branch}", check=False) or git("rev-parse", args.branch)
+    if args.merge_main:
+        sha = merged_on_main(args.name, args.branch)
+        args.notes = f"{args.notes} [{args.branch} merged on main]".strip()
+        args.branch = f"arena/{args.name}"
+    else:
+        sha = args.sha or git("rev-parse", f"origin/{args.branch}", check=False) or git("rev-parse", args.branch)
     revision = args.revision
     if not SHA.fullmatch(revision) or len(revision) < 40:
         try:
@@ -770,6 +835,8 @@ def main(argv: list[str] | None = None) -> int:
     reg.add_argument("--revision", required=True)
     reg.add_argument("--entrypoint", default="policy.entry:TeamPolicy")
     reg.add_argument("--notes", default="")
+    reg.add_argument("--merge-main", action="store_true",
+                     help="score the branch merged onto origin/main (pushed as arena/<name>): what would be submitted")
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
     ev.add_argument("--gpus", type=int, default=20)
@@ -800,8 +867,10 @@ def main(argv: list[str] | None = None) -> int:
             evaluate(cand, args.gpus)
         board()
     elif args.cmd == "gate":
-        gate(by_name(args.name), skip_tests=args.skip_tests)
+        verdict = gate(by_name(args.name), skip_tests=args.skip_tests)["verdict"]
         board()
+        if verdict == "PASS":  # the cooldown is a rolling 60 min, so a gated winner is handed off at once
+            select()
     elif args.cmd == "board":
         print(board())
     elif args.cmd == "select":

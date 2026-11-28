@@ -98,3 +98,14 @@ def test_act_budget_overrun_fails_and_ci_is_reported() -> None:
     lo, hi = ok["points_diff_ci95"]
     assert 5.0 <= lo <= hi <= 80.0
     assert bootstrap_ci([0.0, 0.0, 0.0]) == (0.0, 0.0)
+
+
+def test_peaks_can_be_a_warning_but_stops_never_are() -> None:
+    base = keyed(_rows([(False, 0.0, None, 1200), (False, 0.0, None, 1200)]), "public")
+    forceful = _rows([(True, 80.0, 0.9, 300), (False, 0.0, None, 1200)])
+    forceful[0]["safety_peaks"] = {"tcp_force_n": 435.0}
+    assert compare(keyed(forceful, "public"), base, expected=2)["verdict"] == "FAIL"
+    warned = compare(keyed(forceful, "public"), base, expected=2, peaks_as_warning=True)
+    assert warned["verdict"] == "PASS" and "WARNING (sim only" in warned["reason"]
+    forceful[1]["end_reason"] = "protective_stop"
+    assert compare(keyed(forceful, "public"), base, expected=2, peaks_as_warning=True)["verdict"] == "FAIL"

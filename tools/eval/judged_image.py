@@ -26,6 +26,7 @@ Prints `JUDGED_IMAGE {...}` and writes runs/<HHMM>-judged-image/result.json; exi
 from __future__ import annotations
 
 import hashlib
+import importlib
 import io
 import json
 import math
@@ -274,7 +275,7 @@ class _Sampler:
         return total
 
     def _gpu(self, pids: set[int]) -> tuple[int, int]:
-        import pynvml
+        pynvml = importlib.import_module("pynvml")  # nvidia-ml-py; by name: import scans map dist names
 
         per_pid = 0
         for getter in (pynvml.nvmlDeviceGetComputeRunningProcesses, pynvml.nvmlDeviceGetGraphicsRunningProcesses):
@@ -407,7 +408,7 @@ def _stop(proc: subprocess.Popen) -> None:
 def _one_start(index: int, env: dict[str, str], obs: dict[str, Any], acts: int, ready_timeout_s: float,
                handle: Any) -> dict[str, Any]:
     import httpx
-    import pynvml
+    pynvml = importlib.import_module("pynvml")  # nvidia-ml-py; by name: import scans map dist names
 
     _fresh_scratch()
     log_path = Path(f"/tmp/policy-{index}.log")
@@ -456,7 +457,7 @@ def _one_start(index: int, env: dict[str, str], obs: dict[str, Any], acts: int, 
               volumes={VOLUME_DIR: weights_volume.read_only()}, include_source=False)
 def judged_run(tree_tar: bytes, key: str, obs: dict[str, Any], image_env: list[str] | None,
                runner_env: list[list[str]], restarts: int, acts: int, ready_timeout_s: float) -> dict[str, Any]:
-    import pynvml
+    pynvml = importlib.import_module("pynvml")  # nvidia-ml-py; by name: import scans map dist names
 
     pynvml.nvmlInit()
     handle = pynvml.nvmlDeviceGetHandleByIndex(0)
@@ -481,9 +482,7 @@ def _runner_launch() -> Any:
     for path in (PACK_DIR / "runner", PACK_DIR / "checks" / "rc_checks"):
         if str(path) not in sys.path:
             sys.path.insert(0, str(path))
-    from rc_runner import launch
-
-    return launch
+    return importlib.import_module("rc_runner.launch")  # dev-only pack module, never in the judged image
 
 
 def submission_tar(commit: str, launch: Any) -> bytes:

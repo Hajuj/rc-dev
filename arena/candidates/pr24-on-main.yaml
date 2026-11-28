@@ -1,0 +1,8 @@
+name: pr24-on-main
+owner: Sean
+branch: arena/pr24-on-main
+sha: 88793ac8152ab1215f9b7d6ee11ae565302cf534
+weights_repo: JobSeekers/rc-policy-weights
+revision: a67a2c5dee192e70beb93ebf559ee45835dc0eab
+entrypoint: policy.entry:TeamPolicy
+notes: PR #24 (stacked on #19: safety box, B09 nut-pocket, higher retreat) [devin/speed-between-placements merged on main]
