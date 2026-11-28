@@ -5,7 +5,7 @@
     MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 20]   # score on the fixed suite
     python -m tools.eval.arena gate NAME [--skip-tests]  # pytest + prepare_submission (selftest) + ee probe + safety
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
-    python -m tools.eval.arena select                    # :40 freeze: best gated candidate vs banked, CI, handoff
+    python -m tools.eval.arena select                    # best gated candidate vs banked, CI, handoff (auto after gate PASS)
     python -m tools.eval.arena official NAME --score S --id ID   # record an official result; may re-bank
     python -m tools.eval.arena cycle [--gpus 20]         # eval every new registration, then board
 
@@ -62,8 +62,8 @@ SUITE: dict[str, Any] = {
 SPLITS = ("public", "proxy", "wider")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
-ACT_BUDGET_S = 90.0  # the judge's hard limit on cumulative /act seconds per repetition (Devin for Matteo, 15:58)
-ACT_GATE_S = 75.0  # gate: max /act seconds per rep, 15 s under the limit. Suite runs use 60 s (stricter, cached)
+ACT_BUDGET_S = 60.0  # the judge's cumulative /act seconds per repetition (EngineExchange dashboard, BOARD 16:10)
+ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
@@ -469,8 +469,15 @@ UV_TEST = ["uv", "run", "--no-project", "--python", "3.12", "--with", "pytest", 
            "--with", "qpsolvers", "--with", "torch", "--with", "httpx==0.28.1"]
 
 
-def _tail(text: str, lines: int = 3) -> str:
-    return " | ".join(line.strip() for line in text.strip().splitlines()[-lines:])
+NOISE = ("Fetching ", "it/s]", "Installed ", "Downloading", "Resolved ")
+
+
+def _tail(text: str, lines: int = 3, prefer: str = "") -> str:
+    """Last meaningful lines (progress bars dropped); a line starting with `prefer` wins when present."""
+    keep = [line.strip() for line in text.strip().splitlines()
+            if line.strip() and not any(n in line for n in NOISE)]
+    chosen = [line for line in keep if prefer and line.startswith(prefer)]
+    return " | ".join((chosen or keep)[-lines:])
 
 
 def run_pytest(tree: Path) -> dict[str, Any]:
@@ -488,7 +495,8 @@ def run_prepare(tree: Path, cand: Candidate) -> dict[str, Any]:
     all_pass = any(line.strip() == "ALL PASS" for line in out.splitlines())
     warnings = [line.strip() for line in out.splitlines() if "HOME_Q" in line or line.startswith("WARNING")]
     status = "PASS" if all_pass and "FAIL:" not in out else "FAIL"
-    return {"status": status, "detail": _tail(out, 2), "warnings": warnings[:5]}
+    return {"status": status, "detail": _tail(out, 2, prefer="Model revision") or _tail(out, 2),
+            "warnings": warnings[:5]}
 
 
 def run_ee_probe(tree: Path, cand: Candidate) -> dict[str, Any]:
@@ -498,7 +506,7 @@ def run_ee_probe(tree: Path, cand: Candidate) -> dict[str, Any]:
     proc = subprocess.run([*UV_TEST, "python", str(probe), "--tree", str(tree), "--weights-repo", cand.weights_repo,
                            "--revision", cand.revision], cwd=REPO_ROOT, capture_output=True, text=True, timeout=1200)
     status = "PASS" if proc.returncode == 0 else "FAIL"
-    return {"status": status, "detail": _tail(proc.stdout + proc.stderr, 2)}
+    return {"status": status, "detail": _tail(proc.stdout + proc.stderr, 1, prefer="EE_PROBE")}
 
 
 def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -524,23 +532,45 @@ def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def judged_image_check(cand: Candidate, sha: str) -> dict[str, Any]:
-    """Latest tools/eval/judged_image.py result for this commit + weights: offline load, load time x6, peak memory."""
+def judged_image_check(cand: Candidate, sha: str, run_if_missing: bool = True) -> dict[str, Any]:
+    """tools/eval/judged_image.py for this commit + weights (run on Modal if no result yet): anonymous download,
+    offline load in the judged image, load time x6, /act latency, peak CPU+GPU memory."""
+    found = _judged_image_result(cand, sha)
+    if found is None and run_if_missing:
+        proc = subprocess.run(["modal", "run", "-m", "tools.eval.judged_image", "--commit", sha, "--weights-repo",
+                               cand.weights_repo, "--revision", cand.revision], cwd=REPO_ROOT, capture_output=True,
+                              text=True, timeout=3600)
+        found = _judged_image_result(cand, sha)
+        if found is None:
+            return {"status": "FAIL", "detail": "judged_image.py gave no result: " + _tail(proc.stdout + proc.stderr)}
+    if found is None:
+        return {"status": "PENDING", "detail": f"modal run -m tools.eval.judged_image --commit {sha[:10]} "
+                                               f"--weights-repo {cand.weights_repo} --revision {cand.revision}"}
+    path, data = found
+    errors = data.get("errors") or []
+    ok = bool(data.get("ok")) and not errors and data.get("anonymous_download_ok") and data.get("offline_ok")
+    act = data.get("act") or {}
+    detail = (f"load max {data.get('load_s_max')} s (x{len(data.get('load_s') or [])}), peak CPU+GPU "
+              f"{data.get('peak_total_gib')} GiB, act p95 {act.get('p95_ms')} ms"
+              + (f"; errors: {errors[:2]}" if errors else ""))
+    out = {"status": "PASS" if ok else "FAIL", "detail": detail, "file": str(path.relative_to(REPO_ROOT)),
+           "load_s_max": data.get("load_s_max"), "peak_total_gib": data.get("peak_total_gib")}
+    if MEMORY_LIMIT_GIB and float(data.get("peak_total_gib") or 0) > MEMORY_LIMIT_GIB * MEMORY_MARGIN:
+        out.update(status="FAIL", detail=detail + f" (over {MEMORY_MARGIN:.0%} of the {MEMORY_LIMIT_GIB} GiB limit)")
+    return out
+
+
+def _judged_image_result(cand: Candidate, sha: str) -> tuple[Path, dict[str, Any]] | None:
     for path in sorted(RUNS.glob("*-judged-image*/result.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             data = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if str(data.get("commit", ""))[:7] != sha[:7] or str(data.get("revision", ""))[:7] != cand.revision[:7]:
-            continue
-        errors = data.get("errors") or []
-        ok = not errors and data.get("anonymous_download") is not False and data.get("offline") is not False
-        detail = (f"load max {data.get('load_s_max')} s (x{len(data.get('load_s') or [])}), peak CPU+GPU "
-                  f"{data.get('peak_total_gib')} GiB, act p95 {data.get('act_p95_ms')} ms"
-                  + (f"; errors: {errors[:2]}" if errors else ""))
-        return {"status": "PASS" if ok else "FAIL", "detail": detail, "file": str(path.relative_to(REPO_ROOT))}
-    return {"status": "PENDING", "detail": f"run tools/eval/judged_image.py --commit {sha[:10]} "
-                                           f"--weights-repo {cand.weights_repo} --revision {cand.revision}"}
+        rev = str(data.get("weights_revision") or data.get("revision") or "")
+        if (str(data.get("commit", ""))[:7] == sha[:7] and rev[:7] == cand.revision[:7]
+                and str(data.get("weights", "")).lower() == cand.weights_repo.lower()):
+            return path, data
+    return None
 
 
 # ---------------------------------------------------------------- leaderboard + selection
@@ -598,8 +628,7 @@ def board() -> str:
         "",
         f"**Suite v{SUITE['version']}** (pack `{SUITE['pack']}`): {len(SUITE['public_tasks'])} public + "
         f"{len(SUITE['proxy_tasks'])} tasks_extra tasks × seeds {SUITE['seeds']} × profiles "
-        f"{' + '.join(SUITE['profiles'])}, judged mode (1,200 steps, 60 s /act budget: stricter than the judge's "
-        f"{ACT_BUDGET_S:.0f} s). Splits: public = "
+        f"{' + '.join(SUITE['profiles'])}, judged mode (1,200 steps, {ACT_BUDGET_S:.0f} s /act budget, as judged). Splits: public = "
         "public tasks, public profile; proxy = tasks_extra, public profile; wider = every task, our `eval` profile. "
         "**Ranked by mean judged points over proxy + wider.** Points per rep = 70 + Q·(5 + 10·log2(1200/steps)) when "
         "completed, < 15 otherwise. Δ = paired, task-resampled bootstrap vs the banked best (promotion needs the CI "
@@ -633,7 +662,8 @@ def proxy_gap_lines() -> list[str]:
 
 
 def select() -> dict[str, Any]:
-    """The :35 freeze: best gated candidate on this suite vs the banked best; Devin submits at :44 from NEXT."""
+    """Best gated candidate on this suite vs the banked best -> arena/NEXT_SUBMISSION.json. Run after every gate PASS
+    and hourly; Devin submits from it once the commit is on origin/main and the rolling 60-min cooldown is over."""
     banked = load_banked()
     base_rows = keyed(banked["episodes"]) if banked and banked.get("suite_version") == SUITE["version"] else {}
     pool = []
@@ -776,8 +806,10 @@ def main(argv: list[str] | None = None) -> int:
             evaluate(cand, args.gpus)
         board()
     elif args.cmd == "gate":
-        gate(by_name(args.name), skip_tests=args.skip_tests)
+        verdict = gate(by_name(args.name), skip_tests=args.skip_tests)["verdict"]
         board()
+        if verdict == "PASS":  # the cooldown is a rolling 60 min, so a gated winner is handed off at once
+            select()
     elif args.cmd == "board":
         print(board())
     elif args.cmd == "select":

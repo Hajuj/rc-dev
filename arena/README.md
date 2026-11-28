@@ -32,8 +32,8 @@ new candidate (new file, or update `sha`/`revision`: the old result no longer ma
 
 `SUITE` in `tools/eval/arena.py`, **v1**: pack `a4979fcf`; 2 public + 29 `tools/tasks_extra` tasks (all
 `"visibility": "public"`); seeds 0, 1, 2; profiles `public` and our wider `eval` (`tools/eval/profiles/eval.json`,
-one per engine, never combined with a room); judged mode (1,200 steps; 60 s `/act` budget, stricter than the judge's
-90 s). Engines run on Modal GPUs with `MUJOCO_GL=egl`; the run logs the renderer and steps/s and the arena refuses a
+one per engine, never combined with a room); judged mode (1,200 steps; 60 s `/act` budget, as on the EngineExchange
+dashboard). Engines run on Modal GPUs with `MUJOCO_GL=egl`; the run logs the renderer and steps/s and the arena refuses a
 run that fell back to software GL. **Changing anything in `SUITE` bumps `version`**; scores from different versions
 are never compared. Held-out tasks (`arch/holdout`) join as v2 once merged.
 
@@ -52,19 +52,22 @@ load time ×6 and peak CPU+GPU memory (judged image check).
   `scripts/selftest.py` ends `ALL PASS` (the starter selftest's stale HOME_Q is a warning; `embodiment.py` is right);
 - `ee_probe`: actions do not change when `ee_pos`/`ee_quat` are perturbed (the real runner's palm frame differs);
 - suite safety: protective stops and reps over the real arm's safety peaks no more than the banked best, max `/act`
-  per rep ≤ 75 s, ≥ 95% of suite episodes present;
+  per rep ≤ 54 s (judge limit 60 s), ≥ 95% of suite episodes present;
 - judged image (`tools/eval/judged_image.py`): weights download anonymously, the policy loads offline in
   `ghcr.io/lucasucal/rc-policy` (v13), load time ×6 and peak CPU+GPU memory recorded;
 - the commit is on an `origin` branch.
 
-## Hourly cycle (London)
+## Cycle
+
+EngineExchange's cooldown is a **rolling 60 min from the last accepted submission** (BOARD 16:11), so there is no
+fixed slot: a candidate is handed off as soon as it passes the gate and beats the banked best.
 
 | when | what |
 |---|---|
-| :00–:35 | `python -m tools.eval.arena cycle` scores new registrations; `gate` on the top ones; leaderboard rewritten |
-| :35 | freeze: `python -m tools.eval.arena select` writes [`NEXT_SUBMISSION.json`](NEXT_SUBMISSION.json) |
-| by :40 | BOARD: `@Matteo submit <name> <branch@sha> <HF repo@rev>, proxy X vs banked Y, gate PASS` |
-| :44 | Devin runs `python3 tools/submit/auto_submit.py --commit <sha> --model <repo> --revision <rev> --live` |
+| every ~15 min | `python -m tools.eval.arena cycle` scores new registrations; `gate` on any that beat the banked best |
+| on gate PASS | `select` runs automatically, writes [`NEXT_SUBMISSION.json`](NEXT_SUBMISSION.json); BOARD: `@Matteo submit <name> <branch@sha> <HF repo@rev>, proxy X vs banked Y, gate PASS` |
+| then | Devin runs `python3 tools/submit/auto_submit.py --commit <sha> --model <repo> --revision <rev> --live` once the commit is on `origin/main` and the API reports cooldown 0 |
+| hourly | `select` + leaderboard refresh as a fallback, and a short status to the team |
 | after the result | `python -m tools.eval.arena official <name> --score S --id ID [--public P]`: proxy-vs-official gap |
 
 Promotion rule: the best gated candidate is handed off only if the paired bootstrap 95% CI (tasks resampled, since
