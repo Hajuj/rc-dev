@@ -201,8 +201,9 @@ def bolt_near_head_grasp(part: PartEstimate, kit: KitPart, params: ControllerPar
                 else params.bolt_center_grasp_fraction)
     shank_length = kit.length * MM
     head_gap = max(params.bolt_grip_below_head_m, shank_length * fraction)
-    upright_gap = max(params.bolt_upright_min_head_gap_m, shank_length - params.bolt_upright_min_tip_span_m)
-    s = bolt_axis_points(kit)["under_head"] - min(head_gap, upright_gap)
+    upright_gap = min(head_gap, shank_length - params.bolt_upright_min_tip_span_m)
+    pad_safe_gap = max(upright_gap, params.pad_half_width_m + params.bolt_pad_head_clearance_m)
+    s = bolt_axis_points(kit)["under_head"] - pad_safe_gap
     point = np.asarray(part.position, float) + axis * s
     # Fingertips just clear of the table, or they jam on it and the fingers never close on a thin shank.
     tcp_z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)

@@ -514,11 +514,12 @@ def test_bolt_rotation_aligns_axis_and_preserves_handedness() -> None:
 
 
 @pytest.mark.parametrize(("kit_id", "length_mm", "expected_gap_m"), [
-    ("bolt_m16x50", 50, 0.011),
-    ("bolt_m16x50", 45, 0.011),
+    ("bolt_m16x50", 50, 0.0145),
+    ("bolt_m16x50", 45, 0.0145),
     ("bolt_m24x70", 70, 0.0301),
+    ("bolt_m30x100", 100, 0.043),
 ])
-def test_bolt_grasp_preserves_tip_span_for_upright_clearance(kit_id, length_mm, expected_gap_m) -> None:
+def test_bolt_grasp_preserves_tip_span_without_overlapping_the_head(kit_id, length_mm, expected_gap_m) -> None:
     from dataclasses import replace
 
     from policy.controller.grasp import bolt_axis_points, bolt_near_head_grasp
@@ -527,7 +528,9 @@ def test_bolt_grasp_preserves_tip_span_for_upright_clearance(kit_id, length_mm, 
     kit = replace(part.kit, length=length_mm)
     grasp = bolt_near_head_grasp(part, kit, DEFAULT_PARAMS)
     grasp_along_axis = part.position[0] - grasp.position[0]
-    assert bolt_axis_points(kit)["under_head"] - grasp_along_axis == pytest.approx(expected_gap_m)
+    head_gap = bolt_axis_points(kit)["under_head"] - grasp_along_axis
+    assert head_gap == pytest.approx(expected_gap_m)
+    assert head_gap + 1e-12 >= DEFAULT_PARAMS.pad_half_width_m + DEFAULT_PARAMS.bolt_pad_head_clearance_m
 
 
 def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
