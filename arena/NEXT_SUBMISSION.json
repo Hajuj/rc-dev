@@ -1,32 +1,34 @@
 {
- "at": "Sat 22:18",
+ "at": "Sat 23:08",
  "suite_version": 2,
  "image": "v13-learned",
  "banked_image": "v13-learned",
  "cross_image": false,
  "banked": {
-  "name": "sub-2141",
-  "sha": "7f2acfce9f85d4d88eff0464bcc708db090416d3",
+  "name": "scene-v3-bolt-5",
+  "sha": "a61d3af2a2b8ced7a249151b972292750e9a838b",
   "weights_repo": "JobSeekers/rc-policy-weights",
   "revision": "c5bf1347983bb2f64cca7b5d9370902bb5440f25"
  },
- "candidate": "scene-v3-bolt-5",
- "sha": "a61d3af2a2b8ced7a249151b972292750e9a838b",
+ "candidate": "scene-v3-bolt-7",
+ "sha": "da204bf1d2d92379412c77c06f4f85809536a8e7",
  "weights_repo": "JobSeekers/rc-policy-weights",
  "revision": "c5bf1347983bb2f64cca7b5d9370902bb5440f25",
- "ranked_points": 75.20749091478697,
- "banked_points": 62.548459273182964,
+ "ranked_points": 89.42002506265665,
+ "banked_points": 75.20749091478697,
  "ci": {
   "n": 180,
   "tasks": 31,
-  "delta": 12.554277380952382,
-  "lo": 11.117013095238095,
-  "hi": 14.385211904761904
+  "delta": 14.202951190476188,
+  "lo": 13.557861904761904,
+  "hi": 15.132091666666666
  },
  "on_origin": [
   "origin/arch/scene-cand"
  ],
  "action": "submit",
  "reason": "beats banked beyond seed noise, gate PASS",
- "other_images": {}
+ "other_images": {
+  "scripted": "blocked: main-6042943 (scripted): the banked best has no scripted row; score it on scripted first (never compared across images)"
+ }
 }
