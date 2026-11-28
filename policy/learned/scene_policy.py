@@ -39,6 +39,8 @@ WARMUP_INSTRUCTION = "Move the bolt to the tray."
 WARMUP_IMAGE_HW = (360, 640)
 GRIPPER_OPEN = 1.0
 LOOK_JOINT_STEP_RAD = 0.04      # joint-space look moves; the flange-speed limit subdivides them further
+LOOK_FLANGE_SPEED_MPS = 0.30    # planned flange speed of look moves: a long one planned at the controller's 0.45
+                                # peaked at 0.607 m/s in the engine (limit 0.6: protective stop)
 LOOK_SETTLE_STEPS = 6           # the servo lags the target by ~2 steps; wait before trusting the frame
 LOOK_ARRIVED_RAD = 0.01         # ... and until every joint is this close to the commanded look pose
 LOOK_TIMEOUT_STEPS = 40         # give up waiting after this long and read the frame from where the arm is
@@ -341,7 +343,7 @@ class ScenePolicy(Policy):
 
         from policy.controller.motion import joint_move, limit_flange_speed
         from policy.kinematics import CLEARANCE_MARGIN_M
-        from policy.safety import FLANGE_SPEED_PLAN_MPS, SAFETY_BOX_MARGIN_M, joint_delta
+        from policy.safety import SAFETY_BOX_MARGIN_M, joint_delta
 
         goal = np.asarray(goal_q, float)
         ends = (start, goal)
@@ -349,7 +351,7 @@ class ScenePolicy(Policy):
         box_floor = min(SAFETY_BOX_MARGIN_M, *(self.kin.safety_box_margin(q) for q in ends)) - LOOK_MARGIN_SLACK_M
         if clearance_floor < 0.0 or box_floor < 0.0:
             return None
-        path = limit_flange_speed(self.kin, start, joint_move(start, goal, LOOK_JOINT_STEP_RAD), FLANGE_SPEED_PLAN_MPS)
+        path = limit_flange_speed(self.kin, start, joint_move(start, goal, LOOK_JOINT_STEP_RAD), LOOK_FLANGE_SPEED_MPS)
         actions, previous = [], start
         for q in path:
             clearance, _ = self.kin.table_clearance(q)

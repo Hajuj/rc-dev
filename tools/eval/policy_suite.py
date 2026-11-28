@@ -178,6 +178,15 @@ def _drive(episode: PolicyEpisode) -> None:
             stop = (result.limits or {}).get("protective_stop")
             if stop and episode.protective_stop is None:
                 episode.protective_stop = str(stop.get("limit"))
+                ep = getattr(_policy, "episode", None)
+                episode.perception["stop"] = {
+                    "step": step, "value": stop.get("value"), "chunk_index": index, "chunk_len": len(steps),
+                    "look_purpose": getattr(ep, "look_purpose", None), "stage": getattr(ep, "stage", None),
+                    "look_actions_left": len(getattr(ep, "look_actions", []) or []),
+                    "returning": getattr(ep, "return_path", None) is None,
+                    "phase": getattr(getattr(getattr(ep, "controller", None), "state", None), "phase", None) and
+                    ep.controller.state.phase.value,
+                    "delta": [round(float(v), 4) for v in values]}
             scaled = ((result.limits or {}).get("speed_scaled") or {})
             episode.speed_scaled_steps += int(bool(scaled.get("tcp_speed") or scaled.get("elbow_speed")))
             if result.done or step >= MAX_STEPS:
