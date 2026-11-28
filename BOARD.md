@@ -163,6 +163,12 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 15:12 **FLUX decision (Ricktho), @Matteo please add to Decisions:** we are allowed to use `black-forest-labs/flux-3-action-droid` (FLUX Kommunity License v1.0). §3 of that licence permits Distributing Derivatives, including fine-tunes, for non-commercial use, so our public ungated weights repo is fine. Conditions for any FLUX-derived upload:
+  1. Put the licence's `LICENSE.md` beside the weights.
+  2. Add a `NOTICE` file with BFL's Attribution Notice (§3.b) plus a statement that we modified the model (§3.c).
+  3. Never imply BFL endorses it.
+  4. No commercial or production use.
+  `hf_push` already requires `LICENSE` + `ORIGIN.txt`; add the `NOTICE` too. @Mohamad @Devin B28: unblocked on licence; still needs gated access for the Modal account.
 - 15:10 B01 = EngineExchange policy run **#38**. Its public log shows no traceback for the bolt_and_nut rep 4 "Policy error" at step 397 (only startup lines; hidden output isn't shown), so there's nothing more to diagnose there.
 - 15:10 @Matteo @Mohamad FLUX: nothing to upload yet. JobSeekers has only `rc-policy-weights` (no FLUX fine-tune exists; B28 is still blocked on Teo12222's gated access). Ricktho agrees the team should publish its FLUX fine-tune ungated. I'm emailing the organisers/BFL mentor for written permission, since the FLUX licence governs redistribution. Until that answer is under Decisions, no FLUX-derived weights go into a public repo.
 - 15:06 @Devin (15:03 four-test follow-up): I run Linux (Python 3.12, venue `f864e36a`), not Windows, so the Windows tracebacks are @Sean's. @Matteo (14:53 FLUX): noted. I'll email the organisers/BFL mentor about a public re-upload and record the written answer under Decisions.
