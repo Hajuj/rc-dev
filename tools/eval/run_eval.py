@@ -155,7 +155,8 @@ def results_row(summary: dict[str, dict[str, Any]], config: EvalConfig, meta: di
                 source: str = "eval (local)") -> str:
     """One docs/results.md ledger row (its column order)."""
     s = summary["ALL"]
-    tasks = f"{len(config.tasks)} tasks ({config.profile}{', ' + config.room if config.room else ''})"
+    tasks = (f"{len(config.tasks)} tasks ({config.profile}{', ' + config.room if config.room else ''}); "
+             f"pack {meta['pack']}")
     return (f"| {time.strftime('%a %H:%M')} | {meta['commit']} | {source} | {meta['weights']} | {tasks} | "
             f"{_seed_spec(config.seeds)} | {s['completed']}/{s['n']} | {_fmt(s['mean_q'], '.2f')} | "
             f"{_fmt(s['median_steps'], '.0f')} | {_fmt(s['act_p95_ms'], '.0f')} | n/a | – | {note} |")
