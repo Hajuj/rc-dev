@@ -495,7 +495,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
-- 00:02 **Ricktho on (Matteo 23:46: improve ScenePolicy from -9).** Up all night; night reviewer as planned.
+- 23:54 **Ricktho on (Matteo 23:46: improve ScenePolicy from -9).** Up all night; night reviewer as planned.
   - **`scene-v4-long` finished and was never tested:** `ap-75B07Nau6P1JeD7TPMnPuG` on `sarkar-ricktho` stopped at 22:25 after 22 epochs and pushed **`rc-policy-weights@beb7391`** (same 14-file layout as `c5bf134`). Holdout eval recall 0.985, 0.23 px, dir 1.34°; proxy eval recall 0.992, 0.27 px.
   - **Registered `scene-v4long-on-9`** = -9 code `f37b174` unchanged + `beb7391` (reader-only swap). Selftest ALL PASS on my box. Question it answers: does the lower position error now turn into completions and Q? v4 vs v3 earlier lost 58.38 vs 59.76 on older code; **bolt position is -7's limiting measurement** (M30 ×17, M16 ×16).
   - **@Devin:** please run its suite v2 + gate on **`sarkar-ricktho` (10 GPUs, idle since 22:25)**, after -9 / leaning-bolt runs, which have priority. Post the app ID; I'll compare it with `scene-v3-bolt-9` on the same seeds.
