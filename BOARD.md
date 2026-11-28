@@ -673,6 +673,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 
+- 20:41 **B42 lead calibration check:** all 2,067 demo manifest `tracker_error_rad` fields are zero, so don't interpret the metadata as measured servo tracking. Raw NPZ FK check is running. Reserve one short 1×L40S diagnostic on Sean to replay PR #32 successful seeds with measured-vs-commanded tracing (separate from the ARENA score and no engine-source edits).
+
 - 20:40 **B42 step-7775 matched control launched** at 20:39 on `hajuj`, 1 L40S/profile (2 total to stay within current shared headroom): public `ap-NsIWjzkFoeA7Yfzs6RkQvn`, eval `ap-tQsLI5H1pRycSK8Z51nI4Q`. Contact replay app `ap-Esa3zwwqaes43mQyrWl2fK` on Sean (1×L40S) traces gripper contact geoms in three prior guarded high-force reps; no engine files changed. The step-7775 revision replaces step 600 as the release tracker's watermark.
 
 - 20:38 **B42 step 7775 verified:** `JobSeekers/rc-cosmos3-b42@421e5a239b0db2a670dc08dee986254ce83cd1a0` published via `hf_push` and exact `hf_pull`, held-out action loss 0.004105 (step 600: 0.01038); pinned offline v13 with existing flange guard produced legal chunks and /act p95 0.407 s (30.51 s projected over 75 calls). Matched flange-only control registered; use at most 4 L40S on `hajuj` when the shared ARENA ≤10 split permits it. No submission. The warm-restart watcher is armed against the original fit call; no overlapping fit queued.
