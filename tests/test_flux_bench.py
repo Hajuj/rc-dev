@@ -429,6 +429,7 @@ def test_contact_continuation_stops_at_phase_budget_after_publishing(
     contact.run(SimpleNamespace(
         initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
         holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
+        phase_start=None,
         budget=budget, first_eval_in=1800,
     ))
     assert sum(entry == "launch" for entry, _ in calls) == len(expected_steps) - 1
@@ -468,6 +469,7 @@ def test_contact_continuation_prioritizes_checkpoint_over_due_rollout(tmp_path, 
     contact.run(SimpleNamespace(
         initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
         holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
+        phase_start=None,
         budget=budget, first_eval_in=0,
     ))
     assert calls == entries
@@ -521,6 +523,46 @@ def test_contact_releases_billed_completed_apps_missing_from_modal_list(tmp_path
     assert contact.phase_exposure("2026-11-28", 0., tmp_path, reserves) == pytest.approx((1., 3.5))
 
 
+def test_contact_reserves_unlogged_phase_apps_on_resume(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from tools.train.flux import contact_continuation as contact
+
+    phase_start = datetime.fromisoformat("2026-01-01T20:00:00+00:00")
+    apps = [
+        {"app_id": f"ap-{name}", "state": "stopped", "description": description,
+         "created_at": f"2026-01-01T{hour}:00:00+00:00", "stopped_at": "2026-01-01T21:00:00+00:00"}
+        for name, description, hour in (
+            ("previous", "rc-b28-flux-lora", 19),
+            ("training", "rc-b28-flux-lora", 20),
+            ("rollout", "rc-b28-flux-rollout", 20),
+            ("recorded", "rc-b28-flux-lora", 20),
+            ("other", "another-project", 20),
+        )
+    ]
+    url = f"https://modal.com/apps/{contact.WORKSPACE}/main/ap-recorded"
+    (tmp_path / "holdout.log").write_text(url)
+    billing = [{"description": "rc-b28-flux-lora", "object_id": "ap-training", "cost": "1."}]
+    monkeypatch.setattr(contact, "require_workspace", lambda: None)
+    monkeypatch.setattr(contact, "modal_json", lambda entry, *args: apps if entry == "app" else billing)
+    stopped_unlisted = {"ap-forgotten"}
+    assert contact.phase_exposure("2026-01-01", 0., tmp_path, {"holdout": 1.4},
+                                  phase_start=phase_start, stopped_unlisted=stopped_unlisted) == pytest.approx(
+        (1., 1.4 + 2 * contact.TRAIN_RESERVE_USD)
+    )
+    apps[:] = [app for app in apps if app["app_id"] != "ap-rollout"]
+    assert contact.phase_exposure("2026-01-01", 0., tmp_path, {"holdout": 1.4},
+                                  phase_start=phase_start, stopped_unlisted=stopped_unlisted) == pytest.approx(
+        (1., 1.4 + 2 * contact.TRAIN_RESERVE_USD)
+    )
+    billing.extend({"description": "rc-b28-flux-rollout", "object_id": app_id, "cost": ".3"}
+                   for app_id in ("ap-rollout", "ap-forgotten"))
+    assert contact.phase_exposure("2026-01-01", 0., tmp_path, {"holdout": 1.4},
+                                  phase_start=phase_start, stopped_unlisted=stopped_unlisted) == pytest.approx(
+        (1.6, 1.4)
+    )
+
+
 def test_contact_waits_for_posting_before_reusing_headroom(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -541,6 +583,7 @@ def test_contact_waits_for_posting_before_reusing_headroom(tmp_path, monkeypatch
     contact.run(SimpleNamespace(
         initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
         holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
+        phase_start=None,
         budget=19., first_eval_in=1800, resume_published=True,
     ))
     assert calls == [60, "launch", "publish", "holdout_main"]

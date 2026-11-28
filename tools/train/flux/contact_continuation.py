@@ -31,7 +31,8 @@ JOB_RESERVES = {"train": TRAIN_RESERVE_USD, "publish": 0.10,
 APP_URL = re.compile(rf"https://modal\.com/apps/{WORKSPACE}/[^/\s]+/(ap-\w+)")
 
 
-def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=()):
+def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(),
+                   phase_start=None, stopped_unlisted=None):
     require_workspace()
     apps = {a["app_id"]: a for a in modal_json("app", "list", "--limit", "0", "--json")}
     now = datetime.now(timezone.utc)
@@ -47,6 +48,8 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
     posted = max(0., total - baseline)
     unposted = 0.
     tracked = set()
+    if stopped_unlisted is None:
+        stopped_unlisted = set()
     for name, reserve in reservations.items():
         path = logs / f"{name}.log"
         log = path.read_text() if path.exists() else ""
@@ -67,6 +70,19 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
     if any(app_id not in tracked and app["state"] != "stopped" and app["description"].startswith("rc-b28")
            for app_id, app in apps.items()):
         raise RuntimeError("untracked active B28 app; cannot verify phase spend")
+    for app_id, app in apps.items():
+        if (app_id in tracked or not app["description"].startswith("rc-b28")
+                or phase_start is None or datetime.fromisoformat(app["created_at"]) < phase_start):
+            continue
+        stopped_unlisted.add(app_id)
+        cost = posted_by_app.get(app_id, 0.)
+        if ((app_id in posted_by_app or app_id in confirmed_zero) and app.get("stopped_at")
+                and now - datetime.fromisoformat(app["stopped_at"]) >= BILLING_LAG):
+            continue
+        unposted += max(0., TRAIN_RESERVE_USD - cost)
+    unposted += TRAIN_RESERVE_USD * len(
+        stopped_unlisted - apps.keys() - tracked - posted_by_app.keys() - set(confirmed_zero)
+    )
     return posted, unposted
 
 
@@ -78,7 +94,8 @@ def train_args(step: int, manifest: Path, run_id: str, cache_id: str) -> tuple[s
 
 
 def run(args) -> None:
-    step = terminal_result(args.initial_train_log.read_text())["updates"]
+    initial_log = args.initial_train_log.read_text()
+    step = terminal_result(initial_log)["updates"]
     if step <= 700:
         raise ValueError("the initial continuation did not advance past step 700")
     next_eval = monotonic() + args.first_eval_in
@@ -91,6 +108,9 @@ def run(args) -> None:
         for log in args.logs.glob("b28-contact-*.log")
         if log.stem.split("-")[2] in JOB_RESERVES
     }
+    stopped_unlisted = set(getattr(args, "stopped_unlisted_app", ()))
+    if (initial_app := APP_URL.search(initial_log)) is not None:
+        stopped_unlisted.add(initial_app[1])
 
     def job(name, entry, gpus, reserve, *flags, **kwargs):
         while True:
@@ -109,7 +129,8 @@ def run(args) -> None:
 
     def exposure():
         return phase_exposure(args.billing_start, args.baseline, args.logs, reservations,
-                              getattr(args, "confirmed_zero_charge", ()))
+                              getattr(args, "confirmed_zero_charge", ()), args.phase_start,
+                              stopped_unlisted)
 
     def eval_rollout(name: str, step: int, boundary: int) -> None:
         paired = job(name, "main", 1, ROLLOUT_RESERVE_USD,
@@ -204,16 +225,22 @@ def main() -> None:
     parser.add_argument("--holdout-cache", required=True)
     parser.add_argument("--logs", type=Path, required=True)
     parser.add_argument("--billing-start", required=True)
+    parser.add_argument("--phase-start", type=datetime.fromisoformat, required=True,
+                        help="budget phase start as an ISO timestamp with timezone")
     parser.add_argument("--baseline", type=float, required=True)
     parser.add_argument("--budget", type=float, default=60.)
     parser.add_argument("--resume-published", action="store_true")
     parser.add_argument("--confirmed-zero-charge", action="append", default=[],
                         help="stopped app ID verified to have incurred no charge")
+    parser.add_argument("--stopped-unlisted-app", action="append", default=[],
+                        help="stopped phase app ID from the registry no longer in Modal's recent app list")
     parser.add_argument("--first-eval-in", type=float, default=EVAL_SECONDS)
     parser.add_argument("--initial-best-step", type=int)
     parser.add_argument("--initial-best-loss", type=float)
     parser.add_argument("--cache-ready", type=Path)
     args = parser.parse_args()
+    if args.phase_start.utcoffset() is None:
+        parser.error("--phase-start must include a timezone")
     if not (0 <= args.baseline and 0 < args.budget <= 60
             and args.first_eval_in >= 0):
         parser.error("invalid phase budget, baseline or eval schedule")
