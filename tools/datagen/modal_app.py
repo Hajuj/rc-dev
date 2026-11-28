@@ -25,15 +25,17 @@ from policy.common.config import HF_ORG, HOME_Q, MAX_STEPS
 from tools.datagen.metadata import dataset_card, load_catalog, perception_card, protective_stop_counts
 from tools.eval.modal_engine import ENGINE_DIR, ENGINE_SRC, GPU, REPO_ROOT, EngineProcesses, engine_image, gl_renderer
 from tools.modal_common import HF_SECRET
+from tools.run_meta import app_tags, max_gpus
 
-app = modal.App("rc-datagen", tags={"project": "b20-datagen", "run": os.environ.get("B20_BILLING_RUN", "datagen")})
+app = modal.App("rc-datagen", tags={**app_tags(os.environ.get("B20_BILLING_RUN", "datagen")), "project": "b20-datagen"})
 CAPTURE_CPUS = 4
 CAPTURE_MEMORY_MIB = 8192
 EXPORT_CPUS = 4
 EXPORT_MEMORY_MIB = 8192
 PACK_REVISION = ENGINE_SRC.parents[1] / "PUBLISHED_FROM"
 REQUIRED_PACK = "a4979fcf"
-PERCEPTION_WORKERS = 20
+PERCEPTION_WORKERS = max_gpus(20)  # RC_MODAL_MAX_GPUS overrides (docs/modal-mohamad.md)
+CAPTURE_WORKERS = max_gpus(4)
 PERCEPTION_BATCH = 16
 PERCEPTION_MAX_EPISODES = 8000
 DATA_VOLUME = modal.Volume.from_name("rc-data", create_if_missing=True)
@@ -57,7 +59,7 @@ export_image = (
 
 
 @app.function(image=capture_image, gpu=GPU, cpu=CAPTURE_CPUS, memory=CAPTURE_MEMORY_MIB,
-              volumes={"/out": DATA_VOLUME}, timeout=3600, max_containers=4)
+              volumes={"/out": DATA_VOLUME}, timeout=3600, max_containers=CAPTURE_WORKERS)
 def capture(run: str, start: int, jobs: list[tuple[str, int, str | None]], profile: str, steps: int,
             part_catalog: dict[str, dict], provenance: dict) -> dict:
     return _capture(run, start, [(task, seed, room, profile) for task, seed, room in jobs],

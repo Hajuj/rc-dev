@@ -33,6 +33,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from tools.run_meta import max_gpus
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNS = REPO_ROOT / "runs"
 MAX_MISSING = 0.05  # of the whole gate's expected episodes; more missing = INCONCLUSIVE
@@ -43,7 +45,7 @@ SAFETY_PEAK_LIMITS = {"tcp_force_n": 150.0, "momentum_kg_m_s": 25.0, "power_w": 
 ACT_BUDGET_S = 60.0  # cumulative /act seconds per rep (dashboard Run rules v7; the pack says 90)
 BOOTSTRAP_RESAMPLES = 2000
 LAUNCH_GAP_S = 5.0  # several `modal run`s at once hit Modal's app-create rate limit (15:18 gate)
-GPU_BUDGET = 40  # GPUs at once on the hajuj workspace, shared by every arm the gate launches
+GPU_BUDGET = max_gpus(40)  # GPUs at once in the active workspace, shared by every arm (RC_MODAL_MAX_GPUS overrides)
 RATE_LIMITED = "rate limit exceeded"
 RATE_LIMIT_RETRIES = 3
 RETRY_WAIT_S = 20.0
