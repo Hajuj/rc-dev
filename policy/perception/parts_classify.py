@@ -35,6 +35,8 @@ _NUT_BORE_FRACTION = 0.88
 _HEX_SUPPORT_RANGE = (0.010, 0.020)
 _ROUND_HEX_PENALTY = 0.10
 _IDENTITY_QUAT = (1.0, 0.0, 0.0, 0.0)
+# Fits within this score of the best one count as tied; the tie goes to the fit on the largest foreground mask.
+_MASK_TIE_MARGIN = 0.05
 
 
 @dataclass(frozen=True)
@@ -268,16 +270,24 @@ def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.
     red_minus_blue = bgr[..., 2].astype(np.int16) - bgr[..., 0]
     cool_shadow = ((sat <= _MAX_COOL_SATURATION) & (value >= _MIN_COOL_VALUE)
                    & (red_minus_blue <= _MAX_RED_MINUS_BLUE))
-    best = fallback
     previous = None
+    fits: list[tuple[PartEstimate, int]] = []
     masks = (bright, bright | cool_shadow,
              *(bright | ((sat <= s) & (value >= v)) for s, v in _SHADOW_THRESHOLDS))
     for mask in masks:
         foreground = _foreground(mask.astype(np.uint8), pixel)
         if foreground is None or (previous is not None and np.array_equal(previous, foreground[0])):
             continue
-        best = _fit(foreground, camera, prior, best)
-        if best.confidence >= _STRONG_IOU:
+        fit = _fit(foreground, camera, prior, fallback)
+        if fit.part_id:
+            fits.append((fit, cv2.countNonZero(foreground[0])))
+        if fit.confidence >= _STRONG_IOU:
             break
         previous = foreground[0]
-    return best
+    if not fits:
+        return fallback
+    # A partial mask (a shaded shank lost from the bright-only mask) is easier to match by a smaller or tilted
+    # part, so it can outscore the true part on the fuller mask by a few points. Among near-best fits, trust
+    # the one that explains the most foreground.
+    top = max(fit.confidence for fit, _ in fits)
+    return max((row for row in fits if row[0].confidence >= top - _MASK_TIE_MARGIN), key=lambda row: row[1])[0]
