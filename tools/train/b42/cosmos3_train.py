@@ -34,7 +34,7 @@ def _loader(repo: str, root: Path, training: bool) -> DataLoader:
                       generator=torch.Generator().manual_seed(42))
 
 
-def _policy(weights: Path):
+def _policy(weights: Path, checkpoint: Path | None = None):
     from lerobot.configs import FeatureType, PolicyFeature, PreTrainedConfig
     from lerobot.policies.cosmos3.modeling_cosmos3 import Cosmos3EdgePolicy
     from lerobot.policies.cosmos3.processor_cosmos3 import make_cosmos3_pre_post_processors
@@ -56,7 +56,13 @@ def _policy(weights: Path):
     config.output_features = {"action": PolicyFeature(FeatureType.ACTION, (7,))}
     policy = Cosmos3EdgePolicy.from_pretrained(weights, config=config, local_files_only=True, strict=True)
     pre, _ = make_cosmos3_pre_post_processors(config)
-    return policy, policy.wrap_with_peft(peft_cli_overrides={"r": 16, "lora_alpha": 32}), pre
+    if checkpoint is None:
+        adapter = policy.wrap_with_peft(peft_cli_overrides={"r": 16, "lora_alpha": 32})
+    else:
+        from peft import PeftModel
+
+        adapter = PeftModel.from_pretrained(policy, checkpoint, is_trainable=True, local_files_only=True)
+    return policy, adapter, pre
 
 
 def _record(log, event: str, **values) -> None:

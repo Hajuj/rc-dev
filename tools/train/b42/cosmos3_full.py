@@ -54,18 +54,19 @@ def _write_json(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
-def _fit(rank: int, world: int, repo: str, folder: Path, base: Path, epochs: int, budget_s: int) -> None:
+def _fit(rank: int, world: int, repo: str, folder: Path, base: Path, epochs: int, budget_s: int,
+         data_root: Path | None, checkpoint: Path | None, start_step: int) -> None:
     started = time.monotonic()
     device = torch.device("cuda", rank)
     torch.set_num_threads(2)
-    torch.manual_seed(42 + rank)
-    random.seed(42 + rank)
-    data = folder / "dataset"
+    torch.manual_seed(42 + rank + start_step)
+    random.seed(42 + rank + start_step)
+    data = (data_root or folder) / "dataset"
     output = folder / "checkpoints"
     if rank == 0:
         output.mkdir(exist_ok=False)
     train, sampler = _training_loader(repo, data, rank, world)
-    policy, adapter, pre = _policy(base)
+    policy, adapter, pre = _policy(base, checkpoint)
     model = DistributedDataParallel(adapter, device_ids=[rank], broadcast_buffers=False, find_unused_parameters=True)
     config = policy.config
     params = policy.get_optim_params()
@@ -74,22 +75,22 @@ def _fit(rank: int, world: int, repo: str, folder: Path, base: Path, epochs: int
     grad_params = [p for group in params for p in group["params"]]
     if not grad_params or not any("lora_" in name and p.requires_grad for name, p in adapter.named_parameters()):
         raise RuntimeError("Cosmos3 has no trainable LoRA parameters")
-    target = len(train) * epochs
+    target = start_step + len(train) * epochs
     if rank == 0:
         validation = _loader(repo, data / "validation", training=False)
         log = (output / "loss.jsonl").open("x")
-        _record(log, "start", gpu=torch.cuda.get_device_name(), gpus=world, steps=target,
+        _record(log, "start", gpu=torch.cuda.get_device_name(), gpus=world, steps=target, start_step=start_step,
                 windows=len(train.dataset), trainable=sum(p.numel() for p in grad_params),
                 model_load_s=round(time.monotonic() - started, 2))
         baseline = _evaluate(adapter, pre, validation)
-        _record(log, "validation", step=0, **baseline)
+        _record(log, "validation", step=start_step, **baseline)
         best = baseline["action_loss"]
         saved_at = started
     dist.barrier()
-    step = 0
+    step = start_step
     try:
         for epoch in range(epochs):
-            sampler.set_epoch(epoch)
+            sampler.set_epoch(epoch + start_step)
             model.train()
             for batch in train:
                 step += 1
@@ -111,13 +112,14 @@ def _fit(rank: int, world: int, repo: str, folder: Path, base: Path, epochs: int
                     total, video, action = (metrics / world).tolist()
                     _record(log, "update", step=step, epoch=epoch + 1, loss=total, video_loss=video, action_loss=action,
                             grad_norm=norm.item(), elapsed_s=round(time.monotonic() - started, 2))
-                if step != target and step != FIRST_CHECKPOINT and step % 25:
+                first = step == start_step + FIRST_CHECKPOINT
+                if step != target and not first and step % 25:
                     continue
                 signal = torch.zeros(2, dtype=torch.int32, device=device)
                 if rank == 0:
                     now = time.monotonic()
                     stop = step == target or now - started >= budget_s
-                    save = stop or step == FIRST_CHECKPOINT or now - saved_at >= CHECKPOINT_SECONDS
+                    save = stop or first or now - saved_at >= CHECKPOINT_SECONDS
                     signal[:] = torch.tensor([save, stop], device=device)
                 dist.broadcast(signal, src=0)
                 save, stop = signal.tolist()
@@ -146,10 +148,11 @@ def _fit(rank: int, world: int, repo: str, folder: Path, base: Path, epochs: int
 
 
 def train_rank(rank: int, world: int, uri: str, repo: str, folder: Path, base: Path,
-               epochs: int, budget_s: int) -> None:
+               epochs: int, budget_s: int, data_root: Path | None = None, checkpoint: Path | None = None,
+               start_step: int = 0) -> None:
     torch.cuda.set_device(rank)
     dist.init_process_group("nccl", init_method=uri, rank=rank, world_size=world, timeout=timedelta(minutes=10))
     try:
-        _fit(rank, world, repo, folder, base, epochs, budget_s)
+        _fit(rank, world, repo, folder, base, epochs, budget_s, data_root, checkpoint, start_step)
     finally:
         dist.destroy_process_group()
