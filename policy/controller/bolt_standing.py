@@ -142,12 +142,12 @@ def plan_standing_grasp(
         r = tcp_rotation(yaw) @ _pitch_y(pitch)
         if grip_pt is not None:
             tcp_pos = grip_pt - r[:, 2] * params.pad_center_below_tcp_m
-            min_z = (TABLE_Z_M + STANDING_TABLE_CLEAR_M
-                     + params.fingertip_below_tcp_m * max(0.0, -r[2, 2])
-                     + params.pad_half_width_m * abs(r[2, 0]))
-            tcp_pos[2] = max(tcp_pos[2], min_z)
         else:
             tcp_pos = grasp_candidate(part, kit, params).position.copy()
+        min_z = (TABLE_Z_M + STANDING_TABLE_CLEAR_M
+                 + params.fingertip_below_tcp_m * max(0.0, -r[2, 2])
+                 + params.pad_half_width_m * abs(r[2, 0]))
+        tcp_pos[2] = max(tcp_pos[2], min_z)
         above = np.array([tcp_pos[0], tcp_pos[1], tcp_pos[2] + STANDING_PREGRASP_LIFT_M])
         carry = np.array([tcp_pos[0], tcp_pos[1], max(carry_z, above[2])])
         approach_ok: list[np.ndarray] | None = None
