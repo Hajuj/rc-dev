@@ -318,6 +318,80 @@ def test_fixture_recovery_retries_after_wrist_move(
     assert policy.episode.scene.fixture == detected_fixture
 
 
+def test_survey_path_respects_motion_limits_and_eases_to_rest(policy: TeamPolicy) -> None:
+    import numpy as np
+
+    from policy.common.config import CONTROL_HZ, ELBOW_INDEX
+    from policy.config import DEFAULT_PARAMS
+    from policy.entry import EpisodeContext
+    from policy.entry_config import FIXTURE_LOOK_HEIGHT_M
+    from policy.safety import FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD
+
+    ep = EpisodeContext("safe-look")
+    policy.state.begin_step(ep.episode_id, 0)
+    q = policy.state.target.copy()
+    assert policy._queue_look(ep, (0.58, 0.04), FIXTURE_LOOK_HEIGHT_M)
+    steps = []
+    for action in ep.look_actions:
+        delta = np.array(action["values"])
+        next_q = q + delta
+        assert np.max(np.abs(delta)) <= DEFAULT_PARAMS.max_joint_step_rad
+        assert (np.linalg.norm(policy.kin.flange_position(next_q) - policy.kin.flange_position(q))
+                * CONTROL_HZ <= FLANGE_SPEED_PLAN_MPS)
+        for index, (lo, hi) in ((0, J1_RANGE), (ELBOW_INDEX, J3_RANGE)):
+            assert lo + SAFETY_JOINT_MARGIN_RAD <= next_q[index] <= hi - SAFETY_JOINT_MARGIN_RAD
+        assert policy.kin.safety_box_margin(next_q) >= SAFETY_BOX_MARGIN_M
+        steps.append(float(np.max(np.abs(delta))))
+        q = next_q
+    assert 0 < steps[0] < max(steps) / 10
+    assert 0 < steps[-1] < steps[-2] < max(steps)
+
+
+@pytest.mark.parametrize("limit", ["joint", "box"])
+def test_survey_rejects_unsafe_path_without_queueing(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, limit: str,
+) -> None:
+    from types import SimpleNamespace
+
+    from policy.common.config import ELBOW_INDEX
+    from policy.entry import EpisodeContext
+    from policy.entry_config import FIXTURE_LOOK_HEIGHT_M
+    from policy.safety import J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD
+
+    ep = EpisodeContext("unsafe-look")
+    policy.state.begin_step(ep.episode_id, 0)
+    start = policy.state.target.copy()
+    end = start.copy()
+    end[0] += 0.1
+    if limit == "joint":
+        end[ELBOW_INDEX] = J3_RANGE[1] - SAFETY_JOINT_MARGIN_RAD / 2
+    else:
+        box_margin = policy.kin.safety_box_margin
+        monkeypatch.setattr(policy.kin, "safety_box_margin",
+                            lambda q: 0.0 if start[0] + 0.04 < q[0] < start[0] + 0.06
+                            else max(box_margin(q), SAFETY_BOX_MARGIN_M))
+    monkeypatch.setattr(policy.kin, "look_pose", lambda *_: SimpleNamespace(ok=True, q=end))
+    assert not policy._queue_look(ep, (0.58, 0.04), FIXTURE_LOOK_HEIGHT_M)
+    assert not ep.look_actions
+
+
+def test_survey_rejects_low_gripper_even_when_arm_clears_table(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.entry import EpisodeContext
+    from policy.entry_config import PART_LOOK_HEIGHT_M
+    from policy.kinematics import CLEARANCE_MARGIN_M
+
+    ep = EpisodeContext("low-gripper")
+    policy.state.begin_step(ep.episode_id, 0)
+    xy = (0.58, 0.04)
+    low = policy.kin.look_pose(xy, PART_LOOK_HEIGHT_M, policy.state.target)
+    assert low.ok and policy.kin.table_clearance(low.q)[0] >= CLEARANCE_MARGIN_M
+    monkeypatch.setattr(policy.kin, "look_pose", lambda *_: low)
+    assert not policy._queue_look(ep, xy, PART_LOOK_HEIGHT_M)
+    assert not ep.look_actions
+
+
 def test_step0_latency_and_steady_p95(policy: TeamPolicy) -> None:
     policy.call_s.clear()
     policy.first_call_s.clear()

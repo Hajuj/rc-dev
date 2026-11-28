@@ -17,7 +17,9 @@ from typing import Any, Mapping
 
 from rc_sdk.policy import Policy
 
-from policy.common.config import CONTROL_HZ, HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M
+from policy.common.config import (
+    CONTROL_HZ, ELBOW_INDEX, HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M,
+)
 from policy.common.types import PartEstimate, SceneEstimate, TaskSpec
 from policy.config import DEFAULT_PARAMS, load_params
 from policy.entry_config import (
@@ -296,18 +298,65 @@ class TeamPolicy(Policy):
             self._queue_look(ep, xy + offset, FIXTURE_LOOK_HEIGHT_M)
 
     def _queue_look(self, ep: EpisodeContext, xy: Any, height: float) -> bool:
-        from policy.controller.motion import joint_move
-        from policy.kinematics import CLEARANCE_MARGIN_M
-        from policy.safety import joint_delta
+        import mujoco
+        import numpy as np
 
-        previous = self.state.target
-        look = self.kin.look_pose(xy, height, previous)
+        from policy.common.kit import KIT
+        from policy.controller.motion import joint_move, limit_flange_speed
+        from policy.kinematics import CLEARANCE_MARGIN_M, GEOM_BOX
+        from policy.perception.config import FIXTURE_TOP_ABOVE_TABLE_M
+        from policy.safety import (
+            FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD, joint_delta,
+        )
+
+        start = self.state.target
+        # The camera sits above the fingertips: a low camera pose can strike the fixture or loose parts.
+        look = self.kin.look_pose(xy, max(height, FIXTURE_LOOK_HEIGHT_M), start)
         if not look.ok:
             return False
+
+        travel = look.q - start
+        if not np.any(travel):
+            return False
+        max_step = min(LOOK_JOINT_STEP_RAD, self.controller_params.max_joint_step_rad,
+                       DEFAULT_PARAMS.max_joint_step_rad)
+        # A quintic time law starts and ends at zero speed and acceleration.
+        # Its peak slope is 15/8; increase the duration uniformly if the flange cap binds.
+        steps = max(2, len(joint_move(start, look.q, max_step * 8 / 15)))
+        while steps <= MAX_STEPS:
+            fractions = np.linspace(0.0, 1.0, steps + 1)[1:]
+            path = [start + travel * (t**3 * (10 + t * (-15 + 6 * t))) for t in fractions]
+            limited = limit_flange_speed(self.kin, start, path, FLANGE_SPEED_PLAN_MPS / 2)
+            if len(limited) == steps:
+                break
+            steps = len(limited)
+        else:
+            return False
+
+        margin = SAFETY_JOINT_MARGIN_RAD
+        previous = start
         actions = []
-        for q in joint_move(previous, look.q, LOOK_JOINT_STEP_RAD):
+        model, data = self.kin.model, self.kin.data
+        pads = [g for g in range(model.ngeom) if model.geom_contype[g]
+                and model.geom_type[g] == GEOM_BOX and model.geom(g).name.startswith("gripper/")]
+        obstacle_height = max(FIXTURE_TOP_ABOVE_TABLE_M, max((p.length + p.height) / 1000 for p in KIT.values()))
+        pad_floor = TABLE_Z_M + obstacle_height + SAFETY_BOX_MARGIN_M
+        for q in limited:
+            if (not np.isfinite(q).all() or np.any(np.abs(q) > JOINT_LIMIT_RAD)
+                    or not J1_RANGE[0] + margin <= q[0] <= J1_RANGE[1] - margin
+                    or not J3_RANGE[0] + margin <= q[ELBOW_INDEX] <= J3_RANGE[1] - margin
+                    or not self.kin.safety_box_margin(q) >= SAFETY_BOX_MARGIN_M):
+                return False
             clearance, _ = self.kin.table_clearance(q)
             if not math.isfinite(clearance) or clearance < CLEARANCE_MARGIN_M:
+                return False
+            # The controller's table clearance intentionally excludes the fingertips.
+            for pad in pads:
+                z_radius = np.abs(data.geom_xmat[pad].reshape(3, 3)[2]) @ model.geom_size[pad]
+                if data.geom_xpos[pad, 2] - z_radius < pad_floor:
+                    return False
+            mujoco.mj_fwdPosition(model, data)
+            if data.ncon:
                 return False
             delta = q - previous
             if max(self.kin.step_speeds(q, delta, 1 / CONTROL_HZ)) > MAX_TCP_SPEED_MPS:
