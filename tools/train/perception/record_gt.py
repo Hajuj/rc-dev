@@ -6,6 +6,7 @@ import base64
 import itertools
 import json
 import math
+import os
 import re
 import tempfile
 import time
@@ -21,7 +22,6 @@ from policy.safety import joint_delta, validate_action
 from tools.train.perception.eval_fixture import REPO_ROOT, ROOMS, body_pose, parse_seeds, post
 
 CAMERAS = ("wrist", "left", "right")
-PUBLIC_TASKS = REPO_ROOT / "pack/engine/rc_engine/assets/tasks"
 TARGET_TOLERANCE_RAD = 1e-12
 LOOK_STEP_RAD = 0.01
 LOOK_STEPS = 8
@@ -235,7 +235,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        tasks = load_tasks(PUBLIC_TASKS)
+        pack = Path(os.environ.get("RC_PACK_DIR", REPO_ROOT / "pack"))
+        tasks = load_tasks(pack / "engine/rc_engine/assets/tasks")
         for pack in args.task_packs:
             extra = load_tasks(pack)
             if extra.keys() & tasks.keys():

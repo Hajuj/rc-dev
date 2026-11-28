@@ -163,3 +163,16 @@ def test_sweep_deduplicates_selections_in_first_seen_order(tmp_path, monkeypatch
     ]) == 0
     assert pending == [(task, seed, room)
                        for task in task_ids for seed in (3, 1, 2) for room in ("office", "workshop")]
+
+
+def test_sweep_loads_public_tasks_from_rc_pack_dir(tmp_path, monkeypatch):
+    pack = tmp_path / "venue"
+    task_dir = pack / "engine/rc_engine/assets/tasks"
+    task_dir.mkdir(parents=True)
+    (task_dir / "custom.json").write_text(json.dumps({
+        "task_id": "custom", "kind": "tabletop", "visibility": "public",
+    }))
+    monkeypatch.setenv("RC_PACK_DIR", str(pack))
+    pending = fake_sweep(monkeypatch, ["custom"])
+    assert record_gt.main(["--out", str(tmp_path / "out"), "--rooms", "seed"]) == 0
+    assert pending == [("custom", 0, None)]
