@@ -171,7 +171,7 @@ class CaptureWorker:
 
 
 @app.local_entrypoint()
-def capture_all(smoke: bool = False, backend: str = "gpu") -> None:
+def capture_all(smoke: bool = False) -> None:
     pack = (ENGINE_SRC.parents[1] / "PUBLISHED_FROM").read_text().strip()
     if not pack.startswith("a4979fcf"):
         raise SystemExit(f"needs the a4979fcf pack, got {pack}")
@@ -181,7 +181,7 @@ def capture_all(smoke: bool = False, backend: str = "gpu") -> None:
     counts: dict[str, int] = {}
     for j in jobs:
         counts[j["split"]] = counts.get(j["split"], 0) + 1
-    print(f"capturing {len(jobs)} episodes {counts} from pack {pack} on {backend}", flush=True)
+    print(f"capturing {len(jobs)} episodes {counts} from pack {pack} on gpu", flush=True)
     started = time.perf_counter()
     worker = CaptureWorker().run_batch
     failed, done = [], 0
