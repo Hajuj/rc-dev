@@ -1,5 +1,5 @@
 {
- "at": "Sat 16:33",
+ "at": "Sat 17:19",
  "suite_version": 1,
  "banked": {
   "name": "banked-starter",
@@ -7,31 +7,22 @@
   "weights_repo": "JobSeekers/rc-policy-weights",
   "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab"
  },
- "candidate": "main-teampolicy",
- "sha": "1368757644d39387dd0f64f459c3d824b63afb4c",
+ "candidate": "cand-1715",
+ "sha": "806baca27aec07360b1f5698856c8a09af77e0a0",
  "weights_repo": "JobSeekers/rc-policy-weights",
  "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab",
- "ranked_points": 0.0,
+ "ranked_points": 14.91495,
  "banked_points": 0.0,
  "ci": {
   "n": 170,
   "tasks": 31,
-  "delta": 0.0,
-  "lo": 0.0,
-  "hi": 0.0
+  "delta": 15.659947058823528,
+  "lo": 8.686410714285714,
+  "hi": 23.647942196531794
  },
  "on_origin": [
-  "origin/arch/goal-reader",
-  "origin/devin/b10-washer",
-  "origin/devin/b15-refine",
-  "origin/devin/b18-goal-diff-eval",
-  "origin/devin/b24-followup",
-  "origin/devin/b24-safe-survey",
-  "origin/devin/b28-flux-bench",
-  "origin/devin/b32-tune",
-  "origin/devin/memory-probe",
-  "origin/main"
+  "origin/arena/cand-1715"
  ],
- "action": "keep",
- "reason": "main-teampolicy not better than banked beyond seed noise (\u0394 +0.00, CI [+0.00, +0.00])"
+ "action": "submit",
+ "reason": "beats banked beyond seed noise, gate PASS"
 }
