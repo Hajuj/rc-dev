@@ -23,8 +23,8 @@ if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_
 from policy.common.config import ELBOW_INDEX, HOME_Q, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
 from policy.kinematics import Kinematics  # noqa: E402
 from policy.learned.act_config import CONFIG_FILE, SUBDIR, VIEWS, WEIGHTS_FILE, ActConfig, ActRuntime  # noqa: E402
-from policy.learned.act_governor import govern, safety_margin  # noqa: E402
-from policy.learned.act_policy import ActPolicy  # noqa: E402
+from policy.learned.act_governor import govern, safety_margin, tracking_gap, unwind  # noqa: E402
+from policy.learned.act_policy import ActPolicy, blend_plans  # noqa: E402
 from policy.safety import J1_RANGE, J3_RANGE, validate_action  # noqa: E402
 
 SAMPLE_DIR = ROOT / "scripts" / "sample_obs"
@@ -37,11 +37,16 @@ def _jpeg(name: str) -> str:
     return base64.b64encode((SAMPLE_DIR / f"{name}.jpg").read_bytes()).decode()
 
 
-def sample_obs(step: int = 0, episode_id: str = "ep-0") -> dict:
+def sample_obs(step: int = 0, episode_id: str = "ep-0", joint_pos=HOME_Q) -> dict:
     return {"schema_version": 3, "episode_id": episode_id, "step": step, "task_id": "bolt_to_tray",
             "instruction": "Move the bolt to the tray.",
             "images": {v: _jpeg(v) for v in VIEWS}, "goal": {v: _jpeg(f"goal-{v}") for v in VIEWS},
-            "proprio": {"joint_pos": list(HOME_Q), "joint_vel": [0.0] * 6, "gripper": 0.9968}}
+            "proprio": {"joint_pos": [float(v) for v in joint_pos], "joint_vel": [0.0] * 6, "gripper": 0.9968}}
+
+
+def target_after(start, action: dict) -> np.ndarray:
+    """The joint target once `action` has been applied from `start` (an arm that follows its target exactly)."""
+    return np.asarray(start, dtype=float) + sum(np.array(values) for values, _ in validate_action(action))
 
 
 def assert_well_formed(action: dict) -> None:
@@ -122,14 +127,14 @@ def test_returns_a_governed_chunk(policy: ActPolicy) -> None:
         assert travel <= policy.runtime.flange_step_m + 1e-6
         assert safety_margin(policy.kin, nxt, policy.runtime) >= -EPS
         q = nxt
-    policy.act(sample_obs(step=16))             # the tracker advanced by exactly the returned increments
+    policy.act(sample_obs(16, joint_pos=q))     # the tracker advanced by exactly the returned increments
     assert np.allclose(policy.state.target, q, atol=1e-12)
 
 
 def test_repeated_step_is_identical_and_new_episode_resets(policy: ActPolicy) -> None:
     first = policy.act(sample_obs(0, "ep-a"))
     assert policy.act(sample_obs(0, "ep-a")) == first
-    policy.act(sample_obs(16, "ep-a"))
+    policy.act(sample_obs(16, "ep-a", target_after(HOME_Q, first)))
     assert not np.allclose(policy.state.target, HOME_Q)
     again = policy.act(sample_obs(0, "ep-b"))
     assert_well_formed(again)
@@ -179,6 +184,70 @@ def test_non_finite_network_output_holds(policy: ActPolicy) -> None:
     assert is_hold(action)
 
 
+def test_blend_plans_weights_newer_chunks_and_respects_coverage() -> None:
+    old = (0, np.full((8, 6), 1.0), np.full(8, 1.0))        # covers steps 0..7
+    new = (4, np.full((8, 6), 3.0), np.full(8, 0.0))        # covers steps 4..11
+    targets, grippers = blend_plans([old, new], step=4, count=6, decay=0.5)
+    assert np.allclose(targets[:4], (3.0 + 0.5 * 1.0) / 1.5) and np.allclose(grippers[:4], 0.5 / 1.5)
+    assert np.allclose(targets[4:], 3.0) and np.allclose(grippers[4:], 0.0)     # the old chunk has run out
+    alone, _ = blend_plans([new], step=4, count=3, decay=0.5)
+    assert np.allclose(alone, 3.0)
+
+
+def test_ensembling_keeps_the_contract(weights: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    monkeypatch.setenv("RC_WEIGHTS_DIR", str(weights))
+    p = ActPolicy()
+    p.load()
+    p.runtime = replace(p.runtime, execute_steps=4, ensemble_chunks=4)
+    q = np.array(HOME_Q)
+    for step in range(0, 24, 4):
+        action = p.act(sample_obs(step, "ens", q))
+        assert_well_formed(action)
+        assert len(validate_action(action)) == 4
+        q = target_after(q, action)
+    assert len(p.plans) == 4
+    p.act(sample_obs(0, "ens-next"))
+    assert len(p.plans) == 1                                # a new episode starts with no old chunks
+
+
+def test_blocked_arm_backs_off_instead_of_pressing(policy: ActPolicy) -> None:
+    """Measured joints far behind the commanded target (the arm is pressing on something): the reply walks the
+    target back towards the measured pose, and the following queries are slow."""
+    first = policy.act(sample_obs(0, "blocked"))
+    policy.act(sample_obs(16, "blocked", target_after(HOME_Q, first)))
+    # Put the commanded target well ahead of where the joints will read (HOME), as if the arm had been stopped.
+    policy.state.tracker.target = np.array(HOME_Q) + np.array([0.15, 0.0, 0.0, 0.0, 0.0, 0.0])
+    policy.state._pending = []  # noqa: SLF001
+    target = policy.state.target.copy()
+    before = np.linalg.norm(policy.kin.tcp(target).position - policy.kin.tcp(HOME_Q).position)
+    assert before > policy.runtime.blocked_gap_m + 0.02
+    action = policy.act(sample_obs(32, "blocked"))      # joint_pos still reads HOME
+    assert_well_formed(action)
+    q = target.copy()
+    for values, gripper in validate_action(action):
+        q = q + np.array(values)
+        assert gripper == policy.state.gripper
+    after = np.linalg.norm(policy.kin.tcp(q).position - policy.kin.tcp(HOME_Q).position)
+    assert after < before - 0.01
+    assert policy.slow_queries == policy.runtime.blocked_slow_queries
+
+
+def test_tracking_gap_and_unwind(kin: Kinematics) -> None:
+    runtime = ActRuntime()
+    home = np.array(HOME_Q)
+    ahead = home + np.array([0.15, 0.0, 0.0, 0.0, 0.0, 0.0])
+    gap = np.linalg.norm(kin.tcp(ahead).position - kin.tcp(home).position)
+    assert tracking_gap(kin, ahead, home, (0.0,) * 6, runtime) == pytest.approx(gap)
+    moving = (0.02, 0.0, 0.0, 0.0, 0.0, 0.0)            # a target that is still moving is allowed to lead
+    assert tracking_gap(kin, ahead, home, moving, runtime) < gap
+    steps = unwind(kin, ahead, home, 8, runtime)
+    end = ahead + sum(steps)
+    assert np.linalg.norm(kin.tcp(end).position - kin.tcp(home).position) < 2 * runtime.release_gap_m
+    assert all(np.allclose(s, 0) for s in unwind(kin, home, home, 4, runtime))
+
+
 # ------------------------------------------------------------------------- governor
 
 @pytest.fixture(scope="module")
@@ -186,15 +255,19 @@ def kin() -> Kinematics:
     return Kinematics()
 
 
-def _replay(kin: Kinematics, start, steps, runtime: ActRuntime) -> np.ndarray:
-    """Apply governed steps; assert each respects the speed limit and never worsens a violated limit."""
+def _replay(kin: Kinematics, start, steps, runtime: ActRuntime, previous=None) -> np.ndarray:
+    """Apply governed steps; assert each respects the speed and acceleration limits."""
     q = np.asarray(start, dtype=float).copy()
+    last = np.zeros(3) if previous is None else kin.flange_position(q) - kin.flange_position(q - np.array(previous))
     for values, gripper in steps:
         assert len(values) == 6 and all(abs(v) <= MAX_JOINT_STEP_RAD + EPS for v in values)
         assert 0.0 <= gripper <= 1.0
         nxt = q + np.array(values)
-        assert np.linalg.norm(kin.flange_position(nxt) - kin.flange_position(q)) <= runtime.flange_step_m + 1e-6
-        q = nxt
+        move = kin.flange_position(nxt) - kin.flange_position(q)
+        assert np.linalg.norm(move) <= runtime.flange_step_m + 1e-6
+        if any(v != 0.0 for v in values):       # a hold (limit reached) may stop the flange at once
+            assert np.linalg.norm(move - last) <= runtime.flange_accel_step_m * 1.1 + 1e-6
+        q, last = nxt, move
     return q
 
 
@@ -207,6 +280,23 @@ def test_governor_limits_flange_speed(kin: Kinematics) -> None:
     assert len(steps) == 16
     end = _replay(kin, HOME_Q, steps, runtime)
     assert not np.allclose(end, HOME_Q)         # scaled down, not stopped
+
+
+def test_governor_limits_flange_acceleration(kin: Kinematics) -> None:
+    runtime = ActRuntime()
+    forward = [0.02, -0.02, 0.02, 0.0, 0.0, 0.0]
+    chunk = [forward] * 6 + [[-v for v in forward]] * 10      # full speed one way, then straight back
+    steps = govern(kin, HOME_Q, chunk, [1.0] * 16, runtime)
+    _replay(kin, HOME_Q, steps, runtime)
+    first = np.linalg.norm(kin.flange_position(np.array(HOME_Q) + steps[0][0]) - kin.flange_position(HOME_Q))
+    assert first <= runtime.flange_accel_step_m * 1.1          # starts from rest gently
+    assert steps[6][0][0] > 0 > steps[-1][0][0]                # still decelerating at the reversal, reversed later
+    # The step before the chunk counts: continuing at speed is allowed, reversing at once is not.
+    moving = steps[5][0]
+    q = np.array(HOME_Q) + sum(np.array(v) for v, _ in steps[:6])
+    reverse = govern(kin, q, [[-v for v in forward]] * 4, [1.0] * 4, runtime, previous=moving)
+    _replay(kin, q, reverse, runtime, previous=moving)
+    assert reverse[0][0][0] > 0
 
 
 def test_governor_leaves_slow_steps_untouched(kin: Kinematics) -> None:

@@ -33,7 +33,7 @@ _catalog: Any = None
 _policy: Any = None
 
 
-def _init_worker(packs_dir: str) -> None:
+def _init_worker(packs_dir: str, runtime: dict | None = None) -> None:
     global _catalog, _policy
     tasks = importlib.import_module("rc_engine.tasks")  # dev-only: pack/engine on PYTHONPATH
     importlib.import_module("rc_engine.packs").load_packs(packs_dir, tasks_catalog := tasks.builtin_catalog())
@@ -42,6 +42,12 @@ def _init_worker(packs_dir: str) -> None:
 
     _policy = ActPolicy()
     _policy.load()
+    if runtime:     # try runtime tunables without rewriting config.json
+        from dataclasses import asdict
+
+        from policy.learned.act_config import ActRuntime
+
+        _policy.runtime = ActRuntime.from_json({**asdict(_policy.runtime), **runtime})
 
 
 def rollout(job: tuple[str, int, str, int]) -> dict:
@@ -52,6 +58,14 @@ def rollout(job: tuple[str, int, str, int]) -> dict:
     schema = importlib.import_module("rc_engine.schema")
     env = _catalog.make(task)
     started = time.perf_counter()
+    flange_peak, check_box = [0.0], env._check_box  # noqa: SLF001
+
+    def watch_speed(data: Any) -> None:
+        """The flange speed at every physics substep (what the protective stop checks), then the engine's check."""
+        flange_peak[0] = max(flange_peak[0], env._box.speed(data))  # noqa: SLF001
+        check_box(data)
+
+    env._check_box = watch_speed  # noqa: SLF001
     try:
         raw = env.reset(seed=seed, options={"profile": profile} if profile != "public" else None)
         goal = env.task.goals[0]
@@ -97,6 +111,7 @@ def rollout(job: tuple[str, int, str, int]) -> dict:
             "goal_dist_end_m": round(trace["goal_dist"][-1], 3) if trace["goal_dist"] else None,
             "part_moved_m": round(float(np.linalg.norm(env.part_pose(goal.part)[0] - start_pos)), 3),
             "tcp_force_peak_n": round(float(peaks.get("tcp_force_n", 0.0)), 0),
+            "flange_peak_mps": round(flange_peak[0], 3),
             "act_s": round(act_s, 1), "seconds": round(time.perf_counter() - started, 1),
             # every TRACE_EVERY-th step: (step, TCP-part xy, TCP height above the part, close command, part lift)
             "trace": [(i + 1, round(trace["reach_xy"][i], 3), round(trace["tcp_height"][i], 3),
@@ -131,20 +146,22 @@ def main() -> int:
     ap.add_argument("--holdout", action="store_true", help="also load tools/eval/tasks_holdout")
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--trace", action="store_true", help="print each repetition's coarse trace")
+    ap.add_argument("--runtime", default="", help='ActRuntime overrides as JSON, e.g. {"execute_steps": 4}')
     args = ap.parse_args()
     lo, _, hi = args.seeds.partition("-")
     jobs = [(task, seed, args.profile, args.max_steps)
             for task in args.tasks.split(",") for seed in range(int(lo), int(hi or lo) + 1)]
     with tempfile.TemporaryDirectory(prefix="rc-packs-") as packs_dir:
         build_task_packs(packs_dir, with_tasks=True, with_holdout=args.holdout)
-        with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker, initargs=(packs_dir,)) as pool:
+        with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker,
+                                 initargs=(packs_dir, json.loads(args.runtime) if args.runtime else None)) as pool:
             rows = list(pool.map(rollout, jobs, chunksize=1))
     for row in rows:
         print(f"{row['task']} seed {row['seed']}: {stage(row)} | steps {row['steps']}, pts {row['points']}, "
               f"min TCP-part xy {row['min_reach_xy_m']} m, first close at step {row['first_close_step']} "
               f"({row['reach_xy_at_first_close_m']} m off), max lift {row['max_lift_m']} m, goal dist "
               f"{row['goal_dist_start_m']} -> min {row['goal_dist_min_m']} -> end {row['goal_dist_end_m']} m, "
-              f"force peak {row['tcp_force_peak_n']:.0f} N")
+              f"force peak {row['tcp_force_peak_n']:.0f} N, flange peak {row['flange_peak_mps']:.2f} m/s")
         if args.trace:
             print("   step:xy/height/close/lift  " + "  ".join(
                 f"{step}:{xy:.2f}/{height:.2f}/{close}/{lift:.2f}" for step, xy, height, close, lift in row["trace"]))

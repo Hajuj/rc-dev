@@ -47,15 +47,29 @@ class ActConfig:
 class ActRuntime:
     """Runtime tunables (`config.json` key "runtime" overrides any of them)."""
 
-    execute_steps: int = 8          # actions returned per query (<= 16); the rest of the chunk is discarded
+    execute_steps: int = 8          # actions returned per query (<= 16); the rest of the chunk is kept for blending
+    # Temporal ensembling: blend the newest chunk with up to this many earlier ones where they overlap (1 = off).
+    ensemble_chunks: int = 1
+    ensemble_decay: float = 0.5     # weight of each older chunk relative to the next newer one
     gripper_open: float = 1.0
     # Governor: the flange may move this far per 50 ms step (0.45 m/s; the protective stop is at 0.6 m/s).
     flange_step_m: float = 0.0225
+    # ... and its per-step displacement may change by at most this much from one step to the next: the engine's
+    # servo feeds the commanded velocity forward, so a sudden change of direction overshoots past 0.6 m/s.
+    flange_accel_step_m: float = 0.012
     box_margin_m: float = 0.02
     joint_margin_rad: float = 0.035
     # Lowest TCP (palm frame) height above the tabletop: the finger pads are about 0.095 m below it and the
     # expert never goes under 0.105 m, so anything lower is the gripper pressing on the table.
     min_tcp_height_m: float = 0.10
+    # Anti-windup. A blocked arm (pressing on the fixture or the table) lets the commanded target run away from
+    # the measured joints; when the contact slips the arm snaps after it, past 0.6 m/s. The expert's own contacts
+    # leave up to 37 mm between the two TCPs, and free motion lags by about 1.4-1.8 commanded steps.
+    blocked_gap_m: float = 0.045        # gap beyond the motion lag that counts as blocked
+    lag_steps: float = 1.8
+    release_gap_m: float = 0.01         # a blocked chunk walks the target back to this far from the measured pose
+    blocked_slow_queries: int = 4       # ... and the next queries move at most blocked_flange_step_m per step
+    blocked_flange_step_m: float = 0.006
     # The expert's gripper commands are 0 or 1; a hesitant 0.5 would half-close on a part.
     gripper_threshold: float = 0.5
 
