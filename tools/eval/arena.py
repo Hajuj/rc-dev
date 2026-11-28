@@ -3,9 +3,9 @@
     python -m tools.eval.arena list                      # registered candidates and their state on the current suite
     python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--merge-main]
     MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 10] [--image v13-learned]
-    python -m tools.eval.arena gate NAME [--skip-tests]  # pytest + prepare_submission (selftest) + ee probe + safety
+    python -m tools.eval.arena gate NAME [--skip-tests] [--image IMAGE]  # pytest + selftest + ee probe + safety
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
-    python -m tools.eval.arena select                    # best gated candidate vs banked, CI, handoff (auto after gate PASS)
+    python -m tools.eval.arena select [--image IMAGE]  # best gated candidate vs banked (auto after gate PASS)
     python -m tools.eval.arena official NAME --score S --id ID   # record an official result; may re-bank
     python -m tools.eval.arena cycle [--gpus 10]         # eval every new registration, then board
 
@@ -564,11 +564,11 @@ def check_renderer(payload: dict[str, Any], run: Path) -> None:
 
 # ---------------------------------------------------------------- gate
 
-def gate(cand: Candidate, skip_tests: bool = False) -> dict[str, Any]:
+def gate(cand: Candidate, skip_tests: bool = False, image: str = "scripted") -> dict[str, Any]:
     """Pass/fail checks required for submission. Writes the verdict into the selected result."""
-    result = load_result(cand)
+    result = load_result(cand, image)
     if result is None:
-        raise SystemExit(f"[arena] {cand.name}: evaluate it on suite v{SUITE['version']} first")
+        raise SystemExit(f"[arena] {cand.name}: evaluate it on suite v{SUITE['version']} with --image {image} first")
     sha = full_sha(cand)
     checks: dict[str, dict[str, Any]] = {}
     tree = worktree(sha)
@@ -849,14 +849,14 @@ def proxy_gap_lines() -> list[str]:
     return rows if len(rows) > 2 else ["No official results recorded yet (`python -m tools.eval.arena official`)."]
 
 
-def select() -> dict[str, Any]:
+def select(image: str = "scripted") -> dict[str, Any]:
     """Best gated candidate on this suite vs the banked best -> arena/NEXT_SUBMISSION.json. Run after every gate PASS
     and hourly; Devin submits from it once the commit is on origin/main and the rolling 60-min cooldown is over."""
     banked = load_banked()
     base_rows = keyed(banked["episodes"]) if banked and banked.get("suite_version") == SUITE["version"] else {}
     pool = []
     for cand in candidates():
-        res = load_result(cand)
+        res = load_result(cand, image)
         if res and res.get("complete") and (res.get("gate") or {}).get("verdict") == "PASS":
             pool.append((res["metrics"]["ranked"]["mean_points"], cand, res))
     decision: dict[str, Any] = {"at": time.strftime("%a %H:%M"), "suite_version": SUITE["version"],
@@ -987,8 +987,10 @@ def main(argv: list[str] | None = None) -> int:
     gt = sub.add_parser("gate")
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
+    gt.add_argument("--image", choices=("scripted", "v13-learned"), default="scripted")
     sub.add_parser("board")
-    sub.add_parser("select")
+    sel = sub.add_parser("select")
+    sel.add_argument("--image", choices=("scripted", "v13-learned"), default="scripted")
     of = sub.add_parser("official")
     of.add_argument("name")
     of.add_argument("--score", type=float, required=True)
@@ -1011,14 +1013,14 @@ def main(argv: list[str] | None = None) -> int:
             evaluate(cand, args.gpus, image=args.image)
         board()
     elif args.cmd == "gate":
-        verdict = gate(by_name(args.name), skip_tests=args.skip_tests)["verdict"]
+        verdict = gate(by_name(args.name), skip_tests=args.skip_tests, image=args.image)["verdict"]
         board()
         if verdict == "PASS":  # the cooldown is a rolling 60 min, so a gated winner is handed off at once
-            select()
+            select(image=args.image)
     elif args.cmd == "board":
         print(board())
     elif args.cmd == "select":
-        select()
+        select(image=args.image)
     elif args.cmd == "official":
         record_official(by_name(args.name), args.score, args.id, args.public)
         board()

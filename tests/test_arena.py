@@ -1,6 +1,7 @@
 """Arena helpers (tools/eval/arena.py): candidate files, points, splits, paired bootstrap. No Modal, no engine."""
 from __future__ import annotations
 
+import json
 import math
 
 import pytest
@@ -72,6 +73,40 @@ def test_result_modes_preserve_independent_gate_and_official_metadata(tmp_path, 
     arena.save_result(cand, refresh)
     assert arena.load_result(cand, "scripted") == {**refresh, **official}
     assert arena.load_result(cand, "v13-learned") == learned
+
+
+@pytest.mark.parametrize(("flags", "image", "other_image"),
+                         [([], "scripted", "v13-learned"), (["--image", "v13-learned"], "v13-learned", "scripted")])
+def test_gate_and_select_use_requested_result(tmp_path, monkeypatch, flags, image, other_image):
+    monkeypatch.setattr(arena, "RESULTS", tmp_path)
+    next_submission = tmp_path / "next.json"
+    monkeypatch.setattr(arena, "NEXT", next_submission)
+    cand = arena.Candidate("candidate", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")
+    base = {"sha": cand.sha, "revision": cand.revision, "suite_version": arena.SUITE["version"], "complete": True}
+    for mode, score in [(image, 5.0), (other_image, 10.0)]:
+        arena.save_result(cand, {**base, "image": mode, "metrics": {"ranked": {"mean_points": score}}})
+    monkeypatch.setattr(arena, "by_name", lambda name: cand)
+    monkeypatch.setattr(arena, "candidates", lambda: [cand])
+    monkeypatch.setattr(arena, "board", lambda: None)
+    monkeypatch.setattr(arena, "load_banked", lambda: None)
+    monkeypatch.setattr(arena, "full_sha", lambda candidate: candidate.sha)
+    monkeypatch.setattr(arena, "worktree", lambda sha: tmp_path)
+    monkeypatch.setattr(arena, "on_origin", lambda sha: ["origin/main"])
+    for check in ("run_prepare", "run_ee_probe", "judged_image_check"):
+        monkeypatch.setattr(arena, check, lambda *args: {"status": "PASS"})
+    checked = []
+    monkeypatch.setattr(arena, "safety_checks", lambda result: checked.append(result["image"]) or {})
+
+    assert arena.main(["gate", cand.name, "--skip-tests", *flags]) == 0
+    assert checked == [image]
+    assert arena.load_result(cand, image)["gate"]["verdict"] == "PASS"
+    assert "gate" not in arena.load_result(cand, other_image)
+    assert json.loads(next_submission.read_text())["ranked_points"] == 5.0
+
+    other = arena.load_result(cand, other_image)
+    arena.save_result(cand, {**other, "gate": {"verdict": "PASS"}})
+    assert arena.main(["select", *flags]) == 0
+    assert json.loads(next_submission.read_text())["ranked_points"] == 5.0
 
 
 def test_flat_yaml_parses_comments_and_quotes():
