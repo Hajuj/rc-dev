@@ -263,7 +263,8 @@ class Kinematics:
             q = _within_limits(q + dq)
         return q, pos_err, rot_err
 
-    def solve_ik(self, target: Pose, seed: Sequence[float], frame: str = "tcp", local: bool = False) -> IKResult:
+    def solve_ik(self, target: Pose, seed: Sequence[float], frame: str = "tcp", local: bool = False,
+                 *, preserve_wrist_branch: bool = False) -> IKResult:
         """IK for `frame` ("tcp" or "wrist_camera") reaching `target`.
 
         Tries `seed` (normally the commanded target), HOME_Q and fixed perturbations of HOME_Q; among the
@@ -278,11 +279,15 @@ class Kinematics:
         for q0 in seeds:
             q, pos_err, rot_err = self._solve_from(target, q0, frame)
             q = nearest_equivalent(q, seed)
+            # Crossing a wrist singularity along a joint interpolation can fold the gripper into the forearm.
+            same_wrist_branch = math.floor(q[4] / math.pi) == math.floor(seed[4] / math.pi)
             clearance, geom = self.table_clearance(q)
             converged = pos_err < IK_POS_TOL_M * 10 and rot_err < IK_ROT_TOL_RAD * 10
             box = self.safety_box_margin(q)
             ok = (converged and clearance >= CLEARANCE_MARGIN_M and box >= SAFETY_BOX_MARGIN_M
-                  and joints_in_safety_ranges(q))
+                  and joints_in_safety_ranges(q) and (not preserve_wrist_branch or same_wrist_branch))
+            if preserve_wrist_branch and not same_wrist_branch:
+                geom = "wrist branch"
             if box < SAFETY_BOX_MARGIN_M:
                 geom = f"safety box ({box:+.3f} m)"
                 clearance = min(clearance, box)

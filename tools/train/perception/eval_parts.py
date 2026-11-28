@@ -25,6 +25,7 @@ for p in (REPO_ROOT, Path(__file__).resolve().parent):
 
 from eval_fixture import ROOMS, body_pose, parse_seeds, post  # noqa: E402
 from policy.perception.camera import wrist_camera  # noqa: E402
+from policy.perception.fixture import estimate_fixture
 from policy.perception.parts import detect_parts  # noqa: E402
 
 PUBLIC_TASKS = ("bolt_to_tray", "bolt_and_nut_to_fixture")
@@ -51,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--profile", default="public", choices=("public", "eval"))
     ap.add_argument("--all-rooms", action="store_true", help="Run every seed in all 4 rooms (public profile)")
     ap.add_argument("--wrist-only", action="store_true", help="Disable side cameras (wrist-only baseline)")
+    ap.add_argument("--with-fixture", action="store_true",
+                    help="Pass estimate_fixture()'s pose to detect_parts, as TeamPolicy does (PR #44)")
     ap.add_argument("--match-mm", type=float, default=30.0)
     ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args(argv)
@@ -89,7 +92,8 @@ def main(argv: list[str] | None = None) -> int:
                 right_bgr = None if args.wrist_only else _decode_bgr(raw_imgs["right"])
 
                 t0 = time.perf_counter()
-                estimates = detect_parts(wrist_bgr, cam, left_bgr=left_bgr, right_bgr=right_bgr)
+                fixture = estimate_fixture(wrist_bgr, cam) if args.with_fixture else None
+                estimates = detect_parts(wrist_bgr, cam, left_bgr=left_bgr, right_bgr=right_bgr, fixture=fixture)
                 latencies_ms.append((time.perf_counter() - t0) * 1000.0)
                 episodes += 1
 
