@@ -54,7 +54,7 @@ RELOOK_RADIUS_M = 0.15          # how far a pushed or dropped part may have move
 BLOCK_LOOK_HEIGHT_M = 0.50      # camera height above the table when looking at the block's top face
 MAX_RELOOKS = 8                 # per episode, block looks included
 PART_LOOK, BLOCK_LOOK, VERIFY_LOOK = "part", "block", "verify"
-DROP_LOOK = "drop"
+DROP_LOOK, DROP_BLOCK_LOOK = "drop", "drop_block"
 SLOW_CALL_S = 0.5
 
 Action = dict[str, Any]
@@ -494,11 +494,19 @@ class ScenePolicy(Policy):
         from policy.controller.washer_place import bore_centre
 
         placement, part = self._current(ep)
-        if not self._washer_over_bore(placement, part):
-            return False
+        if purpose == DROP_BLOCK_LOOK:
+            from policy.common.kit import PartKind
+
+            centre = ep.controller.drop_recovery_xy
+            if (centre is None or part is None or part.kit is None or part.kit.kind != PartKind.WASHER
+                    or ep.relooks >= MAX_RELOOKS):
+                return False
+        else:
+            if not self._washer_over_bore(placement, part):
+                return False
+            centre = bore_centre(ep.scene.fixture, placement)[:2]
         back = ep.return_q
-        centre = bore_centre(ep.scene.fixture, placement)
-        goal_q = self._look_joints(centre[:2], BLOCK_LOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
+        goal_q = self._look_joints(centre, BLOCK_LOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
         if not self._queue_look(ep, goal_q):
             ep.return_q = back
             return False
@@ -514,10 +522,16 @@ class ScenePolicy(Policy):
         if ep.scene is None:
             return False
         camera, image = self._camera(obs), self._rgb(obs, "images", "wrist")
-        if purpose == DROP_LOOK:
+        if purpose in (DROP_LOOK, DROP_BLOCK_LOOK):
             xy = ep.controller.drop_recovery_xy
-            found = xy is not None and camera is not None and image is not None and self._refresh_part(
-                ep, track, image, camera, drop_xy=xy)
+            found = False
+            if xy is not None and camera is not None and image is not None:
+                if purpose == DROP_LOOK:
+                    found = self._refresh_part(ep, track, image, camera, drop_xy=xy)
+                else:
+                    found = self._refresh_on_block(ep, track, image, camera, verify=False, drop_xy=xy)
+            if not found and purpose == DROP_LOOK and self._queue_block_look(ep, DROP_BLOCK_LOOK):
+                return True
             ep.controller.resolve_drop_recovery(found, ep.spec.ordered)
             ep.pick_key = self._pick_key(ep.controller)
             return False
@@ -545,7 +559,8 @@ class ScenePolicy(Policy):
              f"{part.start_state.value}")
         return True
 
-    def _refresh_on_block(self, ep: Episode, track: str, image: Any, camera: Any, verify: bool) -> None:
+    def _refresh_on_block(self, ep: Episode, track: str, image: Any, camera: Any, verify: bool,
+                          *, drop_xy: tuple[float, float] | None = None) -> bool:
         """Put the washer where it lies on the block. For a verify look the scene also gets a newer step, which
         is what makes the controller compare the washer with the bore (and re-place it when it is off)."""
         from dataclasses import replace
@@ -555,14 +570,15 @@ class ScenePolicy(Policy):
 
         part = ep.scene.part(track)
         found = None if part is None else washer_on_block(image, camera, ep.scene.fixture, part.part_id)
-        if found is None:
+        if found is None or (drop_xy is not None and math.dist(found[:2], drop_xy) >= RELOOK_RADIUS_M):
             _log(f"{ep.episode_id}: no washer seen on the block")
-            return
+            return False
         moved = replace(part, position=found, orientation=(1.0, 0.0, 0.0, 0.0), start_state=StartState.FLAT)
         step = ep.controller.state.retreat_scene_step + 1 if verify else ep.scene.step
         ep.scene = replace(ep.scene, parts=tuple(moved if p.track_id == track else p for p in ep.scene.parts),
                            step=max(step, ep.scene.step))
         _log(f"{ep.episode_id}: washer {track} on the block at ({found[0]:.3f}, {found[1]:.3f})")
+        return True
 
     # ------------------------------------------------------------- control
 
