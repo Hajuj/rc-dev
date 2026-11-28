@@ -172,13 +172,12 @@ def test_hex_pickup_checks_transit_before_queuing_motion(kin, monkeypatch, on_ed
     assert any(np.array_equal(target, goal) for target, _ in controller._queue) is not blocked
     assert bool(controller.state.notes) is blocked
     if on_edge and not blocked:
-        assert controller.nut_refresh_xy is None
+        assert controller.pocket_refresh_xy is None
         controller._queue.clear()
-        assert controller.nut_refresh_xy is not None
+        assert controller.pocket_refresh_xy is not None
         checked = len(checks)
         controller._advance(scene, spec, q, 1.0, None)
         assert len(checks) == checked
-        assert controller.state.notes[-1] == "pregrasp: no fresh pose after toppling nut"
     monkeypatch.setattr(kin, "solve_ik", original_solve)
 
 

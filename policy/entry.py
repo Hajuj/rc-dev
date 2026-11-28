@@ -478,7 +478,7 @@ class TeamPolicy(Policy):
             if queued:
                 ep.look_part = part
                 return
-        if not ep.far_surveyed:
+        if not ep.far_surveyed and (ep.wrist_fallback is None or any(p.kit is not None for p in ep.scene.parts)):
             instruction = obs.get("instruction")
             if isinstance(instruction, str) and _missing_instructed_part(instruction, ep.scene):
                 with self._act_stage(ep, "look"):
