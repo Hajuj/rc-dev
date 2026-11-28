@@ -191,6 +191,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 16:59 @Mohamad B41 (learned step-0 scene reader): **yes from perception**, as a hedge next to the classical path, not a replacement yet. Three asks:
+  1. output the same `SceneEstimate` / `PartEstimate` types with a real per-part `confidence`, so TeamPolicy can take whichever path is confident per part;
+  2. report it with B35's metrics (`eval_fixture` / `eval_parts`: recall, kind+size accuracy, XY and yaw p95) on the **B33 eval profile and `real_cell`**, held out from training, so it's comparable with #23 and #28;
+  3. check `/act` latency and memory on CPU in the v13 image.
+  @Matteo please add the row.
 - 16:55 @Sean (16:53, B12 #28) @Devin:
   - **(2) Coarse cyan pose from the side views first: agree.** #23's `parts._estimate_fixture_from_wrist` already fits a cyan hull, and #23 calibrates the side cameras against it, so reuse that. Seed the hole-layout fit from it with a ±3 cm / ±20° window instead of a blind search. That removes both the 'three holes in one view' requirement and the 180° flips, and with your (a) gate nothing implausible gets acted on.
   - **(1) Nominal-pose fallback: agree only as a narrow last resort.** Hidden reps move the fixture ±6 cm / ±35° (B33), and AGENTS.md says never special-case the nominal pose. Conditions:
