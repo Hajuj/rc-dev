@@ -17,22 +17,27 @@ the held-out gate: completion cannot fall, paired completion losses cannot
 exceed 1% of episodes, and either completion rises by at least two percentage
 points or it stays equal with no mean-Q loss and at least 5% lower median
 steps. The report counts paired completion wins and losses.
+An engine protective stop ends the episode and counts as non-completion.
+Reports tally the engine's first tripped limit per episode, overall and
+by task/profile; this is separate from ordinary action clamps.
 Use a new output directory for each run.
 
 ## Run
 
-From the repo root, use the venue pack (revision starts with `f864e36a`):
+From the repo root, use the current practice pack (revision starts with
+`a4979fcf`). Keep the archive outside the checkout:
 
 ```sh
-modal volume get rc-data /packs/venue-f864e36a.zip "$HOME/"
-bash tools/get_pack.sh "$HOME/venue-f864e36a.zip"
+modal volume get rc-data /packs/practice-a4979fcf.zip "$HOME/"
+unzip -p "$HOME/practice-a4979fcf.zip" '*/PUBLISHED_FROM'
+bash tools/get_pack.sh "$HOME/practice-a4979fcf.zip"
 head -c 8 pack/PUBLISHED_FROM
 ```
 
 Install the pack's engine dependencies for local runs (Python 3.12;
 `mujoco==4.0.1 numpy==2.4.6 pillow==13.0.0`). For cloud runs only the
 `modal` client is needed locally, besides NumPy for the optimizer. The CPU
-image uses the same simulator versions and takes up to 32 workers. A local run
+image uses the same simulator versions and takes up to 64 workers. A local run
 uses the equivalent process pool:
 
 ```sh
@@ -53,13 +58,19 @@ but not the initial image build.
 
 ## Proposed overnight run (not launched)
 
-Wait until Sean's controller handles non-tray seats and the runtime loads
-`/weights/config.json`. B07 currently rejects non-tray placements and the
-runtime's `TeamPolicy` instantiates the controller without calling
-`load_params`. Recheck the tuning bounds once the additional skills land.
+Wait until [Sean's PR #19](https://github.com/Hajuj/rc-dev/pull/19)
+lands on main. It includes the a4979fcf flange-speed/J1/J3/box fix
+(`5cb99d0`) and the MuJoCo table-clearance fix.
+Bring the merged controller into the current tuning checkout; use the actual
+main commit that carries the safety fix if it was squash-merged. Unsupported
+non-tray tasks are kept in the overall comparison, but need their skills
+landed for tuning to improve them. The runtime must load
+`/weights/config.json` before promoting any candidate.
 
 ```sh
-modal run -m tools.tune.modal_app --tasks all \
+# Set SAFETY_FIX_MAIN_SHA to the verified main commit carrying the fix.
+git merge-base --is-ancestor "${SAFETY_FIX_MAIN_SHA:?wait for Sean's fix}" HEAD &&
+RC_PACK_DIR="$PWD/pack" modal run -m tools.tune.modal_app --tasks all \
   --iterations 4 --population 4 --elite 2 --optimizer-seed 32 \
   --train-start 0 --train-count 8 \
   --held-out-start 20000 --held-out-count 200 \
@@ -108,11 +119,14 @@ profiles call the B07 expert in-process; it turns rendering off before reset.
 the engine catalog. Compare pack or controller variants with the same seeds,
 and exclude any previously tuned seeds from a held-out comparison.
 
-The tool accepts `f864e36a` and `d2d6c871`. It uses the embedded venue
-kinematics for the former and exports a matching model from the old engine
-for the latter. Each run has per-episode JSONL with completion, Q, steps,
+The tool accepts `a4979fcf`, `f864e36a` and `d2d6c871`. It uses embedded
+kinematics for the first two and exports a matching model from the old
+engine for the latter. Each run has per-episode JSONL with completion, Q, steps,
 room, phase, and base-frame commanded/actual TCP and joint data at the
 last retry trigger (or final verification/timeout if there was no retry).
 The failure phase is where the controller detected the failure, not a causal
 classification. The last pre-close pose is logged separately to distinguish
 an approach miss from a grasp miss.
+Protective-stop episodes include the engine's `limit`, `value`, and `step`
+plus the commanded and actual pose at termination. The diagnosis report
+tallies stops by limit, overall and separately for each task/profile.

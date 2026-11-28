@@ -5,7 +5,7 @@ from policy.config import DEFAULT_PARAMS, load_params
 from tools.expert.expert import EpisodeResult
 from tools.tune.cem import BOUNDS, CEM, Outcome, scenario_split, summarize
 from tools.tune.diagnose import jobs_for_diagnosis, supported_tasks, yaw_delta_deg
-from tools.tune.rollout import Batch
+from tools.tune.rollout import Batch, summarize_protective_stops
 from tools.tune.search import SearchSpec, held_out_gate, tune
 
 
@@ -43,7 +43,7 @@ def test_seed_split_pairs_all_tasks_with_disjoint_seeds():
 def test_search_validates_only_training_winner_and_exports_only_on_win(
     monkeypatch, tmp_path, held_out_win
 ):
-    monkeypatch.setattr("tools.tune.search.venue_revision", lambda: "f864e36a")
+    monkeypatch.setattr("tools.tune.search.venue_revision", lambda: "a4979fcf")
     seen = []
 
     def dispatch(jobs):
@@ -67,6 +67,7 @@ def test_search_validates_only_training_winner_and_exports_only_on_win(
     path = out / "config.json"
     assert path.is_file() == report["exported_config"] == held_out_win
     assert report["held_out_paired"] == {"wins": 0, "losses": 0}
+    assert report["protective_stops"]["held_out_tuned"]["overall"] == {}
     if held_out_win:
         assert load_params(path) == winner
 
@@ -74,6 +75,7 @@ def test_search_validates_only_training_winner_and_exports_only_on_win(
 def test_diagnosis_jobs_pair_tasks_and_seeds_across_packs():
     venue = jobs_for_diagnosis("f864e36a", 512)
     old = jobs_for_diagnosis("d2d6c871", 512)
+    assert [j.seeds for j in jobs_for_diagnosis("a4979fcf", 512)] == [j.seeds for j in venue]
     assert [(j.task, j.profile, j.seeds) for j in venue] == [(j.task, j.profile, j.seeds) for j in old]
     assert {j.task for j in venue} == set(supported_tasks())
     assert {j.task for j in venue} >= {"bolt_to_tray", "ex_washer_to_tray", "ex_nut_m24_to_tray"}
@@ -87,6 +89,22 @@ def test_diagnosis_jobs_pair_tasks_and_seeds_across_packs():
 @pytest.mark.parametrize(("cmd", "actual", "delta"), [(179, -179, -2), (-179, 179, 2), (90, 80, 10)])
 def test_diagnosis_yaw_error_wraps(cmd, actual, delta):
     assert yaw_delta_deg(cmd, actual) == delta
+
+
+def test_protective_stop_breakdown_counts_only_terminal_limits():
+    rows = [
+        {"task": "bolt", "profile": "public", "protective_stop": {"limit": "speed:tcp", "step": 5}},
+        {"task": "bolt", "profile": "eval", "protective_stop": {"limit": "speed:tcp", "step": 4}},
+        {"task": "washer", "profile": "eval", "protective_stop": {"limit": "joint:J3", "step": 7}},
+        {"task": "washer", "profile": "public", "protective_stop": None, "clamps": {"tcp_speed": 1}},
+    ]
+    assert summarize_protective_stops(iter(rows)) == {
+        "overall": {"speed:tcp": 2, "joint:J3": 1},
+        "by_task_profile": {
+            "bolt": {"public": {"speed:tcp": 1}, "eval": {"speed:tcp": 1}},
+            "washer": {"eval": {"joint:J3": 1}, "public": {}},
+        },
+    }
 
 
 @pytest.mark.parametrize(("wins", "losses", "q", "steps", "allowed"), [

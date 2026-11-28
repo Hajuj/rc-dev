@@ -16,7 +16,7 @@ from policy.config import DEFAULT_PARAMS
 
 APP = "rc-b32-tune"
 TIMEOUT_S = 120
-MAX_WORKERS = 32
+MAX_WORKERS = 64
 MEMORY_MIB = 2048
 # Rounded up from workspace rates ($0.0473 / core-hour + $0.008 / GiB-hour).
 PLANNED_HOURLY_RATE = 0.10

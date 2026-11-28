@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import importlib
 import os
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -20,7 +22,7 @@ if TYPE_CHECKING:
 
 BATCH_SIZE = 8
 PROFILE = "eval"
-VENUE_REVISION = "f864e36a"
+VENUE_REVISION = "a4979fcf"
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,21 @@ def venue_revision() -> str:
     if not revision.startswith(VENUE_REVISION):
         raise ValueError(f"{stamp} must identify the venue pack ({VENUE_REVISION}...), got {revision!r}")
     return revision
+
+
+def summarize_protective_stops(rows: Iterable[dict]) -> dict:
+    overall = Counter()
+    by_task_profile: dict[str, dict[str, Counter]] = {}
+    for row in rows:
+        counts = by_task_profile.setdefault(row["task"], {}).setdefault(row["profile"], Counter())
+        if (stop := row["protective_stop"]) is not None:
+            limit = stop["limit"]
+            counts[limit] += 1
+            overall[limit] += 1
+    return {"overall": dict(overall), "by_task_profile": {
+        task: {profile: dict(counts) for profile, counts in profiles.items()}
+        for task, profiles in by_task_profile.items()
+    }}
 
 
 @cache

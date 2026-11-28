@@ -11,7 +11,7 @@ from time import perf_counter
 from policy.config import DEFAULT_PARAMS, ControllerParams, dump_params
 from tools.eval.packs import TASKS_EXTRA
 from tools.tune.cem import CEM, Metrics, Outcome, Scenario, scenario_split, summarize
-from tools.tune.rollout import BATCH_SIZE, PROFILE, Batch, Job, venue_revision
+from tools.tune.rollout import BATCH_SIZE, PROFILE, Batch, Job, summarize_protective_stops, venue_revision
 
 WorkerMap = Callable[[list[Job]], Iterable[Batch]]
 
@@ -58,7 +58,7 @@ def _score(
         for case, row in zip(job.scenarios, result.rows, strict=True):
             if case.seed != row.seed:
                 raise ValueError(f"worker returned seed {row.seed}, expected {case.seed}")
-            rows.append({"task": case.task, **asdict(row)})
+            rows.append({"task": case.task, "profile": PROFILE, **asdict(row)})
             outcomes.append(Outcome(row.success, row.quality, row.steps))
         worker_seconds += result.seconds
     size = len(cases)
@@ -96,20 +96,21 @@ def tune(
     search = CEM(spec.optimizer_seed, spec.population, spec.elite)
     out.mkdir(parents=True)
     start = perf_counter()
-    [baseline], _, worker_seconds = _score([DEFAULT_PARAMS], train, dispatch)
+    [baseline], [baseline_rows], worker_seconds = _score([DEFAULT_PARAMS], train, dispatch)
     history = []
     best_params, best_train = None, None
     for i in range(spec.iterations):
         samples = search.sample()
         candidates = [search.decode(sample) for sample in samples]
-        scores, _, seconds = _score(candidates, train, dispatch)
+        scores, candidate_rows, seconds = _score(candidates, train, dispatch)
         worker_seconds += seconds
         search.update(samples, scores)
         winner = max(range(len(scores)), key=lambda j: scores[j].rank)
         if best_train is None or scores[winner].rank > best_train.rank:
             best_params, best_train = candidates[winner], scores[winner]
         history.append({"iteration": i + 1, "scores": [
-            {"params": asdict(p), **asdict(s)} for p, s in zip(candidates, scores, strict=True)
+            {"params": asdict(p), **asdict(s), "protective_stops": summarize_protective_stops(rows)}
+            for p, s, rows in zip(candidates, scores, candidate_rows, strict=True)
         ]})
         print(f"iteration {i + 1}/{spec.iterations}: {scores[winner]}", flush=True)
 
@@ -130,6 +131,11 @@ def tune(
         "train_defaults": asdict(baseline), "train_best": asdict(best_train), "train_history": history,
         "held_out_defaults": asdict(default_val), "held_out_tuned": asdict(tuned_val),
         "held_out_paired": paired,
+        "protective_stops": {
+            "train_defaults": summarize_protective_stops(baseline_rows),
+            "held_out_defaults": summarize_protective_stops(default_rows),
+            "held_out_tuned": summarize_protective_stops(tuned_rows),
+        },
         "held_out_default_episodes": default_rows, "held_out_tuned_episodes": tuned_rows,
         "candidate_params": asdict(best_params), "exported_config": improved,
     }
@@ -138,6 +144,7 @@ def tune(
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: report[key] for key in (
         "episodes", "elapsed_seconds", "worker_seconds", "episodes_per_second",
-        "train_defaults", "train_best", "held_out_defaults", "held_out_tuned", "held_out_paired", "exported_config",
+        "train_defaults", "train_best", "held_out_defaults", "held_out_tuned", "held_out_paired",
+        "protective_stops", "exported_config",
     )}, indent=2), flush=True)
     return report

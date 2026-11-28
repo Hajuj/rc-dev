@@ -11,9 +11,10 @@ from time import perf_counter
 import numpy as np
 
 from tools.eval.packs import TASKS_EXTRA
-from tools.tune.rollout import BATCH_SIZE, VENUE_REVISION, _catalog, pack_dir
+from tools.tune.rollout import BATCH_SIZE, VENUE_REVISION, _catalog, pack_dir, summarize_protective_stops
 
 OLD_REVISION = "d2d6c871"
+DIAGNOSIS_REVISIONS = (VENUE_REVISION, "f864e36a", OLD_REVISION)
 PROFILES = ("public", "eval")
 FAILURE_PHASES = {
     "pregrasp": "approach", "align": "approach", "descend": "approach",
@@ -42,7 +43,7 @@ class DiagnosticJob:
 
 
 def jobs_for_diagnosis(revision: str, seed_count: int) -> list[DiagnosticJob]:
-    if revision not in (VENUE_REVISION, OLD_REVISION):
+    if revision not in DIAGNOSIS_REVISIONS:
         raise ValueError(f"unsupported pack revision: {revision}")
     if seed_count < 2 or seed_count % 2:
         raise ValueError("diagnosis seed count must be positive and even")
@@ -56,7 +57,7 @@ def jobs_for_diagnosis(revision: str, seed_count: int) -> list[DiagnosticJob]:
 def pack_revision() -> str:
     stamp = pack_dir() / "PUBLISHED_FROM"
     revision = stamp.read_text(encoding="utf-8").strip()
-    if not revision.startswith((VENUE_REVISION, OLD_REVISION)):
+    if not revision.startswith(DIAGNOSIS_REVISIONS):
         raise ValueError(f"unsupported pack revision in {stamp}: {revision}")
     return revision
 
@@ -79,7 +80,7 @@ def _old_model_xml() -> str:
 def _kinematics(revision: str):
     from policy.kinematics import Kinematics
 
-    if revision == VENUE_REVISION:
+    if revision != OLD_REVISION:
         return Kinematics()
     with TemporaryDirectory(prefix="rc-diagnose-fk-") as tmp:
         xml = Path(tmp) / "model.xml"
@@ -143,7 +144,9 @@ class DiagnosticTrace:
         self.event = self._snapshot(*self._before_retry)
         super()._retry(target)
 
-    def unsuccessful_pose(self) -> dict:
+    def unsuccessful_pose(self, protective_stop: bool) -> dict:
+        if protective_stop:
+            return self._snapshot(self._last, self.env.step_count, self.env.target, None)
         if self.event is not None:
             return self.event
         phase = "verify" if self.done and self._last != "perceive" else self._last
@@ -166,7 +169,7 @@ def diagnose_batch(job: DiagnosticJob) -> list[dict]:
             result = run_episode(job.task, seed, controller, env_factory=lambda _: env)
             rows.append({
                 "task": job.task, "profile": job.profile, "room": env.episode.room,
-                "failure": None if result.success else controller.unsuccessful_pose(),
+                "failure": None if result.success else controller.unsuccessful_pose(result.protective_stop is not None),
                 "preclose": None if result.success else controller.preclose,
                 **asdict(result),
             })
@@ -188,7 +191,9 @@ def write_diagnosis(out: Path, jobs, dispatch, *, revision: str, app_id: str) ->
                 count += 1
             stream.flush()
     seconds = perf_counter() - started
+    with (out / "episodes.jsonl").open(encoding="utf-8") as stream:
+        protective_stops = summarize_protective_stops(json.loads(line) for line in stream)
     report = {"episodes": count, "seconds": seconds, "episodes_per_second": count / seconds,
-              "pack_revision": revision, "modal_app_id": app_id}
+              "pack_revision": revision, "modal_app_id": app_id, "protective_stops": protective_stops}
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2), flush=True)

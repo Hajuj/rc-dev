@@ -73,6 +73,7 @@ class EpisodeResult:
     seconds: float
     quality_limit: str | None = None
     clamps: dict[str, int] = field(default_factory=dict)
+    protective_stop: dict[str, str | int | float] | None = None
 
 
 def run_episode(
@@ -94,6 +95,7 @@ def run_episode(
     spec = task_spec_from_engine(env.task)
     started, step, result = time.perf_counter(), 0, None
     clamps: dict[str, int] = {}
+    protective_stop = None
     while step < max_steps:
         state.begin_step("expert", step)
         actions = controller.plan(scene_from_engine(env, step), spec, tuple(state.target), state.gripper,
@@ -102,18 +104,20 @@ def run_episode(
         sent = state.commit("expert", step, action)
         for values, gripper in validate_action(sent):
             result = env.step(JointDelta(tuple(values), gripper))
-            for name, hits in (result.limits or {}).get("speed_scaled", {}).items():
+            limits = result.limits or {}
+            for name, hits in limits.get("speed_scaled", {}).items():
                 clamps[name] = clamps.get(name, 0) + hits
+            protective_stop = limits.get("protective_stop")
             obs, step = result.obs, step + 1
-            if result.done or step >= max_steps:
+            if protective_stop is not None or result.done or step >= max_steps:
                 break
-        if result is not None and result.done:
+        if protective_stop is not None or (result is not None and result.done):
             break
-    success = bool(result is not None and result.success)
+    success = bool(result is not None and result.success and protective_stop is None)
     quality = None if result is None else result.quality
     return EpisodeResult(seed, success, step, quality, list(controller.state.notes),
                          round(time.perf_counter() - started, 2),
-                         result.quality_limit if success else None, clamps)
+                         result.quality_limit if success else None, clamps, protective_stop)
 
 
 def _seeds(text: str) -> list[int]:
