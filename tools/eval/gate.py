@@ -173,9 +173,11 @@ def wanted(rows: list[dict[str, Any]], tasks: list[str], seeds: list[int]) -> li
 
 def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack: str) -> bool:
     """A saved modal_eval run (episodes.json) that can stand in for this arm and profile: same commit, weights, pack
-    and profile, its tasks and seeds cover the requested ones, and at most MAX_CACHED_MISSING of those episodes are
+    profile and policy image, its tasks and seeds cover the requested ones, and at most MAX_CACHED_MISSING of those episodes are
     missing (an infra error lost a shard). The comparison only pairs episodes both arms have."""
     config, meta = payload.get("config", {}), payload.get("meta", {})
+    if payload.get("eval_image", "scripted") != os.environ.get("RC_EVAL_IMAGE", "scripted"):
+        return False
     if not str(meta.get("weights", "")).endswith("@" + arm.revision[:7]):
         return False
     if not set(tasks) <= set(config.get("tasks", [])) or not set(seeds) <= set(config.get("seeds", [])):

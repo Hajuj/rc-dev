@@ -36,7 +36,8 @@ def test_profiles_are_separate_episodes() -> None:
     assert len(both) == 2
 
 
-def test_reuse_runs_that_cover_the_request() -> None:
+def test_reuse_runs_that_cover_the_request(monkeypatch) -> None:
+    monkeypatch.delenv("RC_EVAL_IMAGE", raising=False)
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[1],
                           capture_output=True, text=True).stdout.strip()
     arm = Arm("baseline", head, "a67a2c5dee192e70")
@@ -59,6 +60,13 @@ def test_reuse_runs_that_cover_the_request() -> None:
            "episodes": [{"task": f"t{i}", "seed": s} for i in range(40) for s in range(5)][8:]}  # a lost shard
     assert matches(big, arm, [f"t{i}" for i in range(40)], [0, 1, 2, 3, 4], "public", "f864e36a")
     assert wanted(episodes, ["u"], [1, 2]) == [{"task": "u", "seed": 1}, {"task": "u", "seed": 2}]
+
+    learned = {**payload, "eval_image": "v13-learned"}
+    assert not matches(learned, arm, ["t"], [0], "public", "f864e36a")
+    monkeypatch.setenv("RC_EVAL_IMAGE", "v13-learned")
+    assert matches(learned, arm, ["t"], [0], "public", "f864e36a")
+    assert not matches(payload, arm, ["t"], [0], "public", "f864e36a")
+    assert not matches({**payload, "eval_image": "scripted"}, arm, ["t"], [0], "public", "f864e36a")
 
 
 def test_gpu_budget_is_split_over_launched_arms_only() -> None:
