@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from policy.common.types import Placement, SceneEstimate, TaskSpec
 from policy.learned.goal_net import IMAGE_SIZE, VIEWS, build_net, normalise
@@ -92,18 +92,38 @@ def state_from_outputs(outputs: Mapping[str, Any]) -> GoalState:
     return decode(indices, confidence)
 
 
-def placements_from_state(state: GoalState, scene: SceneEstimate) -> tuple[Placement, ...] | None:
-    """Bind the goal state's kit ids to observed parts. None when a needed part is not (yet) identified."""
+def placements_from_state(state: GoalState, scene: SceneEstimate,
+                          parsed: Sequence[Placement] = ()) -> tuple[Placement, ...] | None:
+    """Bind the goal state's kit ids to observed parts. None when a needed part is not (yet) identified.
+    The goal state names kit ids, not which of two identical parts moves: a part the parser sent to the same
+    seat and pose is taken first ("the nut nearer the tray"), then the parser's other choices, then the first
+    one seen."""
     free: dict[str, list[str]] = {}
     for part in scene.parts:
         if part.part_id and not part.in_seat:
             free.setdefault(part.part_id, []).append(part.track_id)
+    prefer = [p.part_track_id for p in parsed] + [p.on for p in parsed if p.on]
+    rank = {track: i for i, track in reversed(list(enumerate(prefer)))}
+    for tracks in free.values():
+        tracks.sort(key=lambda track: rank.get(track, len(rank)))
+    reserved: dict[tuple[str, str, str], list[str]] = {}
+    for p in parsed:
+        part = scene.part(p.part_track_id) if p.part_track_id else None
+        if part is not None and part.part_id:
+            reserved.setdefault((part.part_id, p.seat, p.pose), []).append(p.part_track_id)
+    goals = state.goals()
+    wanted = {(kit_id, seat, pose) for kit_id, seat, _, pose in goals}   # a reservation counts only where a goal is
     bound: dict[tuple[str, str], str] = {}     # (kit id, seat) -> track id, for the `on` references
     placements: list[Placement] = []
-    for kit_id, seat, on, pose in state.goals():
+    for kit_id, seat, on, pose in goals:
         if not free.get(kit_id):
             return None
-        track = free[kit_id].pop(0)
+        mine = reserved.get((kit_id, seat, pose), [])
+        theirs = {t for key, tracks in reserved.items() if key != (kit_id, seat, pose) and key in wanted
+                  for t in tracks}
+        track = next((t for t in mine if t in free[kit_id]), None) or \
+            next((t for t in free[kit_id] if t not in theirs), free[kit_id][0])
+        free[kit_id].remove(track)
         bound[(kit_id, seat)] = track
         on_track = ""
         if on and seat:                         # bolt through the washer already placed over this hole
@@ -129,7 +149,7 @@ def combine(parsed: TaskSpec, state: GoalState | None, scene: SceneEstimate,
     the reader's parts and seats, in the parser's order where it names them. Otherwise the parser's."""
     if state is None or state.confidence < min_confidence:
         return parsed
-    read = placements_from_state(state, scene)
+    read = placements_from_state(state, scene, parsed.placements)
     if read is None:
         return parsed
     if {_key(p) for p in read} == {_key(p) for p in parsed.placements} and len(read) == len(parsed.placements):
