@@ -189,6 +189,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
          budget_usd: float = 5.0) -> None:
     from tools.eval.run_eval import EvalConfig, save_run
     from tools.hf_pull import resolve_repo_id
+    from tools.tasks_extra.skill_matrix import load_matrix_identity
 
     if room and profile == "eval":
         raise SystemExit("the engine refuses options.room with the eval profile")
@@ -198,6 +199,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit(f"unknown RC_EVAL_IMAGE: {EVAL_IMAGE!r}")
     if LEARNED and (pairs != 1 or not GPUS):
         raise SystemExit("v13-learned requires one policy per GPU (--pairs 1) and a CUDA GPU")
+    identity = load_matrix_identity(Path(EXTRA_TASKS)) if EXTRA_TASKS else None
     repo = resolve_repo_id(weights_repo)
     config = EvalConfig(resolve_tasks(tasks), parse_seeds(seeds), profile, room or None, act_budget, max_steps or None)
     shards = shard_jobs(config.tasks, config.seeds, shard_size)
@@ -250,7 +252,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     save_run(rows, config, meta, label, record=record, note=note_text,
              source=f"eval (modal {'+'.join(sorted(gpus))})",
              extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
-                    "modal_app_id": app.app_id, "eval_image": EVAL_IMAGE,
+                    "modal_app_id": app.app_id, "eval_image": EVAL_IMAGE, "matrix_identity": identity,
                     "weights_sha": sorted(shas), "policy_logs": policy_logs, "renderers": sorted(renderers)})
     software = [r for r in renderers if any(s in r.lower() for s in ("llvmpipe", "softpipe", "osmesa", "none"))]
     if software:

@@ -7,6 +7,8 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import fmean
 
+from tools.tasks_extra.skill_matrix import matrix_identity
+
 FIELDS = ("kind", "size", "start", "seat", "support", "bore", "n_steps")
 GAPS = {
     "Bolt into bore": (1, "The public assembly directly tests a bolt bore; size and pose transfer are plausible."),
@@ -28,6 +30,11 @@ def grouped_cells(manifest: dict) -> dict[tuple, set[str]]:
 
 
 def result_index(manifest: dict, result: dict, seed: int, profile: str) -> dict[str, dict]:
+    identity = matrix_identity(manifest)
+    if manifest.get("matrix_identity") != identity:
+        raise ValueError("invalid matrix manifest identity")
+    if result.get("matrix_identity") != identity:
+        raise ValueError("result matrix identity does not match the manifest")
     if not manifest["pack"].startswith(result["meta"]["pack"]):
         raise ValueError(f"result pack differs: {result['meta']['pack']}")
     if result["config"]["profile"] != profile or result["config"]["seeds"] != [seed]:

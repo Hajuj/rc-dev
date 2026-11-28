@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
 import json
 import random
@@ -13,11 +14,32 @@ from tools.eval.packs import REPO_ROOT
 
 PACK_REVISION = "a4979fcf"
 DEFAULT_SEED = 62001
+MATRIX_MANIFEST = Path("_matrix/manifest.json")
 STARTS = {"lying", "standing", "on_edge", "upside_down"}
 UNSUPPORTED = {
     "upside_down": "The pack's start-pose schema does not support upside-down parts.",
     "nut_on_bolt": "The pack only scores bolt/washer stacks, not nuts on bolts.",
 }
+
+
+def matrix_identity(manifest: dict) -> dict:
+    body = {key: value for key, value in manifest.items() if key != "matrix_identity"}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {"generator_seed": manifest["seed"], "manifest_sha256": hashlib.sha256(canonical).hexdigest()}
+
+
+def load_matrix_identity(directory: Path) -> dict | None:
+    path = directory / MATRIX_MANIFEST
+    if not path.is_file():
+        return None
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    identity = matrix_identity(manifest)
+    if identity != manifest.get("matrix_identity"):
+        raise ValueError(f"invalid matrix manifest identity: {path}")
+    digests = {p.stem: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.glob("*.json")}
+    if set(digests) != set(manifest["tasks"]) or digests != manifest.get("task_sha256"):
+        raise ValueError(f"matrix task files do not match manifest: {path}")
+    return identity
 
 
 @dataclass(frozen=True, order=True)
@@ -185,14 +207,17 @@ def generate(pack: Path, out: Path, seed: int = DEFAULT_SEED) -> dict:
     out.mkdir(parents=True, exist_ok=False)
     registry = out / "_matrix"
     registry.mkdir()
-    index = {}
+    index, digests = {}, {}
     for i, (moves, ordered) in enumerate(plans):
         task_id = f"mx_{i:03}"
         task, cells = _task(engine, rng, task_id, moves, forbidden, ordered)
-        (out / f"{task_id}.json").write_text(json.dumps(task, indent=2) + "\n", encoding="utf-8")
+        data = (json.dumps(task, indent=2) + "\n").encode("utf-8")
+        (out / f"{task_id}.json").write_bytes(data)
+        digests[task_id] = hashlib.sha256(data).hexdigest()
         index[task_id] = cells
-    manifest = {"seed": seed, "pack": revision, "unsupported": UNSUPPORTED, "tasks": index}
-    (registry / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest = {"seed": seed, "pack": revision, "unsupported": UNSUPPORTED, "tasks": index, "task_sha256": digests}
+    manifest["matrix_identity"] = matrix_identity(manifest)
+    (out / MATRIX_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 

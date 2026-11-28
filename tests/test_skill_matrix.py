@@ -4,7 +4,9 @@ import json
 import pytest
 
 from tools.eval.packs import REPO_ROOT
-from tools.tasks_extra.skill_matrix import generate, legal_placements, normalized, public_phrasings
+from tools.tasks_extra.skill_matrix import (
+    generate, legal_placements, load_matrix_identity, matrix_identity, normalized, public_phrasings,
+)
 from tools.tasks_extra.skill_matrix_report import grouped_cells, metrics, result_index
 
 PACK = REPO_ROOT / "pack"
@@ -24,6 +26,12 @@ def test_skill_matrix_loads_covers_legal_cells_and_is_reproducible(tmp_path, eng
     manifest = generate(PACK, out)
     again = tmp_path / "again"
     assert generate(PACK, again) == manifest
+    assert load_matrix_identity(out) == manifest["matrix_identity"]
+    other = generate(PACK, tmp_path / "other", manifest["seed"] + 1)
+    assert other["tasks"].keys() == manifest["tasks"].keys()
+    assert other["matrix_identity"] != manifest["matrix_identity"]
+    with pytest.raises(ValueError, match="result matrix identity"):
+        result_index(manifest, {"matrix_identity": other["matrix_identity"]}, 31, "eval")
     assert len(manifest["tasks"]) >= 100
     assert {"upside_down", "nut_on_bolt"} <= manifest["unsupported"].keys()
 
@@ -49,6 +57,10 @@ def test_skill_matrix_loads_covers_legal_cells_and_is_reproducible(tmp_path, eng
         assert len(doc["instructions"]) >= 2
         assert not {normalized(text) for text in doc["instructions"]} & forbidden
         assert {c["n_steps"] for c in manifest["tasks"][doc["task_id"]]} == {len(doc["goals"])}
+    changed = next(again.glob("*.json"))
+    changed.write_bytes(changed.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="task files do not match"):
+        load_matrix_identity(again)
 
 
 def test_public_phrasings_include_conditional_variants(tmp_path):
@@ -63,11 +75,13 @@ def test_public_phrasings_include_conditional_variants(tmp_path):
 def test_matrix_metrics_keep_missing_distinct_and_do_not_duplicate_combos():
     base = {"kind": "bolt", "size": "m24x70", "start": "lying",
             "seat": "bore_m24", "support": "", "bore": "", "n_steps": 2}
-    manifest = {"pack": "a4979fcf42", "tasks": {
+    manifest = {"seed": 1, "pack": "a4979fcf42", "tasks": {
         "combo": [base, {**base, "kind": "nut", "seat": "hex_m24"}],
         "lost": [base],
     }}
-    result = {"meta": {"pack": "a4979fcf"}, "config": {"profile": "eval", "seeds": [31]},
+    manifest["matrix_identity"] = matrix_identity(manifest)
+    result = {"matrix_identity": manifest["matrix_identity"],
+              "meta": {"pack": "a4979fcf"}, "config": {"profile": "eval", "seeds": [31]},
               "episodes": [{"task": "combo", "seed": 31, "success": False, "score": 7.5}]}
     episodes = result_index(manifest, result, 31, "eval")
     assert sorted(map(len, grouped_cells(manifest).values())) == [1, 2]
