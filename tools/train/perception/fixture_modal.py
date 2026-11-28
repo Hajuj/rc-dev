@@ -137,8 +137,9 @@ class CaptureWorker:
         def run(worker: int) -> list:
             tracker = TargetTracker(Kinematics())
             out = []
-            for index in range(start + worker, start + len(jobs), ENGINES_PER_CONTAINER):
-                job = jobs[index - start]
+            for pos in range(worker, len(jobs), ENGINES_PER_CONTAINER):
+                job = jobs[pos]
+                index = job.get("index", start + pos)
                 dest_dir = Path(GT_ROOT) / job["split"]
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 dest = dest_dir / f"{index:06d}.tar"
@@ -174,7 +175,7 @@ def capture_all(smoke: bool = False, backend: str = "gpu") -> None:
     pack = (ENGINE_SRC.parents[1] / "PUBLISHED_FROM").read_text().strip()
     if not pack.startswith("a4979fcf"):
         raise SystemExit(f"needs the a4979fcf pack, got {pack}")
-    jobs = _jobs()
+    jobs = [{**j, "index": idx} for idx, j in enumerate(_jobs())]
     if smoke:
         jobs = [j for j in jobs if j["split"] == "test"][:8]
     counts: dict[str, int] = {}
