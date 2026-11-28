@@ -261,8 +261,7 @@ class ActPolicy(Policy):
             self.slow_queries = int(runtime.blocked_slow_queries)
             self.plans.clear()
             return govern(self.kin, self.state.target, unwind(self.kin, self.state.target, proprio[0], count, runtime),
-                          [self.state.gripper] * count, runtime, previous=self.last_increments,
-                          gripper=self.state.gripper)
+                          [self.state.gripper] * count, runtime, previous=self.last_increments)
         if self.slow_queries > 0:
             self.slow_queries -= 1
             runtime = replace(runtime, flange_step_m=min(runtime.flange_step_m, runtime.blocked_flange_step_m))
@@ -286,8 +285,7 @@ class ActPolicy(Policy):
         path, gripper = blend_plans(self.plans, step, count, runtime.ensemble_decay)
         deltas = np.clip(np.diff(np.vstack([target, path]), axis=0), -MAX_JOINT_STEP_RAD, MAX_JOINT_STEP_RAD)
         commands = [1.0 if g >= runtime.gripper_threshold else 0.0 for g in gripper]
-        return govern(self.kin, target, deltas, commands, runtime, previous=self.last_increments,
-                      gripper=self.state.gripper)
+        return govern(self.kin, target, deltas, commands, runtime, previous=self.last_increments)
 
     def _images(self, frames: Any) -> Any:
         import torch
