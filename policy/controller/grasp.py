@@ -15,6 +15,7 @@ from policy.common.config import TABLE_Z_M
 from policy.common.kit import FIXTURE_TOP_Z, TRAY_FLOOR_Z, TRAY_INNER_X, TRAY_INNER_Y, KitPart, PartKind
 from policy.common.types import FixtureEstimate, PartEstimate, StartState
 from policy.config import ControllerParams
+from policy.controller.pads import fingertip_depth
 from policy.kinematics import down_rotation
 
 MM = 1e-3
@@ -50,6 +51,18 @@ def classify_bolt(axis: np.ndarray) -> StartState:
     return StartState.LEANING
 
 
+def head_clear_tcp_z(part: PartEstimate, kit: KitPart, params: ControllerParams) -> float:
+    """Lowest TCP height at which the fingertips, closed on the shank of a bolt standing or leaning on its head,
+    stay above that head (its upper rim, for a leaning bolt). -inf for a bolt that is not on its head."""
+    axis = quat_to_matrix(part.orientation)[:, 0]
+    if kit.kind != PartKind.BOLT or axis[2] > -0.3 or params.bolt_head_clear_margin_m < 0.0:
+        return -math.inf
+    under_head = part.position[2] + axis[2] * bolt_axis_points(kit)["under_head"]
+    rim = 0.5 * kit.across_flats * MM * math.sqrt(max(0.0, 1.0 - axis[2] ** 2))
+    return (under_head + rim + params.bolt_head_clear_margin_m
+            + fingertip_depth(kit.shank_diameter * MM, params))
+
+
 def free_yaws(first: float = 0.0) -> tuple[float, ...]:
     return tuple(first + 2 * math.pi * i / N_FREE_YAWS for i in range(N_FREE_YAWS))
 
@@ -67,6 +80,7 @@ def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) 
             yaws = (yaw, yaw + math.pi)
         else:
             yaws = free_yaws()
+        tcp_z = max(tcp_z, head_clear_tcp_z(part, kit, params))
     else:
         yaws = free_yaws()
     position = np.array([point[0], point[1], tcp_z])
@@ -228,7 +242,8 @@ def bolt_standing_grasp(part: PartEstimate, kit: KitPart, fixture: FixtureEstima
     offset = bolt_axis_points(kit)["under_head"] - kit.length * MM * (
         params.bolt_standing_grasp_fraction * axis[2] ** 2)
     point = np.asarray(part.position) + axis * offset
-    z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)
+    z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m,
+            head_clear_tcp_z(part, kit, params))
     away = point[:2] - fixture.position[:2]
     u = np.array([math.cos(fixture.yaw), math.sin(fixture.yaw)])
     v = np.array([-u[1], u[0]])

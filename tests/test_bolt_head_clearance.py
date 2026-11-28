@@ -64,3 +64,47 @@ def test_short_grip_span_is_seated_less_deep(monkeypatch: pytest.MonkeyPatch, sp
     tip_below_top = top - (insert[2] - span_mm * MM)
     assert tip_below_top / MM == pytest.approx(depth_mm, abs=0.05)
     assert insert[2] - top >= p.bolt_insert_min_tcp_height_m - 1e-6
+
+
+def _standing(kit_id: str, lean_rad: float = 0.0) -> PartEstimate:
+    """A bolt on its head (body +x pointing down), leaning by `lean_rad` about the base y axis."""
+    kit = KIT[kit_id]
+    half = 0.25 * np.pi + 0.5 * lean_rad
+    quat = (float(np.cos(half)), 0.0, float(np.sin(half)), 0.0)
+    return PartEstimate("bolt", kit_id, (0.6, -0.3, TABLE_Z_M + 0.5 * (kit.length + kit.height) * MM), quat)
+
+
+@pytest.mark.parametrize("kit_id", ["bolt_m16x50", "bolt_m24x70", "bolt_m30x100"])
+def test_fingertips_end_above_the_head_of_a_standing_bolt(kit_id: str) -> None:
+    """Three grasps take a bolt standing on its head: for a hole (lay-down), for the tray, for the tray standing."""
+    from policy.controller.grasp import bolt_standing_grasp, grasp_candidate
+    from policy.controller.pads import fingertip_depth
+    from policy.controller.standing_tray import standing_bolt_grasp
+
+    p = DEFAULT_PARAMS
+    bolt, kit = _standing(kit_id), KIT[kit_id]
+    fixture = FixtureEstimate((0.62, 0.05, TABLE_Z_M), 0.0)
+    head_top = TABLE_Z_M + kit.height * MM
+    reach = fingertip_depth(kit.shank_diameter * MM, p)
+    off = replace(p, bolt_head_clear_margin_m=-1.0)
+    for grasp_of in (lambda params: bolt_standing_grasp(bolt, kit, fixture, params),
+                     lambda params: grasp_candidate(bolt, kit, params),
+                     lambda params: standing_bolt_grasp(bolt, params)):
+        grasp = grasp_of(p)
+        assert grasp.position[2] - reach >= head_top + p.bolt_head_clear_margin_m - 1e-9
+        assert grasp.position[2] - reach <= TABLE_Z_M + (kit.length + kit.height) * MM - 0.02   # still 20 mm of shank
+        assert grasp.drop_m == pytest.approx(grasp.position[2] - TABLE_Z_M)
+        if kit_id == "bolt_m16x50":
+            assert grasp_of(off).position[2] - reach < head_top                                  # as before: beside it
+
+
+def test_lying_and_head_up_bolts_are_not_raised() -> None:
+    from policy.controller.grasp import grasp_candidate, head_clear_tcp_z
+
+    p = DEFAULT_PARAMS
+    lying = _lying("bolt_m16x50")
+    assert head_clear_tcp_z(lying, lying.kit, p) == -np.inf
+    off = replace(p, bolt_head_clear_margin_m=-1.0)
+    np.testing.assert_allclose(grasp_candidate(lying, lying.kit, p).position, grasp_candidate(lying, lying.kit, off).position)
+    leaning = _standing("bolt_m16x50", lean_rad=0.5)
+    assert head_clear_tcp_z(leaning, leaning.kit, p) > head_clear_tcp_z(_standing("bolt_m16x50"), leaning.kit, p) - 0.01

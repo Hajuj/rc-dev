@@ -27,7 +27,7 @@ from policy.config import ControllerParams
 from policy.common.config import TABLE_Z_M
 from policy.common.kit import TRAY_INNER_Y, KitPart
 from policy.controller.grasp import (MM, GraspCandidate, bolt_axis_points, classify_bolt, free_yaws,
-                                     quat_to_matrix, rotation_for_axis, tray_center)
+                                     head_clear_tcp_z, quat_to_matrix, rotation_for_axis, tray_center)
 
 UPRIGHT_MIN_DOWN = 0.98        # head direction's downward component: within about 11 degrees of vertical
 STANDING = "standing"
@@ -123,7 +123,9 @@ def standing_bolt_grasp(part: PartEstimate, params: ControllerParams) -> GraspCa
     kit = part.kit
     assert kit is not None
     bottom = part.position[2] - 0.5 * (kit.length + kit.height) * MM
-    drop = params.fingertip_below_tcp_m + params.standing_fingertip_margin_m
+    # ... and above its head: closed on the shank beside the wider head, the pads would hold the bolt by it.
+    drop = max(params.fingertip_below_tcp_m + params.standing_fingertip_margin_m,
+               head_clear_tcp_z(part, kit, params) - bottom)
     return GraspCandidate(np.array([part.position[0], part.position[1], bottom + drop]), free_yaws(), drop)
 
 

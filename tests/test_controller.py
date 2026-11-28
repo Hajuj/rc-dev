@@ -245,11 +245,11 @@ def test_bolt_rotation_aligns_axis_and_preserves_handedness() -> None:
 
 
 @pytest.mark.parametrize(("kit_id", "length_mm", "expected_gap_m"), [
-    ("bolt_m16x50", 50, 0.011),
-    ("bolt_m16x50", 45, 0.011),
+    ("bolt_m16x50", 50, 0.0145),     # the whole pad on the shank: half-width 13.5 mm + 1 mm
+    ("bolt_m16x50", 45, 0.0145),
     ("bolt_m24x70", 70, 0.0301),
 ])
-def test_bolt_grasp_preserves_tip_span_for_upright_clearance(kit_id, length_mm, expected_gap_m) -> None:
+def test_bolt_grasp_keeps_the_pads_off_the_head_and_the_tip_span(kit_id, length_mm, expected_gap_m) -> None:
     from dataclasses import replace
 
     from policy.controller.grasp import bolt_axis_points, bolt_near_head_grasp

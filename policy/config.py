@@ -62,6 +62,10 @@ class ControllerParams:
     # deep into its hole: the TCP stays this far above the fixture's top face at release, which is where a
     # 39 mm span at full depth puts it, so the wrist and the gripper body come no lower than before. 0 = off.
     bolt_insert_min_tcp_height_m: float = 0.025
+    # A bolt standing (or leaning) on its head is gripped with the fingertips this far above its head: closed
+    # on the shank they would otherwise end beside the wider head and hold the bolt by it (pad-to-head load
+    # 69-101 N for every kit bolt). Negative = the fingertips may end beside the head, as before.
+    bolt_head_clear_margin_m: float = 0.001
     fingertip_clear_tcp_m: float = 0.137      # lowest TCP height that keeps closed fingertips off the table
     pad_half_width_m: float = 0.0135          # finger pad half-extent along TCP x (bolt axis when upright)
     pad_fixture_margin_m: float = 0.005       # pads' lowest edge above the fixture top at release
