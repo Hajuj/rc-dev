@@ -12,6 +12,20 @@ measurements, clamped reps, `/act` p95, max `/act` seconds per rep), saves `runs
 | `modal_engine.py` | B21: engine image, `EngineProcesses` (one engine per port), `bench`, `serve` (tunnel URLs) |
 | `packs.py` | one `--task-packs` dir = `tools/tasks_extra/*.json` + `profiles/eval.json` (B33) |
 | `shards.py` | task lists, seed specs, shards, judged-image package pins (no Modal; tested) |
+| `gate.py` | pre-submit gate: candidate vs last submission on the same tasks/seeds/profiles, PASS / FAIL / INCONCLUSIVE |
+
+## Pre-submit gate (run before every hourly submission)
+
+```sh
+MODAL_PROFILE=<you> python -m tools.eval.gate --baseline-commit <last submitted sha> \
+    --baseline-revision <its model sha> --candidate-revision <model sha to submit> \
+    [--candidate-commit HEAD] [--tasks default] [--seeds 0-4] [--profiles public,eval] [--max-containers 40]
+```
+
+Runs every (arm, profile) as one `modal_eval` run at once (~$4 and a few minutes for 31 tasks × 5 seeds × 2
+profiles × 2 arms, plus GPU queueing), reusing any earlier complete run with the same commit, weights, pack, tasks,
+seeds and profile (so the last submission's arm is usually free). PASS = strictly better on mean points, then
+completion, mean Q on completions, fewer median steps. Exit code 0 only on PASS. Report: `runs/<HHMM>-gate/report.md`.
 
 ## Modal (the default for real numbers)
 
