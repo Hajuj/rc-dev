@@ -234,6 +234,51 @@ def test_expert_seats_bolt_head_up(kin: Kinematics, engine_path, monkeypatch, si
     assert result.success, result
 
 
+@pytest.mark.parametrize("case", ["safe", "blocked_opening", "unbound_nut", "different_pose"])
+def test_loaded_bolt_returns_to_pickup_before_independent_nut(kin: Kinematics, monkeypatch, case: str) -> None:
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller import Controller
+    from policy.controller.motion import PlanningError
+    from policy.controller.state_machine import Phase
+
+    controller = Controller(kin)
+    fixture = FixtureEstimate((0.6, 0.0, -0.187), 0.0)
+    bolt = PartEstimate("bolt", "bolt_m16x50", (0.48, -0.32, -0.175), (1.0, 0.0, 0.0, 0.0))
+    nut = PartEstimate("nut", "nut_m30", (0.7, -0.25, -0.174), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (bolt,) if case == "unbound_nut" else (bolt, nut))
+    spec = TaskSpec((Placement("bolt", "bore_m16"), Placement("nut", "hex_m30")))
+    q = np.asarray(HOME_Q)
+    path = [q + np.array([0.0, 0.0, i * 0.01, 0.0, 0.0, 0.0]) for i in range(1, 6)]
+    controller.state.phase = Phase.OVER_SEAT
+    controller.state.bolt_descent = (q,)
+    controller.state.bolt_lift_path = tuple(path)
+
+    def fail(*_args):
+        raise PlanningError("no upright pose")
+
+    def check(_scene, _path, opening):
+        if case == "blocked_opening" and opening > 0:
+            raise PlanningError("finger clearance")
+
+    monkeypatch.setattr(controller, "_over_seat", fail)
+    monkeypatch.setattr(controller, "_check_bolt_path", check)
+    monkeypatch.setattr(kin, "tcp", lambda joints: Pose(np.array([0., 0., 3 * (joints[2] - q[2])]), np.eye(3)))
+    target = path[-2] if case == "different_pose" else path[-1]
+    controller._plan_start = target
+    controller._advance(scene, spec, target, 0.0, 0.3)
+
+    if case == "safe":
+        assert controller.state.placement_index == 1
+        assert controller.state.phase == Phase.PREGRASP
+        first_open, _ = next((pose, grip) for pose, grip in controller._queue if grip > 0)
+        np.testing.assert_array_equal(first_open, path[0])
+        np.testing.assert_array_equal(controller._queue[-1][0], target)
+        assert controller._queue[-1][1] == 1.0
+    else:
+        assert controller.state.placement_index == 0
+        assert controller.done
+
+
 def test_held_bolt_transforms_camera_pose_but_preserves_privileged_pose(kin: Kinematics) -> None:
     from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate
     from policy.controller import Controller

@@ -234,12 +234,22 @@ class Controller:
     def _skip_failed_bolt(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> bool:
         st, p = self.state, self.params
         next_index = st.placement_index + 1
-        if st.phase != Phase.PREGRASP or spec.ordered or next_index >= len(spec.placements):
+        if spec.ordered or next_index >= len(spec.placements):
             return False
         failed, next_placement = spec.placements[st.placement_index:next_index + 1]
         if (failed.part_track_id in (next_placement.part_track_id, next_placement.on)
                 or (failed.on and failed.on == next_placement.part_track_id)
                 or (failed.seat and failed.seat == next_placement.seat)):
+            return False
+        if st.phase == Phase.OVER_SEAT:
+            part = scene.part(next_placement.part_track_id)
+            if part is None or part.kit is None or not self._supported(next_placement, part):
+                return False
+            if not self._return_bolt_to_pickup(scene, target, gripper):
+                return False
+            self.state = ControllerState(placement_index=next_index, notes=st.notes)
+            return True
+        if st.phase != Phase.PREGRASP:
             return False
         tcp = self.kin.tcp(target)
         transit_z = TABLE_Z_M + FIXTURE_TOP_Z * MM + p.pad_center_below_tcp_m + p.approach_height_m
@@ -255,6 +265,38 @@ class Controller:
         if path:
             self._push(path, gripper)
         self.state = ControllerState(placement_index=next_index, notes=st.notes)
+        return True
+
+    def _return_bolt_to_pickup(self, scene: SceneEstimate, target: np.ndarray, gripper: float) -> bool:
+        st, p = self.state, self.params
+        if (not st.bolt_lift_path or not st.bolt_descent or gripper != CLOSED
+                or not np.allclose(target, st.bolt_lift_path[-1], atol=1e-8, rtol=0)):
+            return False
+        floor = self.kin.tcp(st.bolt_descent[-1]).position[2] + p.release_clearance_m
+        descent = []
+        for q in reversed(st.bolt_lift_path[:-1]):
+            if self.kin.tcp(q).position[2] < floor:
+                break
+            descent.append(q)
+        if not descent:
+            return False
+        release = descent[-1]
+        retreat = [*reversed(descent[:-1]), target]
+        openings = [i / p.bolt_slow_release_steps for i in range(1, p.bolt_slow_release_steps + 1)]
+        try:
+            self._check_bolt_path(scene, [target, *descent], CLOSED)
+            for opening in openings:
+                self._check_bolt_path(scene, [release], opening)
+            self._check_bolt_path(scene, [release, *retreat], OPEN)
+        except PlanningError as exc:
+            st.notes.append(f"bolt set-down: {exc}")
+            return False
+        self._push(descent + hold_for(release, p.settle_before_release_steps), CLOSED)
+        for opening in openings:
+            self._push(hold_for(release, 1), opening)
+        self._push(hold_for(release, p.release_wait_steps), OPEN)
+        self._push(retreat + hold_for(target, p.settle_over_seat_steps), OPEN)
+        st.notes.append("set down bolt at pickup before the next independent placement")
         return True
 
     @staticmethod
