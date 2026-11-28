@@ -1,0 +1,8 @@
+name: pr30-on-main
+owner: Devin
+branch: arena/pr30-on-main
+sha: 48addff16da45b042de5767bea8e0e5c573f1245
+weights_repo: JobSeekers/rc-policy-weights
+revision: a67a2c5dee192e70beb93ebf559ee45835dc0eab
+entrypoint: policy.entry:TeamPolicy
+notes: PR #30 safe survey (B24) merged on main [devin/b24-safe-survey merged on main]
