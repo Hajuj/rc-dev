@@ -251,3 +251,53 @@ def test_fresh_enough_cutoff_is_scripted_only(tmp_path):
     os.utime(run / "episodes.json", (0, 0))  # 1970: before the eval-image fix
     assert not arena.fresh_enough(run, "scripted")
     assert arena.fresh_enough(run, "v13-learned")
+
+
+def _arena_tmp(tmp_path, monkeypatch):
+    for name, sub in (("CANDIDATES", "candidates"), ("RESULTS", "results")):
+        (tmp_path / sub).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(arena, name, tmp_path / sub)
+    monkeypatch.setattr(arena, "BANKED", tmp_path / "banked.json")
+    monkeypatch.setattr(arena, "NEXT", tmp_path / "NEXT_SUBMISSION.json")
+    monkeypatch.setattr(arena, "on_origin", lambda sha: ["origin/main"])
+
+
+def _register(tmp_path, name, sha="abcdef1234", rev="0123456789abcdef"):
+    (tmp_path / "candidates" / f"{name}.yaml").write_text(
+        f"name: {name}\nowner: T\nbranch: main\nsha: {sha}\nweights_repo: O/w\nrevision: {rev}\n")
+    return arena.by_name(name)
+
+
+def _result(cand, image, points, gate="PASS"):
+    tasks = arena.SUITE["proxy_tasks"][:6] + arena.SUITE["public_tasks"]
+    eps = [ep(t, s, "public", points if t in arena.SUITE["proxy_tasks"] else 50.0) for t in tasks for s in range(3)]
+    arena.save_result(cand, {"name": cand.name, "sha": cand.sha, "revision": cand.revision, "weights_repo": "O/w",
+                             "suite_version": arena.SUITE["version"], "image": image, "complete": True,
+                             "metrics": arena.summarize(eps), "episodes": eps, "gate": {"verdict": gate}})
+
+
+def test_bank_needs_an_image_when_both_exist_and_saves_it(tmp_path, monkeypatch):
+    _arena_tmp(tmp_path, monkeypatch)
+    cand = _register(tmp_path, "c1")
+    _result(cand, "scripted", 10.0)
+    _result(cand, "v13-learned", 40.0)
+    with pytest.raises(SystemExit, match="specify --image"):
+        arena.bank(cand, 30.3, "145")
+    arena.bank(cand, 30.3, "145", image="v13-learned")
+    banked = arena.load_banked()
+    assert banked["image"] == "v13-learned" and banked["metrics"]["ranked"]["mean_points"] == pytest.approx(40.0)
+
+
+def test_select_never_mixes_images(tmp_path, monkeypatch):
+    _arena_tmp(tmp_path, monkeypatch)
+    base = _register(tmp_path, "base", sha="1111111aaa")
+    _result(base, "v13-learned", 10.0)
+    arena.bank(base, 30.3, "145", image="v13-learned")
+    other = _register(tmp_path, "other", sha="2222222bbb")
+    _result(other, "scripted", 90.0)  # only a scripted row: must not be compared with the learned banked best
+    decision = arena.select()
+    assert decision["image"] == "v13-learned" and decision["action"] == "keep" and "candidate" not in decision
+    crossed = arena.select(image="scripted")
+    assert crossed["cross_image"] and crossed["action"] == "blocked"
+    _result(other, "v13-learned", 90.0)
+    assert arena.select()["action"] == "submit"

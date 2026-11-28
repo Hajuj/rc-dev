@@ -875,20 +875,29 @@ def select(image: str | None = None) -> dict[str, Any]:
     and hourly; Devin submits from it once the commit is on origin/main and the rolling 60-min cooldown is over."""
     banked = load_banked()
     base_rows = keyed(banked["episodes"]) if banked and banked.get("suite_version") == SUITE["version"] else {}
+    banked_image = (banked or {}).get("image", "scripted")
+    # One image per decision: a candidate's scripted and v13-learned rows are different measurements, so they are
+    # never pooled. Default = the banked best's image; another image only when asked for explicitly.
+    # With nothing banked there is no comparison to mix, so every image competes.
+    modes = (image,) if image else ((banked_image,) if banked else IMAGES)
     pool = []
     for cand in candidates():
-        for mode in IMAGES if image is None else (image,):
-            res = load_result(cand, mode)
+        for m in modes:
+            res = load_result(cand, m)
             if res and res.get("complete") and (res.get("gate") or {}).get("verdict") == "PASS":
                 pool.append((res["metrics"]["ranked"]["mean_points"], cand, res))
-    decision: dict[str, Any] = {"at": time.strftime("%a %H:%M"), "suite_version": SUITE["version"],
+    pool.sort(key=lambda entry: -entry[0])
+    mode = pool[0][2].get("image", "scripted") if pool and not image and not banked else (image or banked_image)
+    decision: dict[str, Any] = {"at": time.strftime("%a %H:%M"), "suite_version": SUITE["version"], "image": mode,
+                                "banked_image": banked_image, "cross_image": bool(banked) and mode != banked_image,
                                 "banked": banked and {k: banked[k] for k in ("name", "sha", "weights_repo", "revision")}}
     if not pool:
         decision.update(action="keep", reason="no evaluated candidate with gate PASS")
     else:
         pool.sort(key=lambda t: -t[0])
         score, cand, res = pool[0]
-        if banked and res["sha"] == banked["sha"] and res["revision"][:7] == banked["revision"][:7]:
+        if (banked and res["sha"] == banked["sha"] and res["revision"][:7] == banked["revision"][:7]
+                and mode == banked_image):
             decision.update(action="keep", reason=f"best gated candidate {cand.name} is the banked best")
         else:
             ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
@@ -912,6 +921,9 @@ def select(image: str | None = None) -> dict[str, Any]:
                                                        f"{ci['hi']:+.2f}])")
             elif not decision["on_origin"]:
                 decision.update(action="blocked", reason=f"{cand.name} commit is on no origin branch")
+            elif decision["cross_image"]:
+                decision.update(action="blocked", reason=f"{cand.name} ({mode}) vs banked ({banked_image}) mixes eval "
+                                                          f"images: score the banked best on {mode} first")
             else:
                 decision.update(action="submit", reason="beats banked beyond seed noise, gate PASS")
     NEXT.write_text(json.dumps(decision, indent=1) + "\n")
@@ -953,16 +965,25 @@ def record_official(cand: Candidate, score: float, submission_id: str, public: f
         print(f"[arena] banked best is now {cand.name} (official {score})", flush=True)
 
 
-def bank(cand: Candidate, official: float | None, submission_id: str) -> None:
-    """Set the banked best directly (bootstrap: the submission already scored before the arena existed)."""
-    res = load_result(cand)
+def bank(cand: Candidate, official: float | None, submission_id: str, image: str | None = None) -> None:
+    """Set the banked best directly (e.g. a submission scored on a path the arena didn't hand off). With results for
+    more than one image, `image` is required: the banked row is the measurement of what was submitted."""
+    if image is None:
+        results = [res for mode in IMAGES if (res := load_result(cand, mode)) is not None]
+        if len(results) > 1:
+            raise SystemExit(f"[arena] {cand.name} has results for {len(results)} images; specify --image")
+        res = results[0] if results else None
+    else:
+        res = load_result(cand, image)
     if res is None:
-        raise SystemExit(f"[arena] {cand.name} has no suite v{SUITE['version']} result")
+        raise SystemExit(f"[arena] {cand.name} has no suite v{SUITE['version']} result"
+                         + (f" for image {image}" if image else ""))
     if official is not None:
         res.update(official=official, official_id=submission_id)
         save_result(cand, res)
     BANKED.write_text(json.dumps({**{k: res[k] for k in ("name", "sha", "weights_repo", "revision", "suite_version",
                                                           "metrics", "episodes")},
+                                  "image": res.get("image", "scripted"),
                                   "official": official, "official_id": submission_id}, indent=1) + "\n")
 
 
@@ -1040,6 +1061,7 @@ def main(argv: list[str] | None = None) -> int:
     bk.add_argument("name")
     bk.add_argument("--official", type=float, default=None)
     bk.add_argument("--id", default="")
+    bk.add_argument("--image", choices=IMAGES, help="required when the candidate has results for several images")
     cy = sub.add_parser("cycle")
     cy.add_argument("--gpus", type=int, default=min(MAX_ARENA_GPUS, max_gpus(MAX_ARENA_GPUS)))
     args = ap.parse_args(argv)
@@ -1065,7 +1087,7 @@ def main(argv: list[str] | None = None) -> int:
         record_official(by_name(args.name), args.score, args.id, args.public, image=args.image)
         board()
     elif args.cmd == "bank":
-        bank(by_name(args.name), args.official, args.id)
+        bank(by_name(args.name), args.official, args.id, image=args.image)
         board()
     elif args.cmd == "cycle":
         fresh = [c for c in candidates() if load_result(c) is None]
