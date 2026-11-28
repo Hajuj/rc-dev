@@ -363,7 +363,16 @@ def merged_on_main(name: str, branch: str) -> str:
         merged = in_tmp("rev-parse", "HEAD").stdout.strip()
     finally:
         git("worktree", "remove", "--force", str(tmp), check=False)
-    git("push", "--quiet", "origin", f"{merged}:refs/heads/arena/{name}")
+    # arena/<name> is a scoring branch the arena owns: re-registering moves it (never main). Other sessions' syncs
+    # can hold ref locks for a moment, so retry.
+    for _ in range(3):
+        out = subprocess.run(["git", "push", "--quiet", "--force", "origin", f"{merged}:refs/heads/arena/{name}"],
+                             cwd=REPO_ROOT, capture_output=True, text=True)
+        if out.returncode == 0:
+            break
+        time.sleep(5)
+    else:
+        raise SystemExit(f"[arena] could not push arena/{name}: {out.stderr.strip()[-300:]}")
     return merged
 
 
