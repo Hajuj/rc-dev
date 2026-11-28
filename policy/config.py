@@ -59,9 +59,11 @@ class ControllerParams:
     # 2.5 mm of each pad on its head (pad-to-head load 88 N, bolt turned 6-7 degrees in the grip).
     bolt_upright_min_head_gap_m: float = 0.0145
     # A bolt gripped nearer its tip than bolt_upright_min_tip_span_m (the M16x50 now: 35.5 mm) is pushed less
-    # deep into its hole by the difference (10.5 mm instead of 14): the gripper then comes exactly as low over
-    # the fixture as it did with the 39 mm span, and the bore guides the rest. 0 = full depth whatever the span.
+    # deep into its hole by the difference, at every depth tried (10.5, 5.5 and 2.5 mm instead of 14, 9 and 6):
+    # the gripper then comes exactly as low over the fixture as it did with the 39 mm span, so the same
+    # headings stay clear of the block, and the bore guides the rest. 0 = full depth whatever the span.
     bolt_short_span_shallow_insert: int = 1
+    bolt_insert_floor_depth_m: float = 0.002  # never release a bolt with less of its tip than this in the bore
     # A bolt standing (or leaning) on its head is gripped with the fingertips this far above its head: closed
     # on the shank they would otherwise end beside the wider head and hold the bolt by it (pad-to-head load
     # 69-101 N for every kit bolt). Negative = the fingertips may end beside the head, as before.

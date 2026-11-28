@@ -13,6 +13,7 @@ from policy.common.kit import FIXTURE_TOP_Z, KIT  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate  # noqa: E402
 from policy.config import DEFAULT_PARAMS  # noqa: E402
 from policy.controller.grasp import bolt_axis_points, bolt_near_head_grasp  # noqa: E402
+from policy.controller.motion import PlanningError  # noqa: E402
 from policy.controller.state_machine import Controller  # noqa: E402
 from policy.kinematics import Kinematics, Pose  # noqa: E402
 
@@ -66,6 +67,38 @@ def test_short_grip_span_is_seated_less_deep(monkeypatch: pytest.MonkeyPatch, sp
     insert, _, _ = controller._plan_bolt_insert(SceneEstimate(fixture, (), privileged=True), start,
                                                 np.array([0.0, 0.0, top - tip_height]), level)
     assert (top - (insert[2] - 0.060)) / MM == pytest.approx(depth_mm, abs=0.05)
+
+
+@pytest.mark.parametrize("span_mm, depths_mm", [(39.0, (14.0, 9.0, 6.0)), (35.5, (10.5, 5.5, 2.5))])
+def test_every_insert_depth_tried_follows_the_grip_span(monkeypatch: pytest.MonkeyPatch, span_mm: float,
+                                                        depths_mm: tuple[float, ...]) -> None:
+    """Refused depths step down to a floor that is lower by the same span deficit: same gripper heights."""
+    kin = Kinematics()
+    controller = Controller(kin)
+    fixture = FixtureEstimate((0.62, 0.05, TABLE_Z_M), 0.0)
+    top = TABLE_Z_M + FIXTURE_TOP_Z * MM
+    start = np.array(HOME_Q)
+    tcp = kin.tcp(start)
+    level = np.column_stack([[0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]])
+    tried: list[float] = []
+
+    def line(_kin, _start, pose, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        tried.append(float(pose.position[2]))
+        return [start.copy()]
+
+    def refuse(*args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        raise PlanningError("bolt motion lacks fixture, arm or finger clearance")
+
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", line)
+    monkeypatch.setattr(controller, "_check_bolt_path", refuse)
+    controller.state.bolt_hole = True
+    controller.state.bolt_tip_span_m = span_mm * MM
+    tip_height = tcp.position[2] - 0.060
+    with pytest.raises(PlanningError):
+        controller._plan_bolt_insert(SceneEstimate(fixture, (), privileged=True), start,
+                                     np.array([0.0, 0.0, top - tip_height]), level)
+    depths = sorted({round((top - (z - 0.060)) / MM, 1) for z in tried if top - (z - 0.060) > 0.5 * MM}, reverse=True)
+    assert depths == pytest.approx(list(depths_mm), abs=0.05)
 
 
 def test_grasp_planning_records_the_tip_span() -> None:

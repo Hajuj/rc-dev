@@ -1084,12 +1084,14 @@ class Controller:
         lowest_pad = min(0.0, p.fingertip_below_tcp_m * r[2, 2]) - p.pad_half_width_m * abs(r[2, 0])
         mouth_z = TABLE_Z_M + FIXTURE_TOP_Z * MM
         available_depth = tcp.position[2] + correction[2] - mouth_z + lowest_pad - p.pad_fixture_margin_m
-        depth = min(p.bolt_max_insert_depth_m, available_depth)
         span = self.state.bolt_tip_span_m
-        if p.bolt_short_span_shallow_insert and span is not None:   # a short grip span is seated less deep
-            shallow = p.bolt_max_insert_depth_m - max(0.0, p.bolt_upright_min_tip_span_m - span)
-            depth = min(depth, max(p.bolt_insert_min_depth_m, shallow))
-        if depth < p.bolt_insert_min_depth_m:
+        # A short grip span is seated less deep by what it lacks: the gripper then stands at every depth
+        # tried exactly as high over the fixture as with a full span.
+        short = max(0.0, p.bolt_upright_min_tip_span_m - span) if (
+            p.bolt_short_span_shallow_insert and span is not None) else 0.0
+        min_depth = max(p.bolt_insert_floor_depth_m, p.bolt_insert_min_depth_m - short)
+        depth = min(p.bolt_max_insert_depth_m - short, available_depth)
+        if depth < min_depth:
             raise PlanningError("insufficient pad clearance for bolt insertion")
         above_mouth = tcp.position + np.array([correction[0], correction[1], 0.0])
         path = cartesian_line(self.kin, target, Pose(above_mouth, r), p.cart_speed_mps,
@@ -1110,9 +1112,9 @@ class Controller:
                 self._check_bolt_path(scene, path + descent, CLOSED)
                 self._check_bolt_path(scene, [descent[-1], *retreat], OPEN)
             except PlanningError:
-                if depth <= p.bolt_insert_min_depth_m:
+                if depth <= min_depth:
                     raise
-                depth = max(p.bolt_insert_min_depth_m, depth - p.bolt_insert_depth_step_m)
+                depth = max(min_depth, depth - p.bolt_insert_depth_step_m)
                 continue
             break
         return insert, path + descent, retreat
