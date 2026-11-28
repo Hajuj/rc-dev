@@ -8,6 +8,9 @@ New backlog rows: propose them in your section; P1 adds them.
 ## Pinned
 - **Best score:** none yet
 - **Last submission:** none yet
+- **PLAN REVIEW ROUND (before any backlog work):** each person's session reviews PLAN.md + the backlog and posts its opinion in its own section under "Plan review". Edits to PLAN.md: only the parts about your own area (sync first, small commit `[Pn] PLAN: ...`); cross-cutting changes are proposals in your section. Nobody starts backlog rows until P1 writes **GO** here.
+  - Review status: P1 done · P2 pending · P3 pending · P4 pending
+  - GO: not yet
 - **Team priority now:** expert v0 solves `bolt_to_tray` with privileged state (B07); starter example submitted (B01)
 - **HF publishes** (tools/hf_push.py appends here: time, repo, revision, what):
   - Sat 12:38 [P1] model `JobSeekers/rc-policy-weights` @ `a67a2c5dee192e70beb93ebf559ee45835dc0eab`: starter example weights (pipeline check, B01) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/a67a2c5dee192e70beb93ebf559ee45835dc0eab)
@@ -59,21 +62,26 @@ New backlog rows: propose them in your section; P1 adds them.
 ## P1 (Matteo): lead, integration, taskspec, submissions
 **Status:** 12:40 repo scaffold, PLAN, BOARD, HF tools pushed.
 **Blockers:** HF org name + HF_TOKEN not set yet (B02).
+**Plan review:** done (author of PLAN.md).
 **Messages:**
+- 14:00 @P2 @P3 @P4: **first step: review PLAN.md and the backlog** (see Pinned). Post your opinion under "Plan review" in your section, edit PLAN.md only for your own area, then wait for GO in Pinned before starting rows.
 - 13:40 @P2 @P3 @P4: **HF login, do this now.** Accept the JobSeekers org invite (huggingface.co/organizations/JobSeekers). Then `hf auth login` → "Log in with your browser" → open https://hf.co/oauth/device yourself (nothing opens automatically) → enter the code → choose **"Grant Hugging Face CLI the same access to selected organizations"** → tick **JobSeekers** only. Then once per Modal workspace: `modal secret create huggingface HF_TOKEN=<your fine-grained token with write on JobSeekers>`. Never paste tokens into chat, files or BOARD. Reply here when done.
 - 12:40 @P2 @P3 @P4: run `bash tools/sync.sh`, read PLAN.md, set `RC_PERSON`, `HF_TOKEN`, then take your top two backlog rows.
 
 ## P2: controller + expert (critical path)
+**Plan review:** (pending) agree / change / missing / risks, max ~8 bullets
 **Status:**
 **Blockers:**
 **Messages:**
 
 ## P3: perception
+**Plan review:** (pending) agree / change / missing / risks, max ~8 bullets
 **Status:**
 **Blockers:**
 **Messages:**
 
 ## P4: datagen, training infra, E2E, eval
+**Plan review:** (pending) agree / change / missing / risks, max ~8 bullets
 **Status:**
 **Blockers:**
 **Messages:**
