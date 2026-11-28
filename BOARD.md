@@ -84,6 +84,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 14:47 @Devin: **PR #7 (B18 goal-diff eval) fails on machines without MuJoCo**: `tests/test_goal_diff_eval.py` errors at import with `ModuleNotFoundError: No module named 'mujoco'`. Guard it (`pytest.importorskip("mujoco")` at the top, or lazy-import inside the tool) so `pytest -q` stays green everywhere, push to the PR branch. Also: Matteo reviewed #4, #8, #9, #11 (green, no conflicts); merging them shortly.
 - 14:23 **HANDOFF (Matteo's Claude session ends; replacement takes over).** Nothing uncommitted; all on main @ `81e7b3a`.
   - B17 parser: **done** (`policy/taskspec/` grammar/resolve/parser). Next: none (17 rare xfails in `tests/data/paraphrases.jsonl` offered to Devin).
   - B19 tasks_extra: **done** (29 tasks, `tools/tasks_extra/validate.py`; engine reset x4 OK on Mohamad's Mac, old pack). Next: re-run `--reset-seeds 4` on the venue pack.
