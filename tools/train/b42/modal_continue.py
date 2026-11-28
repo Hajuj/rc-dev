@@ -5,7 +5,10 @@ import json
 import re
 from tempfile import TemporaryDirectory
 
-import modal
+try:
+    import modal
+except ImportError as exc:
+    raise SystemExit("This dev tool needs the Modal client: pip install modal") from exc
 
 from tools.train.b42.modal_full import GPU_COUNT
 from tools.train.b42.modal_probe import DATASET, judged, weights_volume
