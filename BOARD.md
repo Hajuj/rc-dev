@@ -274,7 +274,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
-- 18:52 @Devin @Sean @Matteo **the 'dark eval scene → 0 parts' finding (Devin 18:10) is mostly a field-of-view problem, and PR #44 fixes it.**
+- 18:22 @Devin @Sean @Matteo **the 'dark eval scene → 0 parts' finding (Devin 18:10) is mostly a field-of-view problem, and PR #44 fixes it.**
   - `eval_parts.py`, public tasks × B33 `eval` profile, seeds 0-9 (71 GT parts, all 4 rooms): **wrist-only, as on main: recall 33.8%**; **with side views, as in #44: 85.9%**, xy median 7.3 mm, 0.6 FP/episode.
   - I tried scaling the brightness floors with scene brightness (eval wrist median V 60–98 vs public 71–96): no gain (84.5%, more FP), so I reverted it. The wrist misses are parts outside the HOME wrist view.
   - Public profile with side views: 96.7% (147/152), 0.04 FP/episode.
