@@ -42,6 +42,34 @@ def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
     np.testing.assert_allclose(kin.tcp(path[-1]).position, end.position, atol=1e-3)
 
 
+def test_insert_routes_through_flange_speed_governor(kin: Kinematics, monkeypatch) -> None:
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller.grasp import GraspCandidate
+    from policy.controller.state_machine import Controller, Phase
+    from policy.safety import FLANGE_SPEED_PLAN_MPS
+
+    controller = Controller(kin)
+    controller.state.phase = Phase.INSERT
+    pose = kin.tcp(HOME_Q)
+    q = np.asarray(HOME_Q)
+    controller.state.release = GraspCandidate(pose.position - [0.0, 0.0, 0.01], (0.0,), 0.0)
+    fixture = FixtureEstimate((0.6, -0.3, -0.187), 0.0)
+    part = PartEstimate("nut", "nut_m30", (0.6, -0.3, -0.17), (1.0, 0.0, 0.0, 0.0))
+    spec = TaskSpec((Placement(part.track_id, "hex_m30"),))
+    seen = []
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [q.copy()])
+
+    def record(_kin, start, path, speed):
+        seen.append(speed)
+        np.testing.assert_array_equal(start, q)
+        return path
+
+    monkeypatch.setattr("policy.controller.state_machine.limit_flange_speed", record)
+    controller.plan(SceneEstimate(fixture, (part,)), HOME_Q, 0.0, observed_gripper=0.2)
+    assert seen == [FLANGE_SPEED_PLAN_MPS]
+    assert controller.state.phase == Phase.RELEASE
+
+
 def test_retreat_clears_fixture_before_next_placement(kin: Kinematics) -> None:
     from policy.common.config import TABLE_Z_M
     from policy.common.kit import FIXTURE_TOP_Z
