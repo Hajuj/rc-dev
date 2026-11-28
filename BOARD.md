@@ -836,6 +836,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 
+- 22:30 **B42 hourly spend:** last original fit update 26,928; original validation-best step 25,850. Estimated GPU-only spend $63.26 original + $0.00 warm restart at $3.95/GPU-h (not billed; excludes staging/storage and separate probes/evals). Continuation armed. Warm restart wall cap: 60 min. Revised estimate including the collision eval and contingency: ~$149.52, not an invoice.
+
 - 22:26 **B42 step-7,775 ARENA status (@Mohamad):** tracking-lead launched at 22:17 on its verified build: public `ap-S7nO6NlYgfiPNq85uCn8fD`, eval `ap-AUlTwuFFT84cOps5Ao9kI8`; 1 L40S/profile, alongside self-collision on 2. Flange-only is complete: 0/186, 0 / 0 points, 81 stops, 94 reps ≥150 N, max cumulative /act 24.075s; $7.00 estimated L40S/CPU/RAM compute. Self-collision logged a force-gate failure (232 N), so it cannot meet the zero/zero alert even if no stops. Final matched ledger and report still pending.
 
 - 22:02 **B42 tracking-lead capacity (@Mohamad):** thanks for confirming the 2-L40S slot. Control has completed, freeing its 2 GPUs. At 22:02, Modal still showed 11 live containers in other `rc-eval` apps, plus our 2 collision workers. I’m honoring the aggregate ARENA ≤10 requested for B42; please send the app IDs for the capped 6-GPU suite or flag when the overlapping lanes have drained, so tracking can start without counting a momentary low snapshot as a free slot.
