@@ -249,9 +249,23 @@ frozen VAE got the [second attempt](https://modal.com/apps/matteo-marelli122/mai
 past that error; the full-window VAE's FlexAttention mask construction then tried
 to allocate **1,180.97 GiB** on the 178.36 GiB B200, including with encoder compilation
 enabled. The v13 image ships no native NATTEN kernels (pack KSI-030). The two apps cost
-`$0.15569` and `$0.21576`. No loss trend, saved checkpoint or eager checkpoint result
-exists. Fix the training-side video encoding before a further run; the offline
-single-frame serving benchmark is not evidence that full-window training fits.
+`$0.15569` and `$0.21576`. The earlier `No module named 'tools'` failure was
+fixed by including `tools` in the Modal image; the subsequent data smoke and GPU
+attempts reached the remote job.
+
+A [third attempt](https://modal.com/apps/matteo-marelli122/main/ap-F08IinYuPvxwFal9XIusaP)
+tested bounded temporal windows using the upstream halo-aware Swin blocks. The
+trace reached the windowed encoder on B200, but Torch hit its mask recompile
+limit (64); NATTEN's FlexAttention mask construction then requested another
+**116.64 GiB** with only **20.81 GiB** free. The process was already using
+**157.53 GiB GPU** at that point; that's not a sampled CPU+GPU peak. The
+experimental change was not retained. Across the three attempts, **0/25 updates**
+completed: there is no per-update loss or throughput, CPU+GPU peak, checkpoint,
+or eager checkpoint benchmark. The third app's compute cost is estimated at
+~$0.35 from its three-minute lifetime and listed rates, pending posted billing.
+Before retrying, validate one complete training window with a compatible native
+NATTEN training image; the single-frame serving benchmark does not exercise
+this mask path.
 
 **Rollout go/no-go.** On pack `a4979fcf`, run paired scripted vs hybrid policies on
 at least ten seeds per task per profile across public, held-out task compositions
