@@ -181,7 +181,9 @@ def test_thin_washer_is_held_without_closing_fully(kin: Kinematics) -> None:
     rim = KIT["washer_m20"].outer_diameter * MM
     hold = washer_hold(thin, params)
     assert hold == pytest.approx(opening_for_gap(rim - params.washer_squeeze_m, params))
-    assert washer_hold(WASHER, params) == CLOSED and washer_hold(thin, PARAMS) == CLOSED
+    assert washer_hold(WASHER, params) == CLOSED
+    assert washer_hold(thin, replace(PARAMS, washer_light_grip_max_thickness_m=0.0)) == CLOSED
+    assert washer_hold(WASHER, DEFAULT_PARAMS) == CLOSED and washer_hold(thin, DEFAULT_PARAMS) > CLOSED
 
     controller = Controller(kin, params)
     grasp = washer_grasp(thin, FIXTURE, params)

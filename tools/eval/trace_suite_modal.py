@@ -59,6 +59,7 @@ class _TracingCatalog:
 def _row(env: Any, action: Any, result: Any, controller: Any) -> dict:
     import math
 
+    import mujoco
     import numpy as np
 
     model, data = env.model, env.data
@@ -71,11 +72,19 @@ def _row(env: Any, action: Any, result: Any, controller: Any) -> dict:
     # Pad face normal (the box's thin axis) in the TCP frame: its z component is the pad's lean off the approach axis.
     lean = [round(float((tcp_rot.T @ data.geom_xmat[g].reshape(3, 3)[:, 2])[2]), 4) for g in pads]
     touching: dict[str, set[str]] = {}
-    for contact in data.contact[:data.ncon]:
+    head_force: dict[str, float] = {}       # summed normal force between the gripper and a bolt's head collider
+    wrench = np.zeros(6)
+    for index, contact in enumerate(data.contact[:data.ncon]):
         for a, b in ((int(contact.geom1), int(contact.geom2)), (int(contact.geom2), int(contact.geom1))):
             part = env._geom_part.get(a)  # noqa: SLF001 - no public contact table
             if part is not None:
-                touching.setdefault(part, set()).add(model.body(model.geom_bodyid[b]).name.replace("gripper/", "g/"))
+                other = model.body(model.geom_bodyid[b]).name
+                touching.setdefault(part, set()).add(other.replace("gripper/", "g/"))
+                # A bolt's head is its only mesh collider (hex prism); the shank is a cylinder.
+                if other.startswith("gripper/") and int(model.geom_type[a]) == int(mujoco.mjtGeom.mjGEOM_MESH) \
+                        and int(model.geom_contype[a]):
+                    mujoco.mj_contactForce(model, data, index, wrench)
+                    head_force[part] = head_force.get(part, 0.0) + abs(float(wrench[0]))
     evaluation = getattr(env, "last_eval", None)
     goals = {g.goal.part: g for g in evaluation.goals} if evaluation is not None else {}
     parts = {}
@@ -87,7 +96,7 @@ def _row(env: Any, action: Any, result: Any, controller: Any) -> dict:
             "rot": [round(float(v), 5) for v in rot.flatten()],
             "up_tcp": [round(float(v), 4) for v in tcp_rot.T @ rot[:, 2]],
             "speed": round(float(np.linalg.norm(data.cvel[env.part_body[name]][3:])), 4),
-            "touch": sorted(touching.get(name, ())),
+            "touch": sorted(touching.get(name, ())), "head_force": round(head_force.get(name, 0.0), 1),
             "ok": [int(goal.pose_ok), int(goal.released), int(goal.at_rest)],
             "q": round(float(goal.quality), 3), "limit": goal.quality_limit}
     return {
@@ -103,6 +112,7 @@ def _row(env: Any, action: Any, result: Any, controller: Any) -> dict:
         "fixture": [round(float(v), 5) for v in (*data.xpos[model.body("fixture").id][:2],
                                                  math.atan2(data.xmat[model.body("fixture").id][3],
                                                             data.xmat[model.body("fixture").id][0]))],
+        "peak_force": round(float(((result.limits or {}).get("safety_peaks") or {}).get("tcp_force_n", 0.0)), 1),
         "hold": int(env.hold), "parts": parts}
 
 

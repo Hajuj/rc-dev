@@ -44,6 +44,14 @@ class ControllerParams:
     topple_overtravel_m: float = 0.02         # end this far past the far face
     topple_speed_mps: float = 0.10
     settle_steps: int = 10                    # let a pushed part come to rest before re-reading the scene
+    # A nut on edge that goes to the tray is gripped as it stands (policy/controller/nut_on_edge.py) once this
+    # many pushes have left it on edge: 0 = at once, without a push; a large number = never.
+    nut_edge_grasp_after_pushes: int = 99
+    nut_edge_tip_clearance_m: float = 0.002   # fingertips above the table, closed on the nut's faces
+    # Nuts let go on edge land where they are dropped and a second one stays balanced on the first: each tray
+    # placement of the task gets its own spot along the tray, this far apart, at most this far from its middle.
+    nut_edge_tray_spacing_m: float = 0.08
+    nut_edge_tray_reach_m: float = 0.065
     # Bolts into holes (B08)
     bolt_grip_below_head_m: float = 0.017     # grasp point this far below the head (pad half-width 13.5 mm + margin)
     bolt_upright_min_tip_span_m: float = 0.039  # tip-to-grip span to keep the wrist mount clear at shallow seating
@@ -91,6 +99,13 @@ class ControllerParams:
     # A lying bolt whose pick with the fingers wide open has no clear descent (it lies close to the fixture) is
     # tried again with the fingers this far off the shank on either side. 0 = no such second try.
     bolt_narrow_pregrasp_margin_m: float = 0.02
+    # 1 = each grasp tilt is tried wide open, then narrow, before the next tilt (so an upright narrow grasp is
+    # preferred to a tilted wide one); 0 = every tilt wide open first, then every tilt narrow.
+    bolt_upright_grasp_first: int = 0
+    # Closed on the shank the fingertips reach deepest; a tilted grasp puts one of them several millimetres into
+    # the table and the arm presses on it (measured 84-144 N). A grasp is raised by just as much as keeps the
+    # fingertips from ending deeper than this.
+    bolt_grip_table_interference_m: float = 0.0015
     bolt_short_grasp_fraction: float = 0.34
     bolt_max_insert_depth_m: float = 0.014
     bolt_fixture_wall_m: float = 0.004
@@ -110,6 +125,7 @@ class ControllerParams:
     pad_opening_c0: float = 0.1277
     pad_opening_c1: float = 5.8317
     pad_opening_c2: float = 7.1968
+    pad_thickness_m: float = 0.0075           # finger pad, face to back
     # Flat washer pinch at the ends of the 2F-140 pads, and controlled placement.
     washer_tip_clearance_m: float = 0.0016     # fingertips above the washer's underside once closed on its rim
     washer_descent_check_lift_m: float = 0.006  # the descent onto a washer is checked against the fixture down to
@@ -119,9 +135,13 @@ class ControllerParams:
     washer_close_steps: int = 8                # steps of the slow part of the closure (0: snap shut)
     washer_squeeze_m: float = 0.004            # the slow closure ends this far inside the rim
     washer_grip_settle_steps: int = 5          # fully closed and still before lifting
-    # A washer no thicker than this is held at the end of the slow closure instead of fully closed: the full
-    # grip force squeezes a thin washer out from between the fingertips. 0 = every washer is held fully closed.
-    washer_light_grip_max_thickness_m: float = 0.0
+    # A washer no thicker than this (the 2.5-3 mm M12-M20 ones; the M33 is 5 mm) is held at the end of the slow
+    # closure instead of fully closed: the full grip force squeezes a thin washer out from between the
+    # fingertips. 0 = every washer is held fully closed.
+    washer_light_grip_max_thickness_m: float = 0.004
+    # ... and its rim is only 2.5-3 mm high: the fingertips come down to this far above its underside (the usual
+    # clearance leaves 1.4 mm of rim to hold and the closing pads ride over it).
+    washer_thin_tip_clearance_m: float = 0.0016
     washer_release_steps: int = 6              # steps of the slow release over a bore or a standing bolt
     washer_release_wait_steps: int = 6         # open and still after it, before the retreat
     washer_cart_speed_mps: float = 0.12        # onto the washer, and the last stretch down to a bore or a bolt

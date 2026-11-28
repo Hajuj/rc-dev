@@ -24,7 +24,8 @@ from policy.controller.grasp import (
     tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
-from policy.controller.pads import opening_for_gap
+from policy.controller.nut_on_edge import nut_edge_grasp, tray_slot_offset
+from policy.controller.pads import fingertip_low_point, opening_for_gap
 from policy.controller.standing_tray import (bolt_near_tip_grasp, standing_bolt_grasp, standing_in_tray,
                                              standing_tray_release, upend_in_tray, upend_pick_raise,
                                              upend_pick_rotation, upend_release_height, upend_releases,
@@ -97,6 +98,7 @@ class ControllerState:
     slow_retry: bool = False                     # moves after an empty closure go at the bolt speed
     hold_grip: float = CLOSED                    # gripper command while the part is held (a thin washer: not shut)
     lay_spot: int = 0                            # which lay-down spot the next planning call tries
+    tray_shift_m: float = 0.0                    # release offset along the tray's long side (nut held on edge)
 
 
 class Controller:
@@ -281,7 +283,12 @@ class Controller:
                 if st.nut_toppled_xy is not None:
                     raise PlanningError(f"no fresh pose after toppling {part.track_id}")
                 rot = quat_to_matrix(part.orientation)
-                if part.kit.kind == PartKind.NUT and classify_nut(rot) == StartState.ON_EDGE:
+                on_edge = part.kit.kind == PartKind.NUT and classify_nut(rot) == StartState.ON_EDGE
+                if (on_edge and placement.seat == "tray" and not placement.pose
+                        and st.topples >= p.nut_edge_grasp_after_pushes):
+                    self._pregrasp(scene, part, placement, target, nut_edge_grasp(part, part.kit, p))
+                    st.tray_shift_m = tray_slot_offset(spec, st.placement_index, p)
+                elif on_edge:
                     self._topple(scene, part, placement, target)
                 else:
                     grasp = (washer_grasp(part, scene.fixture, p) if washer
@@ -568,6 +575,7 @@ class Controller:
         st.nut_yaw_offset = None
         st.bolt_lay = False
         st.lay_spot = 0
+        st.tray_shift_m = 0.0
         st.bolt_pick_opening = OPEN
         st.bolt_reorient_retries = 0
         if grasp_override is not None:
@@ -701,6 +709,7 @@ class Controller:
         st, p = self.state, self.params
         opening = self._pregrasp_opening()
         raises = (0.0, p.bolt_pick_raise_m) if st.bolt_lay else (0.0,)
+        shank = part.kit.shank_diameter * MM
         tilts = (0.0, p.bolt_pick_tilt_rad, -p.bolt_pick_tilt_rad)
         if st.empty_bolt_grasps:               # the first choice closed on nothing: start from the next ones
             shift = st.empty_bolt_grasps % len(tilts)
@@ -711,14 +720,19 @@ class Controller:
         ]
         small_shank = part.kit.shank_diameter * MM <= p.bolt_tip_max_shank_m
         finger_clearance = p.bolt_pick_transit_finger_clearance_m if small_shank and st.retries else None
-        if self._try_bolt_grasp(scene, target, grasp, opening, raises, rotations,
-                                finger_clearance=finger_clearance):
-            return
-        if not st.bolt_lay and p.bolt_narrow_pregrasp_margin_m > 0.0:
-            # Beside the fixture the open fingers (140 mm) do not fit: come down with them just wide of the shank.
-            narrow = opening_for_gap(part.kit.shank_diameter * MM + 2 * p.bolt_narrow_pregrasp_margin_m, p)
-            if narrow < opening and self._try_bolt_grasp(scene, target, grasp, narrow, raises, rotations,
-                                                         finger_clearance=finger_clearance):
+        # Beside the fixture the open fingers (140 mm) do not fit: a lying bolt is then taken with them just wide
+        # of the shank. Each tilt is tried wide, then narrow, before the next: a tilted grasp shifts the bolt in
+        # the hand by 5-9 mm, which the camera policy cannot see, so the upright narrow grasp comes first.
+        narrow = opening_for_gap(shank + 2 * p.bolt_narrow_pregrasp_margin_m, p)
+        if st.bolt_lay or p.bolt_narrow_pregrasp_margin_m <= 0.0 or narrow >= opening:
+            attempts = [(opening, rotations)]
+        elif p.bolt_upright_grasp_first:
+            attempts = [(width, [rotation]) for rotation in rotations for width in (opening, narrow)]
+        else:
+            attempts = [(opening, rotations), (narrow, rotations)]
+        for width, tilted in attempts:
+            if self._try_bolt_grasp(scene, target, grasp, width, raises, tilted,
+                                    finger_clearance=finger_clearance, grip_gap_m=shank):
                 return
         if st.bolt_lay:
             tip_grasp = bolt_tip_grasp(part, part.kit, grasp.yaws[0], p)
@@ -733,7 +747,8 @@ class Controller:
 
     def _try_bolt_grasp(self, scene: SceneEstimate, target: np.ndarray, grasp: GraspCandidate,
                         opening: float, raises: tuple[float, ...], rotations: list[np.ndarray],
-                        reach: float | None = None, finger_clearance: float | None = None) -> bool:
+                        reach: float | None = None, finger_clearance: float | None = None,
+                        grip_gap_m: float | None = None) -> bool:
         st, p = self.state, self.params
         reach = p.pad_center_below_tcp_m if reach is None else reach
         for raise_m in raises:
@@ -743,6 +758,9 @@ class Controller:
                     r = down @ tilt_r
                     position = grasp.position + reach * (down[:, 2] - r[:, 2])
                     position[2] += raise_m
+                    if grip_gap_m is not None:      # fingertips closed on the shank must not end in the table
+                        low = position[2] + fingertip_low_point(r, grip_gap_m, p) - TABLE_Z_M
+                        position[2] += max(0.0, -p.bolt_grip_table_interference_m - low)
                     above = position + [0.0, 0.0, p.approach_height_m]
                     result = self.kin.solve_ik(Pose(above, r), target)
                     if not result.ok:
@@ -868,6 +886,10 @@ class Controller:
             release = standing_tray_release(scene.fixture, st.grasp.drop_m, p)
         elif placement.seat == "tray":
             release = tray_release(scene.fixture, st.grasp.drop_m, st.axial_grasp, p)
+            if st.tray_shift_m:
+                along = scene.fixture.yaw + np.pi / 2
+                shift = st.tray_shift_m * np.array([np.cos(along), np.sin(along), 0.0])
+                release = GraspCandidate(release.position + shift, release.yaws, release.drop_m)
         else:
             seat = SEATS[placement.seat]
             release = pocket_release(scene.fixture, seat.xy, seat.floor_z, st.grasp.drop_m,
