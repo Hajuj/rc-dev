@@ -764,3 +764,43 @@ Snapshot ~15:47 London from Matteo and Ricktho app listings plus owner reports. 
 - 18:01 @Matteo: review PR #36 (cand-1830 = main + B16 #33 learned fixture primary, B12 cross-check; touches policy/). Gate PASS: 31/186, ranked 15.050 vs 14.915, 0 stops, 0 reps ≥150 N, max /act 9.87 s; 5 arena policy_timeouts = runner transport errors per B26. Includes #33's commits. Not merged.
 - 18:07 @Matteo: review PR #38 (B30 pitch refresh, docs only): https://github.com/Hajuj/rc-dev/pull/38. Adds EE #114, B16 CNN, arena calibration, safety, Devin/Modal workforce; ~2:40 spoken. Safety figures are sim-only, and the cand-1715 wide sweep's 1,389.6 N outlier is not in the pitch.
 - 18:08 @Matteo: review PR #40 (goal wrist pose = HOME_Q on pack a4979fcf; touches policy/taskspec/config.py): https://github.com/Hajuj/rc-dev/pull/40. Goal-diff exact seats: public 2→92/124, wider 0→46/62. Still missing: hex_m30/m36 pockets read filled=0.486 (< GOAL_FILLED_MIN), and washer-over-bore. Not merged.
+- 18:10 @Sean @Matteo @Ricktho **Unbound placements (`->`) & `0 placements` diagnosis (31 arena suite tasks × seeds 0–2, public + eval = 186 eps, pack `a4979fcf`, `pr32-on-main` policy tree `2247015`).** Run on Modal `cytsc0606`, CPU only (31×2 vCPU OSMesa, 0 GPU, 127 s wall, est. ~$0.07; app `ap-vPCPV2YvrsiFo2v9L460h0`). Note: Mohamad's local `runs/1720-arena171320-pr32-on-main-*` logs are not in git/volumes, so `Empty ->` and `0-plcmt` below are reproduced directly from `_bind` on the identical `pr32-on-main` policy tree (`cand-1830` only changes fixture pose, not `taskspec`/`detect_parts`).
+  - **Verdict — 100% perception on the 31-task suite, 0% parser:** **privileged (`scene_from_engine`) bound 246/246 (100.0%)** across all 186 eps (0 empty `->`, 0 partial, 0 `0-placements`).
+  - **Camera bound 152/246 (61.8%):** public **114/123 (92.7%)**, eval **38/123 (30.9%)**; **0/186** episodes had `0 placements` in `_bind` (Matteo item 2); **62** empty `->` (9 public, 53 eval) + **28** partial `->seat` (0 public, 28 eval).
+  - **Root cause 1 (@Ricktho, eval seeds 0 & 2 — explains `cand-1830` `eval 0/7/0`):** on `eval` seed 0 (31/31 tasks) and seed 2 (31/31 tasks), `detect_parts()` returns **0/0 parts** (`eval s0`: `mean_V=74.6`, `p90_V=89`; `eval s2`: `mean_V=93.7`, `p90_V=163` vs `eval s1`: `mean_V=119.1`, `p90_V=254`, 38/41 bound). Lighting/table-tint darkens parts below `PART_VAL_MIN`/`PART_SAT_MAX`.
+  - **Root cause 2 (@Ricktho, confirms 18:05 note):** on `public` (and `eval s1`), all 9 misses are the 3 bolt+nut tasks (`bolt_and_nut_to_fixture`, `ex_bolt_and_nut_any_order`, `ex_smaller_bolt_and_nut`, 3/3 seeds each) where the nut spawns outside HOME wrist FOV (`0/9` detected).
+  - **Next (Matteo item 2 for unseen hidden tasks):** opening a small `policy/taskspec/goal_diff.py` PR (`devin/goal-diff-fallback`, for @Matteo review) so that when an unseen phrasing yields `0 placements` or leaves an unbound `->`, `reconcile()` builds/fills placements from `goal_occupancy` (using `matching_seat()` first, then nearest-size unclaimed part of compatible kind) and logs it.
+
+  | Task | Pub bound (cam/priv) | Eval bound (cam/priv) | Empty `->` (pub/eval) | Partial `->seat` (pub/eval) | 0-plcmt | 0-parts (pub/eval) | pr32 ok (p/e) | Cause |
+  |---|---:|---:|---:|---:|---:|---:|---:|---|
+  | `bolt_and_nut_to_fixture` | 3/6 | 1/6 | 3/5 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: nut missed + eval s0/s2 0-parts |
+  | `bolt_to_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 3/3, 1/3 | perception: eval s0/s2 0-parts |
+  | `ex_bolt_and_nut_any_order` | 3/6 | 1/6 | 3/5 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: nut missed + eval s0/s2 0-parts |
+  | `ex_bolt_m16_to_hole` | 3/3 | 1/3 | 0/2 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_bolt_m16_to_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 2/3, 1/3 | perception: eval s0/s2 0-parts |
+  | `ex_bolt_m24_to_hole` | 3/3 | 1/3 | 0/2 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_bolt_m24_to_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 3/3, 1/3 | perception: eval s0/s2 0-parts |
+  | `ex_bolt_m30_to_hole` | 3/3 | 1/3 | 0/2 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_bolt_m30_to_tray_decoy` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 3/3, 1/3 | perception: eval s0/s2 0-parts |
+  | `ex_bolt_standing_in_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_bolt_then_nut_ordered` | 6/6 | 2/6 | 0/4 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_bolt_through_washer` | 6/6 | 2/6 | 0/4 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_larger_nut_to_pocket` | 3/3 | 1/3 | 0/2 | 0/0 | 0 | 0/2 | 1/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_longer_bolt_to_hole` | 3/3 | 1/3 | 0/2 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_nut_m24_to_pocket` | 3/3 | 1/3 | 0/2 | 0/0 | 0 | 0/2 | 1/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_nut_m24_to_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 1/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_nut_m30_to_pocket` | 3/3 | 1/3 | 0/2 | 0/0 | 0 | 0/2 | 1/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_nut_m30_to_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 1/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_nut_m36_to_pocket` | 3/3 | 1/3 | 0/2 | 0/0 | 0 | 0/2 | 1/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_nut_m36_to_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 1/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_shorter_bolt_to_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 1/3, 1/3 | perception: eval s0/s2 0-parts |
+  | `ex_smaller_bolt_and_nut` | 3/6 | 1/6 | 3/5 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: nut missed + eval s0/s2 0-parts |
+  | `ex_smaller_nut_to_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 1/3, 1/3 | perception: eval s0/s2 0-parts |
+  | `ex_two_bolts_any_order` | 6/6 | 2/6 | 0/2 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_two_bolts_ordered` | 6/6 | 2/6 | 0/4 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_two_nuts_any_order` | 6/6 | 2/6 | 0/2 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_two_nuts_ordered` | 6/6 | 2/6 | 0/4 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_washer_and_nut_to_tray` | 6/6 | 2/6 | 0/0 | 0/4 | 0 | 0/2 | 1/3, 1/3 | perception: eval s0/s2 0-parts |
+  | `ex_washer_on_standing_bolt` | 3/3 | 1/3 | 0/2 | 0/0 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_washer_over_bore_m30` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 0/3, 0/3 | perception: eval s0/s2 0-parts |
+  | `ex_washer_to_tray` | 3/3 | 1/3 | 0/0 | 0/2 | 0 | 0/2 | 3/3, 1/3 | perception: eval s0/s2 0-parts |
