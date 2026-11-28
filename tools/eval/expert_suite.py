@@ -126,6 +126,8 @@ def _drive(episode: Episode) -> None:
     max_steps = min(MAX_STEPS, int(getattr(env, "max_steps", 0) or MAX_STEPS))
     while step < max_steps and not (result is not None and result.done):
         state.begin_step("suite", step)
+        if getattr(_controller, "drop_recovery_xy", None) is not None:
+            _controller.resolve_drop_recovery(True, bool(spec.ordered))   # the privileged scene is always fresh
         actions = _controller.plan(scene_from_engine(env, step), spec, tuple(state.target), state.gripper,
                                    observed_gripper=float(obs.gripper))
         record_phase(episode, _controller, step)

@@ -199,3 +199,52 @@ def test_no_relook_after_a_planning_failure(policy: ScenePolicy, monkeypatch: py
     assert not policy._needs_relook(ep)                                         # noqa: SLF001
     controller.state.retries += 1                                               # an empty closure: no note
     assert policy._needs_relook(ep)                                             # noqa: SLF001
+
+
+def test_controller_notes_are_logged_once_and_restart_with_a_new_list(capsys: pytest.CaptureFixture[str]) -> None:
+    from types import SimpleNamespace
+
+    from policy.learned.scene_policy import Episode, log_new_notes
+
+    controller = SimpleNamespace(state=SimpleNamespace(notes=["pregrasp: no safe path"]))
+    ep = Episode("ep-notes", controller)
+    log_new_notes(ep)
+    log_new_notes(ep)  # nothing new: no second line
+    controller.state.notes.append("skipping failed bolt")
+    log_new_notes(ep)
+    controller.state = SimpleNamespace(notes=[])  # a reset controller state starts a fresh list
+    log_new_notes(ep)
+    controller.state.notes.append("verify: nut not seated")
+    log_new_notes(ep)
+    lines = [line for line in capsys.readouterr().out.splitlines() if "controller:" in line]
+    assert lines == ["[scene_policy] ep-notes: controller: pregrasp: no safe path",
+                     "[scene_policy] ep-notes: controller: skipping failed bolt",
+                     "[scene_policy] ep-notes: controller: verify: nut not seated"]
+    log_new_notes(Episode("no-controller"))  # never raises without a controller
+
+
+def test_drop_recovery_look_and_resolution(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A part lost mid-carry: the policy looks where it fell, tells the controller, and does not look twice."""
+    from policy.learned.scene_policy import DROP_LOOK
+
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    step = 0
+    while policy.episode is None or policy.episode.episode_id != "drop" or policy.episode.spec is None:
+        action = policy.act(sample_obs(step, "drop"))
+        step += len(action["actions"]) if action["type"] == "action_chunk" else 1
+    ep = policy.episode
+    controller = ep.controller
+    controller._queue.clear()                                                   # noqa: SLF001
+    controller.state.drop_xy = (0.62, -0.30)
+    controller.state.retries = 1
+    controller.state.notes.append("grip lost during carry; reacquiring")
+    assert policy._queue_drop_look(ep) and ep.look_purpose == DROP_LOOK and ep.look_actions    # noqa: SLF001
+    ep.look_actions.clear()
+    obs = sample_obs(step, "drop")
+    obs["proprio"]["joint_pos"] = [float(v) for v in policy.state.target]
+    assert policy._after_look(ep, obs) is False                                 # noqa: SLF001 - found by the stub
+    assert controller.drop_recovery_xy is None and controller.state.placement_index == 0
+    assert not policy._needs_relook(ep)                                         # noqa: SLF001 - no second look
+    controller.state.drop_xy = (0.62, -0.30)
+    policy._resolve_drop(ep, found=False)                                       # noqa: SLF001
+    assert controller.state.placement_index == 1 and controller.state.notes[-1] == "could not reacquire dropped part"
