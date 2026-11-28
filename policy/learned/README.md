@@ -22,6 +22,26 @@ parser's order is kept (the pictures cannot show order). Runs on CPU, once per e
 - Weights: `<weights>/goal_reader/{goal_reader.safetensors, config.json}`; trained from scratch on renders of
   SimReady Hardware meshes ("SimReady Hardware" by projectsim, CC BY 4.0).
 
-## End-to-end policies (ACT / SmolVLA / FLUX 3 Action)
+## End-to-end ACT (`act_policy.py`, `act_model.py`, `act_governor.py`, `act_config.py`) — B23, ablation and fallback
 
-Not here yet: B23 (ACT ablation) and B28 (FLUX) are gated on BOARD.md.
+`ActPolicy` is a complete `rc_sdk` policy, not part of `TeamPolicy`: three live views + the three goal views
+(ACT has no language input; the goal pictures carry the task) + proprio -> a chunk of 32 future commanded-target
+offsets and gripper commands; the first 8 are returned as an `action_chunk`.
+
+    RC_WEIGHTS_DIR=<dir with act/> PYTHONPATH=rc_sdk:. python -m rc_sdk --policy policy.learned.act_policy:ActPolicy
+
+- Weights: `<weights>/act/{model.safetensors, config.json}` (ResNet-18 backbone, ImageNet-initialised from
+  torchvision, BSD-3-Clause; nothing is fetched at runtime). Without them every action is a hold.
+- Every chunk goes through `act_governor.govern` before it is returned: flange speed <= 0.45 m/s and slower
+  descents near the table, a flange acceleration limit, the safety box and J1/J3 ranges with margins, a TCP
+  height floor, and anti-windup when the measured joints fall behind the commanded target (a blocked arm).
+  The chunk is followed as a path, so a slowed chunk still closes the gripper where the plan closes it.
+- Train: `tools/train/act/` (`record.py` demonstrations from the privileged expert, clean or perturbed;
+  `train.py`; `modal_app.py`). Score: `tools/eval/act_eval.py` (the pack's runner) and
+  `tools/train/act/rollout.py` (in-process, with how far each repetition got). Latency: `tools/train/act/bench.py`.
+- Measured on pack `a4979fcf`: see `docs/results.md` / the B23 report. It finishes about half of the tray tasks
+  it was trained on and almost no pocket or held-out task: weaker than the scripted hybrid, as expected.
+
+## Other end-to-end policies (SmolVLA / FLUX 3 Action)
+
+Not here yet: B28 (FLUX) is gated on BOARD.md.

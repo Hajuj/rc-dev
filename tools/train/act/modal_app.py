@@ -63,16 +63,35 @@ app = modal.App("rc-act")
 
 @app.function(image=record_image, gpu=RENDER_GPUS, cpu=8, memory=16384, timeout=2 * 3600, volumes={"/vol": VOLUME})
 def record_remote(name: str, tasks: list[str], profiles: list[str], seeds: str, part: int, parts: int,
-                  workers: int, noise: float = 0.0) -> list[dict]:
+                  workers: int, noise: float = 0.0, noise_zero_height: float = 0.17) -> list[dict]:
     """Record shard `part` of `parts` (round-robin over the (task, profile, seed-block) jobs)."""
     from tools.train.act.record import RecordConfig, make_jobs, parse_seeds, run_jobs
 
     out = f"/vol/demos/{name}"
-    jobs = make_jobs(tasks, profiles, parse_seeds(seeds), out, RecordConfig(noise_rad=noise))[part::parts]
+    cfg = RecordConfig(noise_rad=noise, noise_zero_height_m=noise_zero_height,
+                       noise_full_height_m=noise_zero_height + 0.10)
+    jobs = make_jobs(tasks, profiles, parse_seeds(seeds), out, cfg)[part::parts]
+    part += 1000 * (parse_seeds(seeds)[0] % 1000)       # a second run into the same set keeps the first summaries
     summaries = run_jobs(jobs, workers)
     Path(out, f"summary-{part:03d}.json").write_text(json.dumps(summaries))
     VOLUME.commit()
     return summaries
+
+
+@app.function(image=record_image, cpu=4, memory=8192, timeout=3600, volumes={"/vol": VOLUME})
+def copy_demos_remote(source: str, destination: str) -> int:
+    """Copy one demonstration set to another name on the volume (V1 volumes have no recursive `cp`); never moves."""
+    import shutil
+
+    src, dst = Path("/vol/demos") / source, Path("/vol/demos") / destination
+    dst.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for path in sorted(src.glob("*")):
+        if path.is_file() and not (dst / path.name).exists():
+            shutil.copy2(path, dst / path.name)
+            copied += 1
+    VOLUME.commit()
+    return copied
 
 
 @app.function(image=train_image, gpu=TRAIN_GPUS, cpu=16, memory=65536, timeout=8 * 3600, volumes={"/vol": VOLUME})
@@ -96,6 +115,8 @@ def rollout_remote(weights: str, jobs: list, workers: int, runtime: dict | None)
     """In-process ActPolicy rollouts (tools/train/act/rollout.py) with the weights at /vol/out/<weights>/act."""
     import multiprocessing
 
+    if not Path(f"/vol/out/{weights}/act/model.safetensors").is_file():
+        raise FileNotFoundError(f"no ACT snapshot at /vol/out/{weights}/act (a policy without weights only holds)")
     os.environ["RC_WEIGHTS_DIR"] = f"/vol/out/{weights}"
     multiprocessing.set_start_method("spawn", force=True)   # CUDA does not survive a fork
     from tools.train.act.rollout import run_rollouts
@@ -132,8 +153,13 @@ def rollouts(weights: str = "v1", tasks: str = "", seeds: str = "0-4", profile: 
 
 
 @app.local_entrypoint()
+def copy_demos(source: str, destination: str) -> None:
+    print(f"copied {copy_demos_remote.remote(source, destination)} files from demos/{source} to demos/{destination}")
+
+
+@app.local_entrypoint()
 def record(name: str = "v1", seeds: str = "1000-1069", profiles: str = "public,eval", tasks: str = "",
-           containers: int = 12, workers: int = 7, noise: float = 0.0) -> None:
+           containers: int = 12, workers: int = 7, noise: float = 0.0, noise_zero_height: float = 0.17) -> None:
     from collections import defaultdict
 
     task_list = tasks.split(",") if tasks else None
@@ -141,7 +167,7 @@ def record(name: str = "v1", seeds: str = "1000-1069", profiles: str = "public,e
         from tools.train.act.tasks import EXPERT_TASKS
 
         task_list = list(EXPERT_TASKS)
-    args = [(name, task_list, profiles.split(","), seeds, part, containers, workers, noise)
+    args = [(name, task_list, profiles.split(","), seeds, part, containers, workers, noise, noise_zero_height)
             for part in range(containers)]
     table: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
     errors = []
