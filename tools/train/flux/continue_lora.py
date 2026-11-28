@@ -51,6 +51,11 @@ def posted_spend(billing_start: str) -> float:
     return sum(float(row["cost"]) for row in rows if row["description"].startswith("rc-b28"))
 
 
+def reserve_cost(booked: float, posted: float, cost: float, budget: float) -> float | None:
+    total = max(booked, posted) + cost
+    return total if total <= budget else None
+
+
 def run_job(name: str, entry: str, gpus: int, reserve: float, logs: Path, *args: str) -> dict:
     active = active_task_budget(modal_json("app", "list", "--json", "--limit", "0"))
     if active + gpus > 30:
@@ -88,12 +93,12 @@ def run(args):
             if not seconds:
                 break
         posted = posted_spend(args.billing_start)
-        booked = max(booked, posted)
-        if booked + reserve + BENCHMARK_RESERVE_USD > args.budget:
+        next_booking = reserve_cost(booked, posted, reserve, args.budget - BENCHMARK_RESERVE_USD)
+        if next_booking is None:
             print(f"Stop at step {step}: posted=${posted:.2f}, already reserved=${booked:.2f}, "
                   f"next segment=${reserve:.2f}, budget=${args.budget:.2f}", flush=True)
             break
-        booked += reserve
+        booked = next_booking
         print(f"Starting from {step}: {seconds}s train, reserve ${reserve:.2f}, "
               f"cumulative budget bound ${booked:.2f}, posted ${posted:.2f}", flush=True)
         trained = run_job(f"b28-segment-from-{step}", "launch", 2, reserve - EVALUATION_RESERVE_USD, args.logs,
@@ -117,6 +122,11 @@ def run(args):
                           "combined_peak_gib": trained["sampled_combined_gib"],
                           "posted_usd": posted_spend(args.billing_start), "budget_bound_usd": booked}), flush=True)
     if best[1]:
+        posted = posted_spend(args.billing_start)
+        if reserve_cost(booked, posted, BENCHMARK_RESERVE_USD, args.budget) is None:
+            print(f"Skip final benchmark: posted=${posted:.2f}, already reserved=${booked:.2f}, "
+                  f"benchmark=${BENCHMARK_RESERVE_USD:.2f}, budget=${args.budget:.2f}", flush=True)
+            return
         result = run_job(f"b28-best-fp8r-{best[1]}", "checkpoint_main", 1, BENCHMARK_RESERVE_USD, args.logs,
                          "--run-id", args.run_id, "--step", str(best[1]), "--calls", "20", "--compiled-fp8r")
         print(json.dumps({"best_step": best[1], "holdout_mean": best[0], "fp8r": result}), flush=True)

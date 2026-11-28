@@ -339,6 +339,21 @@ def test_continuation_reserves_timeout_and_limits_the_final_segment():
     assert continue_lora.terminal_result('{"step":1}\n{\n  "updates": 7\n}\n✓ App completed') == {"updates": 7}
 
 
+def test_final_benchmark_does_not_launch_if_posted_spend_overtakes_reserve(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(continue_lora, "posted_spend", lambda _: 499)
+    monkeypatch.setattr(continue_lora, "run_job",
+                        lambda *args: pytest.fail("final benchmark launched without its reserve"))
+    deadline = datetime(2026, 11, 29, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(continue_lora, "segment_plan", lambda *args: (0, 0))
+    continue_lora.run(SimpleNamespace(logs=tmp_path, spent_floor=490, billing_start="2026-11-28", resume=403,
+                                      gate_loss=0.17, initial_loss=0.16, until=deadline,
+                                      candidate_deadline=deadline, budget=500))
+    assert "Skip final benchmark" in capsys.readouterr().out
+    assert continue_lora.reserve_cost(490, 498.75, 1.25, 500) == 500
+
+
 def test_latest_checkpoint_step_sorts_numerically_and_skips_incomplete_paths(tmp_path):
     for name in ("step-9999", "step-10000", "step-partial", "step-10001"):
         path = tmp_path / name
