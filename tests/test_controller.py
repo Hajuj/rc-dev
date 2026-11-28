@@ -220,6 +220,17 @@ def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
     assert not clearance.clear([low.q], fixture, 1.0)
 
 
+def test_bolt_clearance_blocks_open_linkage_against_forearm() -> None:
+    from policy.common.config import TABLE_Z_M
+    from policy.common.types import FixtureEstimate
+    from policy.controller.bolt_clearance import BoltClearance
+
+    clearance = BoltClearance(DEFAULT_PARAMS)
+    fixture = FixtureEstimate((0.56, 0.01, TABLE_Z_M), 0.0)
+    retreat = np.array([-3.032134, -3.062250, -2.571839, 2.408808, 1.875220, -2.774032])
+    assert not clearance.clear([retreat], fixture, 1.0)
+
+
 @pytest.fixture(scope="module")
 def engine_path():
     published = (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").strip() if (PACK / "PUBLISHED_FROM").is_file() else ""

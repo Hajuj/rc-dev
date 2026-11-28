@@ -41,6 +41,7 @@ class BoltClearance:
                         f'conaffinity="3" margin="{params.bolt_collision_margin_m}"/>'
                         for name, x, z, hx, hz in boxes)
         xml = MODEL_XML.read_text()
+        xml = xml.replace('<geom name="forearm_collision"', '<geom name="forearm_collision" conaffinity="3"')
         for link, (pos, size, quat) in _GRIPPER_BOUNDS.items():
             names = (link,) if link.startswith("base") else (f"left_{link}", f"right_{link}")
             for name in names:
