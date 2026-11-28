@@ -20,7 +20,8 @@ from policy.config import DEFAULT_PARAMS, ControllerParams
 from policy.controller.bolt_clearance import BoltClearance
 from policy.controller.grasp import (
     GraspCandidate, bolt_axis_points, bolt_near_head_grasp, bolt_standing_grasp, bolt_tip_grasp, classify_bolt, classify_nut,
-    grasp_candidate, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, rotation_for_axis, tcp_rotation,
+    grasp_candidate, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, retry_grasp, rotation_for_axis,
+    tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.standing_tray import standing_bolt_grasp, standing_in_tray, standing_tray_release
@@ -89,9 +90,13 @@ class ControllerState:
 class Controller:
     """Turns (scene, spec, commanded target) into the next actions."""
 
-    def __init__(self, kinematics: Kinematics | None = None, params: ControllerParams = DEFAULT_PARAMS) -> None:
+    def __init__(self, kinematics: Kinematics | None = None, params: ControllerParams = DEFAULT_PARAMS,
+                 *, visual_recovery: bool = False) -> None:
         self.kin = kinematics or Kinematics()
         self.params = params
+        # Recovery behaviour beyond main's TeamPolicy (off by default so that policy is unchanged): a different
+        # grasp after an empty closure. ScenePolicy and the suites turn it on.
+        self.visual_recovery = visual_recovery
         self._bolt_clearance: BoltClearance | None = None
         self.state = ControllerState()
         self._queue: deque[tuple[np.ndarray, float]] = deque()
@@ -478,6 +483,8 @@ class Controller:
                 grasp = bolt_near_head_grasp(part, part.kit, p)
         else:
             grasp = grasp_candidate(part, part.kit, p)
+        if self.visual_recovery and not st.bolt_hole and grasp_override is None:
+            grasp = retry_grasp(part, grasp, st.retries, p)
         if st.bolt_hole:
             self._plan_bolt_grasp(scene, part, target, grasp)
             return

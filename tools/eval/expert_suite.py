@@ -86,6 +86,8 @@ def _init_worker(packs_dir: str, params_path: str | None) -> None:
     _catalog = tasks.builtin_catalog()
     packs.load_packs(packs_dir, _catalog)
     _controller = Controller(Kinematics(), load_params(params_path))
+    if hasattr(_controller, "visual_recovery"):
+        _controller.visual_recovery = True     # the ceiling of the camera policy, which turns it on
 
 
 def _run(job: tuple[str, int, str, str | None]) -> Episode:
