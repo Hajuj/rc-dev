@@ -1,0 +1,89 @@
+"""Pack a4979fcf safety box: the expert's arm stays inside the box and joint ranges, flange < 0.6 m/s.
+
+Checked on the commanded target and on the engine's actual joint positions at every 50 ms step. The engine
+comparison needs a contestant pack in pack/ (skipped without one).
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("mujoco")
+
+from policy.kinematics import Kinematics, joints_in_safety_ranges  # noqa: E402
+from policy.safety import FLANGE_SPEED_LIMIT_MPS  # noqa: E402
+
+PACK = Path(__file__).resolve().parents[1] / "pack"
+DT = 0.05
+
+
+@pytest.fixture(scope="module")
+def kin() -> Kinematics:
+    return Kinematics()
+
+
+@pytest.fixture(scope="module")
+def engine_path():
+    if not (PACK / "engine" / "rc_engine").is_dir():
+        pytest.skip("needs a contestant pack unzipped in pack/")
+    pytest.importorskip("PIL")
+    sys.path.insert(0, str(PACK / "engine"))
+    yield
+    sys.path.remove(str(PACK / "engine"))
+
+
+def test_flange_speed_limit_subdivides_fast_moves(kin: Kinematics) -> None:
+    from policy.common.config import HOME_Q
+    from policy.controller.motion import joint_move, limit_flange_speed
+
+    start = np.array(HOME_Q)
+    path = joint_move(start, start + np.array([0.8, -0.4, 0.3, 0.0, 0.0, 0.0]), 0.045)
+    safe = limit_flange_speed(kin, start, path, 0.45)
+    flanges = [kin.flange_position(q) for q in [start, *safe]]
+    speeds = [np.linalg.norm(b - a) / DT for a, b in zip(flanges, flanges[1:])]
+    assert max(speeds) <= 0.45 + 1e-6
+    np.testing.assert_allclose(safe[-1], path[-1])
+
+
+@pytest.mark.parametrize("task", ["bolt_to_tray", "ex_nut_m30_to_pocket"])
+def test_expert_stays_inside_safety_box(kin: Kinematics, engine_path, task: str) -> None:
+    import importlib
+
+    from policy.controller import Controller
+    from policy.episode import EpisodeState
+    from policy.safety import validate_action
+    from tools.expert.expert import make_task_env, scene_from_engine, task_spec_from_engine
+
+    JointDelta = importlib.import_module("rc_engine.schema").JointDelta
+    worst_cmd = worst_actual = 0.0
+    for seed in range(3):
+        env = make_task_env(task)
+        obs = env.reset(seed=seed)
+        controller = Controller(kin)
+        state = EpisodeState(kin)
+        spec = task_spec_from_engine(env.task)
+        step, prev_cmd, prev_act = 0, kin.flange_position(state.target), kin.flange_position(obs.joint_pos)
+        while step < 600 and not controller.done:
+            state.begin_step("s", step)
+            actions = controller.plan(scene_from_engine(env, step), spec, tuple(state.target), state.gripper,
+                                      observed_gripper=float(obs.gripper))
+            sent = state.commit("s", step, actions[0] if len(actions) == 1 else
+                                {"type": "action_chunk", "actions": actions})
+            for values, gripper in validate_action(sent):
+                state.tracker.apply(values)  # mirror the target as the runner does
+                cmd = state.target
+                assert joints_in_safety_ranges(cmd), (task, seed, step, cmd)
+                assert kin.safety_box_margin(cmd) > 0.0, (task, seed, step)
+                obs = env.step(JointDelta(tuple(values), gripper)).obs
+                step += 1
+                f_cmd, f_act = kin.flange_position(cmd), kin.flange_position(obs.joint_pos)
+                worst_cmd = max(worst_cmd, float(np.linalg.norm(f_cmd - prev_cmd)) / DT)
+                worst_actual = max(worst_actual, float(np.linalg.norm(f_act - prev_act)) / DT)
+                prev_cmd, prev_act = f_cmd, f_act
+            state.tracker.reset(state.target)  # begin_step re-applies from last_step; keep them consistent
+            state.last_step, state._pending = step, []  # noqa: SLF001 - test drives the episode directly
+    assert worst_cmd < FLANGE_SPEED_LIMIT_MPS, worst_cmd
+    assert worst_actual < FLANGE_SPEED_LIMIT_MPS, worst_actual
