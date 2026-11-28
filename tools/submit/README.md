@@ -12,12 +12,15 @@ Credentials are read **only** from environment variables, are never written to f
 |---|---|---|
 | `EE_BASE_URL` | yes | EngineExchange origin, e.g. `https://www.aiengine.exchange` |
 | `EE_SESSION_ID` | yes on EngineExchange | Session ID in the Policy runs URL, `/sessions/<id>/policy` |
-| `EE_SESSION_COOKIE` | yes | `Cookie` header value from a logged-in EngineExchange browser session |
+| `EE_SESSION_COOKIE` | unless using a cookie file | `Cookie` header value from a logged-in EngineExchange browser session |
+| `EE_COOKIE_FILE` | optional | Private mode-600 file containing the Cookie header value; equivalent to `--cookie-file PATH` |
 | `EE_SUBMIT_BODY_MAP` | no | JSON dict remapping the `POST /api/submissions` body keys (see below) |
 
 **Never commit cookies or tokens to this repository, `BOARD.md`, PRs, or logs.**
 
 ## Grabbing `EE_SESSION_COOKIE` from a logged-in browser
+
+Before contacting the submission endpoints, the bot checks `/api/auth/session` and prints only the session expiry. If Auth.js rotates the session token, the process uses the new token and atomically updates the private cookie file, if configured. A cookie file takes precedence over the environment cookie. If authentication expires, log in again and refresh the cookie through the secure credential store or a private file outside the repo.
 
 1. Log into EngineExchange (`https://www.aiengine.exchange`) in Chrome or Firefox and open **Policy runs**.
 2. Open DevTools (`F12` or `Cmd+Opt+I`) → **Network** tab → reload the page.

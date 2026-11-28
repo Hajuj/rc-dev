@@ -12,10 +12,11 @@ Usage:
     python tools/submit/auto_submit.py status <id>         # inspect any submission
     python tools/submit/auto_submit.py status <id> --log   # also fetch pre-hidden logs
 
-Environment variables (NEVER commit or write to files):
+Environment variables (never commit credentials):
     EE_BASE_URL          EngineExchange origin, e.g. https://www.aiengine.exchange
     EE_SESSION_ID        Session ID from the EngineExchange Policy runs page URL
     EE_SESSION_COOKIE    Browser session cookie header value (masked in all output)
+    EE_COOKIE_FILE       Optional private cookie file, refreshed by the session endpoint
     EE_SUBMIT_BODY_MAP   Optional JSON object overriding POST /api/submissions field names
 """
 from __future__ import annotations
@@ -29,11 +30,13 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -47,6 +50,8 @@ DEFAULT_POLL_TIMEOUT_S = 6000.0
 DEFAULT_HTTP_TIMEOUT_S = 30.0
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_RETRY_BACKOFF_S = 5.0
+SESSION_COOKIE_NAME = "__Secure-authjs.session-token"
+SESSION_AUTH_PATH = "/api/auth/session"
 
 TERMINAL_STATES = frozenset({"scored", "failed"})
 NON_CHARGING_STATES = frozenset({"rejected", "refused"})
@@ -125,6 +130,7 @@ class AuthConfig:
     base_url: str
     session_cookie: str
     session_id: str | None = None
+    cookie_file: Path | None = None
 
     def secrets(self) -> tuple[str, ...]:
         parts: list[str] = [self.session_cookie]
@@ -203,18 +209,30 @@ def mask_secrets(text: str, secrets: Iterable[str]) -> str:
     return out
 
 
-def load_auth(env: dict[str, str] | os._Environ[str] | None = None) -> AuthConfig:
-    """Load the EngineExchange origin, session ID and cookie from the environment."""
+def load_auth(
+    env: dict[str, str] | os._Environ[str] | None = None,
+    cookie_file: Path | None = None,
+) -> AuthConfig:
+    """Load EngineExchange credentials from a private cookie file or the environment."""
     source = os.environ if env is None else env
     base_url = (source.get("EE_BASE_URL") or "").strip().rstrip("/")
-    cookie = (source.get("EE_SESSION_COOKIE") or "").strip()
+    if cookie_file is None and source.get("EE_COOKIE_FILE"):
+        cookie_file = Path(source["EE_COOKIE_FILE"])
+    if cookie_file is None:
+        cookie = (source.get("EE_SESSION_COOKIE") or "").strip()
+    else:
+        cookie_file = cookie_file.expanduser()
+        try:
+            cookie = cookie_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            raise ConfigError("Could not read EE cookie file.", exit_code=2) from None
     session_id = (source.get("EE_SESSION_ID") or "").strip()
 
     missing: list[str] = []
     if not base_url:
         missing.append("EE_BASE_URL")
     if not cookie:
-        missing.append("EE_SESSION_COOKIE")
+        missing.append("EE_SESSION_COOKIE" if cookie_file is None else "cookie in EE_COOKIE_FILE")
     if missing:
         raise ConfigError(
             f"Missing required environment variable(s): {', '.join(missing)}. "
@@ -234,7 +252,9 @@ def load_auth(env: dict[str, str] | os._Environ[str] | None = None) -> AuthConfi
         )
     if parsed.hostname in {"www.aiengine.exchange", "aiengine.exchange"} and not session_id:
         raise ConfigError("Set EE_SESSION_ID from the Policy runs URL (/sessions/<id>/policy).", exit_code=2)
-    return AuthConfig(base_url=base_url, session_cookie=cookie, session_id=session_id or None)
+    if "\n" in cookie or "\r" in cookie:
+        raise ConfigError("The EE cookie must be a single Cookie header value.", exit_code=2)
+    return AuthConfig(base_url=base_url, session_cookie=cookie, session_id=session_id or None, cookie_file=cookie_file)
 
 
 # ------------------------------------------------------------------ Time
@@ -553,6 +573,20 @@ def _decode_json_body(raw: bytes) -> Any:
         return raw.decode("utf-8", errors="replace")
 
 
+def _write_cookie_file(path: Path, cookie: str) -> None:
+    pending: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+            pending = Path(handle.name)
+            handle.write(cookie + "\n")
+        os.replace(pending, path)
+    except OSError:
+        raise ConfigError("Could not update EE cookie file.", exit_code=2) from None
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+
+
 class EngineExchangeClient:
     """Minimal stdlib HTTP client for EngineExchange's team submission endpoints."""
 
@@ -576,13 +610,21 @@ class EngineExchangeClient:
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> tuple[int, Any]:
-        if self.auth.session_id is not None:
+        status, body, _ = self._request_with_cookies(method, path, payload)
+        return status, body
+
+    def _request_with_cookies(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+    ) -> tuple[int, Any, list[str]]:
+        if self.auth.session_id is not None and path != SESSION_AUTH_PATH:
             session = urllib.parse.quote(self.auth.session_id, safe="")
             path = f"/api/sessions/{session}/rc/{path.removeprefix('/api/')}"
         url = f"{self.auth.base_url}{path}"
         headers = {
             "Accept": "application/json",
-            "Cookie": self.auth.session_cookie,
             "User-Agent": "rc-dev-auto-submit/1.0",
         }
         data: bytes | None = None
@@ -591,12 +633,14 @@ class EngineExchangeClient:
             headers["Content-Type"] = "application/json"
 
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        req.add_unredirected_header("Cookie", self.auth.session_cookie)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                return resp.status, _decode_json_body(resp.read())
+                cookies = resp.headers.get_all("Set-Cookie", []) if resp.url == url else []
+                return resp.status, _decode_json_body(resp.read()), cookies
         except urllib.error.HTTPError as exc:
             body = _decode_json_body(exc.read())
-            return exc.code, body
+            return exc.code, body, []
         except urllib.error.URLError as exc:
             raise SubmissionHttpError(
                 self._mask(f"{method} {path} network error: {exc.reason}"),
@@ -607,6 +651,33 @@ class EngineExchangeClient:
                 f"{method} {path} timed out after {self.timeout_s:.1f}s",
                 retryable=True,
             ) from None
+
+    def check_session(self) -> dt.datetime | None:
+        status, body, headers = self._request_with_cookies("GET", SESSION_AUTH_PATH)
+        if status != 200 or not isinstance(body, dict) or not isinstance(body.get("user"), dict):
+            raise AuthError("EE session expired: refresh cookie", exit_code=3)
+
+        for header in headers:
+            parsed = SimpleCookie()
+            try:
+                parsed.load(header)
+            except CookieError:
+                continue
+            session = parsed.get(SESSION_COOKIE_NAME)
+            if session is None or not session.value:
+                continue
+            cookies = [
+                part.strip() for part in self.auth.session_cookie.split(";")
+                if part.strip() and part.partition("=")[0].strip() != SESSION_COOKIE_NAME
+            ]
+            cookies.append(f"{SESSION_COOKIE_NAME}={session.coded_value}")
+            cookie = "; ".join(cookies)
+            if self.auth.cookie_file is not None:
+                _write_cookie_file(self.auth.cookie_file, cookie)
+            self.auth = replace(self.auth, session_cookie=cookie)
+            self._secrets += self.auth.secrets()
+            break
+        return parse_timestamp(body.get("expires"))
 
     def _check_auth_error(self, status: int, path: str, body: Any) -> None:
         if status in (401, 403):
@@ -1098,6 +1169,7 @@ def run_auto_submit(
     model_repo_override: str | None = None,
     revision_override: str | None = None,
     body_field_map_json: str | None = None,
+    cookie_file: Path | None = None,
     poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
     poll_timeout_s: float = DEFAULT_POLL_TIMEOUT_S,
     max_retries: int = DEFAULT_MAX_RETRIES,
@@ -1114,7 +1186,7 @@ def run_auto_submit(
     board_file = board_path or (repo_root / "BOARD.md")
     results_file = results_path or (repo_root / "docs" / "results.md")
 
-    auth = load_auth(env=env)
+    auth = load_auth(env=env, cookie_file=cookie_file)
     field_map = parse_body_field_map(env=env, cli_json=body_field_map_json)
     log_fn(
         f"auto_submit: mode={'LIVE' if live else 'DRY-RUN'} | "
@@ -1183,6 +1255,9 @@ def run_auto_submit(
 
     # (c) Check the server's cooldown just before creating a submission.
     client = EngineExchangeClient(auth=auth, sleep_fn=sleep_fn)
+    expires = client.check_session()
+    if expires is not None:
+        log_fn(f"EE session expires: {expires.isoformat()}")
     cooldown = client.get_cooldown()
     if cooldown is None:
         cooldown = check_cooldown(client.list_submissions(), now=now_fn(), cooldown_seconds=cooldown_seconds)
@@ -1280,10 +1355,14 @@ def run_status(
     *,
     fetch_log: bool = False,
     env: dict[str, str] | os._Environ[str] | None = None,
+    cookie_file: Path | None = None,
     log_fn: Callable[[str], None] = lambda msg: print(msg, flush=True),
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    auth = load_auth(env=env)
+    auth = load_auth(env=env, cookie_file=cookie_file)
     client = EngineExchangeClient(auth=auth)
+    expires = client.check_session()
+    if expires is not None:
+        log_fn(f"EE session expires: {expires.isoformat()}")
     sub = client.get_submission(submission_id)
     rank_info = client.get_rank()
     log_data = client.get_submission_log(submission_id) if fetch_log else None
@@ -1340,6 +1419,8 @@ def build_parser() -> argparse.ArgumentParser:
     status_p = subparsers.add_parser("status", help="Read any submission's status, scores, and current rank.")
     status_p.add_argument("submission_id", help="Numeric or string submission id.")
     status_p.add_argument("--log", action="store_true", help="Also fetch GET /api/submissions/{id}/log.")
+    for command in (submit_p, status_p):
+        command.add_argument("--cookie-file", type=Path, help="Private cookie file (default: EE_COOKIE_FILE).")
 
     return parser
 
@@ -1356,7 +1437,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "status":
-            run_status(args.submission_id, fetch_log=args.log)
+            run_status(args.submission_id, fetch_log=args.log, cookie_file=args.cookie_file)
             return 0
 
         run_auto_submit(
@@ -1367,6 +1448,7 @@ def main(argv: list[str] | None = None) -> int:
             model_repo_override=args.model,
             revision_override=args.revision,
             body_field_map_json=args.body_field_map,
+            cookie_file=args.cookie_file,
             poll_interval_s=args.poll_interval,
             poll_timeout_s=args.poll_timeout,
             max_retries=args.max_retries,

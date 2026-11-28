@@ -42,7 +42,7 @@ SESSION_API = f"/api/sessions/{TEST_SESSION_ID}/rc/"
 
 @pytest.fixture(autouse=True)
 def isolated_engineexchange_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("EE_BASE_URL", "EE_SESSION_COOKIE", "EE_SESSION_ID", "EE_SUBMIT_BODY_MAP"):
+    for name in ("EE_BASE_URL", "EE_SESSION_COOKIE", "EE_SESSION_ID", "EE_SUBMIT_BODY_MAP", "EE_COOKIE_FILE"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -51,6 +51,8 @@ class MockEngineExchange:
 
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
+        self.auth_response: tuple[int, Any] = (200, {"user": {"name": "Test"}, "expires": "2026-12-31T00:00:00Z"})
+        self.auth_cookies: list[str] = []
         self.submissions_list: list[dict[str, Any]] = []
         self.cooldown_response: tuple[int, Any] = (404, {"error": "unknown route"})
         self.rules_response: tuple[int, Any] = (200, {"runtime_mode": "pinned_image"})
@@ -66,11 +68,13 @@ class MockEngineExchange:
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return
 
-            def _send(self, code: int, payload: Any) -> None:
+            def _send(self, code: int, payload: Any, cookies: tuple[str, ...] = ()) -> None:
                 raw = json.dumps(payload).encode("utf-8")
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
+                for cookie in cookies:
+                    self.send_header("Set-Cookie", cookie)
                 self.end_headers()
                 self.wfile.write(raw)
 
@@ -87,6 +91,9 @@ class MockEngineExchange:
 
             def do_GET(self) -> None:  # noqa: N802
                 self._record("GET")
+                if self.path == "/api/auth/session":
+                    self._send(*parent.auth_response, tuple(parent.auth_cookies))
+                    return
                 path = "/api/" + self.path.removeprefix(SESSION_API) if self.path.startswith(SESSION_API) else self.path
                 if path == "/api/submission-cooldown":
                     self._send(*parent.cooldown_response)
@@ -243,8 +250,9 @@ def test_happy_path_live_submit_polls_and_logs(tmp_path: Path, mock_ee: MockEngi
     assert len(posts) == 1
     assert posts[0]["cookie"] == TEST_COOKIE
     assert posts[0]["path"] == f"{SESSION_API}submissions"
-    assert mock_ee.requests[0]["path"] == f"{SESSION_API}submission-cooldown"
-    assert mock_ee.requests[1]["path"] == f"{SESSION_API}rules"
+    assert mock_ee.requests[0]["path"] == "/api/auth/session"
+    assert mock_ee.requests[1]["path"] == f"{SESSION_API}submission-cooldown"
+    assert mock_ee.requests[2]["path"] == f"{SESSION_API}rules"
     assert posts[0]["body"] == {
         "repo_url": TEST_REPO_URL,
         "ref": TEST_COMMIT,
@@ -521,6 +529,7 @@ def test_scoped_server_cooldown_blocks_post(tmp_path: Path, mock_ee: MockEngineE
         assert outcome.action == "skipped_cooldown"
         assert outcome.cooldown == mod.CooldownStatus(active=True, remaining_seconds=17)
     assert [(r["method"], r["path"]) for r in mock_ee.requests] == [
+        ("GET", "/api/auth/session"),
         ("GET", f"{SESSION_API}submission-cooldown"),
     ]
 
@@ -613,6 +622,46 @@ def test_secret_masked_even_when_echoed_in_http_error(mock_ee: MockEngineExchang
 
     assert "super_secret_token_value_987654321" not in str(exc_info.value)
     assert "[MASKED]" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("file_source", ["cli", "environment", None])
+def test_session_refresh_rotates_cookie(tmp_path: Path, mock_ee: MockEngineExchange, file_source: str | None) -> None:
+    old = f"theme=dark; {mod.SESSION_COOKIE_NAME}=old-test-token"
+    new = f"theme=dark; {mod.SESSION_COOKIE_NAME}=new-test-token"
+    mock_ee.auth_cookies = ["theme=light; Path=/", f"{mod.SESSION_COOKIE_NAME}=new-test-token; Path=/; Secure; HttpOnly"]
+    mock_ee.get_sub_responses["77"] = [(200, _scored_submission(77))]
+    env = {"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": old if file_source is None else "ignored"}
+    cookie_file = tmp_path / "cookie"
+    if file_source:
+        cookie_file.write_text(old + "\n", encoding="utf-8")
+        cookie_file.chmod(0o600)
+    if file_source == "environment":
+        env["EE_COOKIE_FILE"] = str(cookie_file)
+    logs: list[str] = []
+    mod.run_status("77", env=env, cookie_file=cookie_file if file_source == "cli" else None, log_fn=logs.append)
+    assert mock_ee.requests[0]["cookie"] == old
+    assert all(request["cookie"] == new for request in mock_ee.requests[1:])
+    assert logs[0] == "EE session expires: 2026-12-31T00:00:00+00:00"
+    assert all("test-token" not in line for line in logs)
+    if file_source:
+        assert cookie_file.read_text(encoding="utf-8") == new + "\n"
+        assert cookie_file.stat().st_mode & 0o777 == 0o600
+    else:
+        assert not cookie_file.exists()
+
+
+@pytest.mark.parametrize("response", [(200, {}), (401, {"user": {}})])
+def test_expired_session_stops_before_cooldown(tmp_path: Path, mock_ee: MockEngineExchange, response) -> None:
+    board, results = _make_workspace(tmp_path)
+    mock_ee.auth_response = response
+    with pytest.raises(mod.AuthError, match="EE session expired: refresh cookie"):
+        mod.run_auto_submit(
+            live=True, repo_root=tmp_path, board_path=board, results_path=results,
+            env={"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": TEST_COOKIE},
+            repo_url_override=TEST_REPO_URL, commit_override=TEST_COMMIT,
+            pytest_runner=_pass_pytest, prepare_runner=_pass_prepare,
+        )
+    assert [(r["method"], r["path"]) for r in mock_ee.requests] == [("GET", "/api/auth/session")]
 
 
 def test_status_subcommand_reads_submission_rank_and_log(mock_ee: MockEngineExchange) -> None:
