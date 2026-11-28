@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from policy.perception.camera import Camera, rotation_from_xyaxes, wrist_camera
 
@@ -37,8 +38,13 @@ def test_points_behind_camera_are_nan() -> None:
     assert np.all(np.isnan(down_camera().project(np.array([[0.4, 0.0, 1.0]]))))
 
 
-def test_wrist_camera_looks_along_tilted_approach() -> None:
-    # tool0 at the origin with identity rotation: the camera looks along (0, -0.383, 0.924) in tool0.
-    cam = wrist_camera(np.zeros(3), np.eye(3))
-    assert np.allclose(-cam.rotation[:, 2], [0.0, -0.38268, 0.92388], atol=1e-4)
-    assert np.allclose(cam.position, [0.0140, 0.1103, 0.0649])
+def test_wrist_camera_matches_kinematics_model() -> None:
+    """Our tool0 + mount transform equals the camera in Sean's FK model (policy/kinematics_model.xml)."""
+    kinematics = pytest.importorskip("policy.kinematics")
+    from policy.common.config import HOME_Q
+    kin = kinematics.Kinematics()
+    for q in (HOME_Q, [0.3, -1.4, 1.9, -1.8, -1.2, 2.4]):
+        tool0, ref = kin.tool0(q), kin.wrist_camera(q)
+        ours = wrist_camera(tool0.position, tool0.rotation)
+        assert np.allclose(ours.position, ref.position, atol=1e-6)
+        assert np.allclose(ours.rotation, ref.rotation, atol=1e-6)

@@ -81,9 +81,19 @@ class Camera:
         return pts
 
 
+def rotation_z(angle: float) -> np.ndarray:
+    c, s = math.cos(angle), math.sin(angle)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
 def wrist_camera(tool0_position: np.ndarray, tool0_rotation: np.ndarray) -> Camera:
-    """The wrist camera given the `tool0` pose in the base frame (from FK on `joint_pos`)."""
-    r_tool = np.asarray(tool0_rotation, float)
-    position = np.asarray(tool0_position, float) + r_tool @ np.asarray(config.WRIST_POS_IN_TOOL0)
-    rotation = r_tool @ rotation_from_xyaxes(config.WRIST_XYAXES_IN_TOOL0)
+    """The wrist camera given the `tool0` pose in the base frame (e.g. `Kinematics().tool0(q)`)."""
+    r_mount = np.asarray(tool0_rotation, float) @ rotation_z(config.TOOL_MOUNT_YAW_RAD)
+    position = np.asarray(tool0_position, float) + r_mount @ np.asarray(config.WRIST_POS_IN_MOUNT)
+    rotation = r_mount @ rotation_from_xyaxes(config.WRIST_XYAXES_IN_MOUNT)
     return Camera.from_fovy(config.WRIST_FOVY_DEG, rotation, position)
+
+
+def camera_from_mujoco(position: np.ndarray, xmat: np.ndarray, fovy_deg: float = config.WRIST_FOVY_DEG) -> Camera:
+    """A camera from MuJoCo's `cam_xpos` / `cam_xmat` (e.g. `Kinematics().wrist_camera(q)`)."""
+    return Camera.from_fovy(fovy_deg, np.asarray(xmat, float).reshape(3, 3), np.asarray(position, float))

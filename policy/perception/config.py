@@ -8,11 +8,13 @@ from __future__ import annotations
 IMAGE_WIDTH: int = 640
 IMAGE_HEIGHT: int = 360
 
-# Wrist camera (Gemini 335Lg on the bracket): pinhole, 61.1° vertical FOV, rigidly mounted in `tool0`.
-# Pose = MuJoCo camera `pos` + `xyaxes` in tool0 (pack engine/rc_engine/embodiment.py WRIST_CAMERA_*).
+# Wrist camera (Gemini 335Lg on the bracket): pinhole, 61.1° vertical FOV, rigidly mounted in `tool_mount`
+# = tool0 · Rz(7π/8) (the bracket's dowel pin clocks the tool assembly; venue pack f864e36 embodiment.py).
+# Pose = MuJoCo camera `pos` + `xyaxes` in tool_mount (embodiment.py WRIST_CAMERA_*).
 WRIST_FOVY_DEG: float = 61.1
-WRIST_POS_IN_TOOL0: tuple[float, float, float] = (0.0140, 0.1103, 0.0649)
-WRIST_XYAXES_IN_TOOL0: tuple[float, ...] = (-1.0, 0.0, 0.0, 0.0, 0.92388, 0.38268)
+TOOL_MOUNT_YAW_RAD: float = 7.0 * 3.141592653589793 / 8.0
+WRIST_POS_IN_MOUNT: tuple[float, float, float] = (0.0140, 0.1103, 0.0649)
+WRIST_XYAXES_IN_MOUNT: tuple[float, ...] = (-1.0, 0.0, 0.0, 0.0, 0.92388, 0.38268)
 
 # Side cameras (Gemini 336 on tripods): nominal poses in base_link (pack assets/cell/cell.json).
 # Each episode jitters them by up to ±1.5 cm / ±1.5° (more in judged eval reps), so they are coarse only.
