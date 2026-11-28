@@ -58,10 +58,10 @@ class ControllerParams:
     # Pad half-width (13.5 mm) plus 1 mm: no part of a pad on the head. At 11 mm the M16x50 was gripped with
     # 2.5 mm of each pad on its head (pad-to-head load 88 N, bolt turned 6-7 degrees in the grip).
     bolt_upright_min_head_gap_m: float = 0.0145
-    # A bolt gripped nearer its tip than bolt_upright_min_tip_span_m (the M16x50 now: 35.5 mm) is not pushed as
-    # deep into its hole: the TCP stays this far above the fixture's top face at release, which is where a
-    # 39 mm span at full depth puts it, so the wrist and the gripper body come no lower than before. 0 = off.
-    bolt_insert_min_tcp_height_m: float = 0.025
+    # A bolt gripped nearer its tip than bolt_upright_min_tip_span_m (the M16x50 now: 35.5 mm) is pushed less
+    # deep into its hole by the difference (10.5 mm instead of 14): the gripper then comes exactly as low over
+    # the fixture as it did with the 39 mm span, and the bore guides the rest. 0 = full depth whatever the span.
+    bolt_short_span_shallow_insert: int = 1
     # A bolt standing (or leaning) on its head is gripped with the fingertips this far above its head: closed
     # on the shank they would otherwise end beside the wider head and hold the bolt by it (pad-to-head load
     # 69-101 N for every kit bolt). Negative = the fingertips may end beside the head, as before.
