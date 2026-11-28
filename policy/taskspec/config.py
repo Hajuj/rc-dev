@@ -7,9 +7,9 @@ from policy.common.kit import PartKind
 KIND_WORDS: dict[str, PartKind] = {
     "bolt": PartKind.BOLT, "bolts": PartKind.BOLT, "screw": PartKind.BOLT, "screws": PartKind.BOLT,
     "nut": PartKind.NUT, "nuts": PartKind.NUT,
-    "washer": PartKind.WASHER, "washers": PartKind.WASHER,
+    "washer": PartKind.WASHER, "washers": PartKind.WASHER, "ring": PartKind.WASHER, "rings": PartKind.WASHER,
 }
-PLURAL_KIND_WORDS = frozenset({"bolts", "screws", "nuts", "washers"})
+PLURAL_KIND_WORDS = frozenset({"bolts", "screws", "nuts", "washers", "rings"})
 # Nouns that name "a part" without its kind ("the smaller one", "the other part").
 GENERIC_PART_WORDS = frozenset({"part", "parts", "piece", "pieces", "fastener", "fasteners", "one", "item"})
 PRONOUNS = frozenset({"it", "them"})
@@ -24,11 +24,11 @@ HEX_WORDS =frozenset({"hex", "hexagonal", "hexagon", "six-sided"})
 # Size selectors (comparative or superlative; the scene decides which part they pick).
 MIN_WORDS = frozenset({
     "smaller", "smallest", "shorter", "shortest", "little", "littler", "littlest", "thinner", "thinnest",
-    "narrower", "narrowest", "small", "short", "lighter", "lightest", "tiny", "skinnier", "slimmer",
+    "narrower", "narrowest", "small", "short", "lighter", "lightest", "tiny", "skinnier", "slimmer", "lesser", "least",
 })
 MAX_WORDS = frozenset({
     "larger", "largest", "bigger", "biggest", "longer", "longest", "big", "large", "long", "thicker",
-    "thickest", "wider", "widest", "heavier", "heaviest", "fatter", "chunkier", "huge",
+    "thickest", "wider", "widest", "heavier", "heaviest", "fatter", "chunkier", "huge", "greater", "greatest",
 })
 MID_WORDS = frozenset({"middle", "medium", "mid", "intermediate", "middle-sized", "mid-sized", "medium-sized"})
 OTHER_WORDS = frozenset({"other", "remaining", "second", "leftover", "rest"})
@@ -41,8 +41,9 @@ MATCH_WORDS = frozenset({
 })
 
 # Pose "standing on its head" (only for a bolt).
-STANDING_WORDS = frozenset({"standing", "stand", "stands", "upright", "vertical", "vertically", "erect"})
-STANDING_PHRASES = ("on its head", "head down", "head-down", "on end", "head first on", "on their heads")
+STANDING_WORDS = frozenset({"standing", "stand", "stands", "upright", "vertical", "vertically", "erect", "upward", "upwards"})
+STANDING_PHRASES = ("on its head", "head down", "head-down", "on end", "head first on", "on their heads",
+                    "shank-up", "shank up", "pointing up", "points up", "pointing straight up", "straight up")
 
 # Words that put the following part noun in the `on` relation.
 ON_MARKERS_BOLT_THROUGH = frozenset({"through", "thru", "via"})          # bolt through a washer
@@ -50,12 +51,13 @@ ON_MARKERS_WASHER_ON = frozenset({"onto", "on", "around", "over", "down"})  # wa
 ON_MARKERS_WITH = frozenset({"with", "under", "beneath", "below"})        # bolt with the washer under its head
 
 # Clauses that name a part to leave alone.
-NEGATION_WORDS = frozenset({"not", "dont", "never", "alone", "untouched", "except", "without", "nor"})
+NEGATION_WORDS = frozenset({"not", "dont", "never", "alone", "untouched", "except", "nor", "stays", "stay",
+                            "remain", "remains", "shouldnt", "stationary", "unmoved", "no"})
 LEAVE_VERBS = frozenset({"leave", "ignore", "skip", "keep"})
 
 # Clause separators and order markers.
-ORDER_WORDS = frozenset({"then", "afterwards", "afterward", "next", "finally", "later", "subsequently", "lastly"})
-ANY_ORDER_PHRASES = ("any order", "either order", "whichever order", "order does not matter",
+ORDER_WORDS = frozenset({"then", "afterwards", "afterward", "next", "finally", "later", "subsequently", "lastly", "finish"})
+ANY_ORDER_PHRASES = ("any order", "either order", "whichever", "either first", "do either", "either one first", "whichever order", "order does not matter",
                      "order doesn't matter", "in no particular order")
 
 # "nearer the tray" / "farther from the robot". Distances are measured from the part to the reference.

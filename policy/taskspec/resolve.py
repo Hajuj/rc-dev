@@ -53,16 +53,18 @@ def _reference_xy(scene: SceneEstimate, reference: str) -> tuple[float, float]:
     return tray_centre(scene) if reference == "tray" else (0.0, 0.0)
 
 
-def _candidates(ref: PartRef, scene: SceneEstimate, used: set[str]) -> tuple[list[PartEstimate], float]:
-    """Parts the reference can mean, best-informed first; the float is a confidence cap."""
+def _candidates(ref: PartRef, scene: SceneEstimate, used: set[str],
+                any_part: bool = False) -> tuple[list[PartEstimate], float]:
+    """Parts the reference can mean, best-informed first; the float is a confidence cap.
+    Task parts come before clutter unless `any_part` (parts to leave alone may well be clutter)."""
     fresh = [p for p in scene.parts if p.track_id not in used and not p.in_seat] or \
             [p for p in scene.parts if p.track_id not in used]
     if ref.kind is None:
-        known = [p for p in fresh if p.kit and p.kit.task_part]
+        known = [p for p in fresh if p.kit and (p.kit.task_part or any_part or ref.metric or ref.length_mm)]
         return known, 1.0 if known else C.UNRESOLVED_CONFIDENCE
     of_kind = [p for p in fresh if _kit_kind(p) is ref.kind]
     task = [p for p in of_kind if p.kit and p.kit.task_part]
-    if task and not (ref.metric or ref.length_mm):
+    if task and not (ref.metric or ref.length_mm or any_part):
         return task, 1.0
     if of_kind:
         return of_kind, 1.0
@@ -70,20 +72,21 @@ def _candidates(ref: PartRef, scene: SceneEstimate, used: set[str]) -> tuple[lis
     return unknown, C.UNRESOLVED_CONFIDENCE
 
 
-def _filter_size(ref: PartRef, cands: list[PartEstimate]) -> list[PartEstimate]:
+def _filter_size(ref: PartRef, cands: list[PartEstimate], strict: bool = False) -> list[PartEstimate]:
+    """Keep the parts of the named size; when none has it, keep all (or none when `strict`)."""
     out = cands
     if ref.metric is not None:
-        out = [p for p in out if p.kit and p.kit.metric == ref.metric] or out
+        out = [p for p in out if p.kit and p.kit.metric == ref.metric] or ([] if strict else out)
     if ref.length_mm is not None:
-        out = [p for p in out if p.kit and any(abs(d - ref.length_mm) <= C.SIZE_MATCH_TOL_MM for d in _dims(p.kit))] or out
+        out = [p for p in out if p.kit and any(abs(d - ref.length_mm) <= C.SIZE_MATCH_TOL_MM for d in _dims(p.kit))]             or ([] if strict else out)
     return out
 
 
-def _pick(ref: PartRef, scene: SceneEstimate, used: set[str]) -> _Pick:
-    cands, cap = _candidates(ref, scene, used)
+def _pick(ref: PartRef, scene: SceneEstimate, used: set[str], avoid: bool = False) -> _Pick:
+    cands, cap = _candidates(ref, scene, used, any_part=avoid)
+    cands = _filter_size(ref, cands, strict=avoid)
     if not cands:
         return _Pick(None, 0.0, f"no part for {ref}")
-    cands = _filter_size(ref, cands)
     if ref.near:
         rx, ry = _reference_xy(scene, ref.near)
         cands = sorted(cands, key=lambda p: math.hypot(p.position[0] - rx, p.position[1] - ry), reverse=ref.far)
@@ -159,6 +162,10 @@ def resolve(program: Program, scene: SceneEstimate) -> TaskSpec:
     notes: list[str] = []
     confidence = 1.0 if program.steps else 0.0
     used: set[str] = set()
+    for ref in program.avoid:                  # "the nut stays put": never pick it
+        avoided = _pick(ref, scene, used, avoid=True)
+        if avoided.part is not None and avoided.confidence >= 1.0:
+            used.add(avoided.part.track_id)
     previous: list[PartEstimate] = []
     for step in program.steps:
         picks = _expand(step.part, scene, used, previous)
