@@ -365,14 +365,18 @@ class TeamPolicy(Policy):
                 classical = estimate_fixture(wrist, camera)
             except Exception as exc:  # noqa: BLE001
                 _log(f"fixture estimate failed: {exc!r}")
+        fixture = learned if learned is not None else classical
         with self._act_stage(ep, "parts"):
             try:
-                parts = tuple(detect_parts(wrist, camera, step))
+                side = {}
+                if not ep.coarse_parts:
+                    side = {"left_bgr": decode_jpeg(_view(obs, "images", "left")),
+                            "right_bgr": decode_jpeg(_view(obs, "images", "right")), "fixture": fixture}
+                parts = tuple(detect_parts(wrist, camera, step, **side))
             except Exception as exc:  # noqa: BLE001
                 _log(f"part detection failed: {exc!r}")
         if not ep.coarse_parts:
             ep.coarse_parts = parts
-        fixture = learned if learned is not None else classical
         if fixture is None or (
             learned is not None and classical is not None and _fixture_estimates_disagree(learned, classical)
         ):
