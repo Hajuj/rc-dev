@@ -30,4 +30,4 @@ def test_memprobe_default_allocates_and_touches_bounded_buffers(monkeypatch, cap
 
 
 def test_memprobe_holds():
-    assert MemProbePolicy().act({}) == {"type": "joint_delta", "values": [0.0] * 6, "gripper": 0.0}
+    assert MemProbePolicy().act({}) == {"type": "joint_delta", "values": [0.0] * 6, "gripper": 1.0}

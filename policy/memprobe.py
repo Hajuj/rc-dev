@@ -37,4 +37,4 @@ class MemProbePolicy(Policy):
               f"CPU {cpu_bytes / GIB:.2f} GiB; excludes runtime overhead", flush=True)
 
     def act(self, obs: dict[str, Any]) -> dict[str, Any]:
-        return {"type": "joint_delta", "values": [0.0] * 6, "gripper": 0.0}
+        return {"type": "joint_delta", "values": [0.0] * 6, "gripper": 1.0}
