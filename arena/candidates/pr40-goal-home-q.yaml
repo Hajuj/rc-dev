@@ -1,0 +1,8 @@
+name: pr40-goal-home-q
+owner: Devin
+branch: arena/pr40-goal-home-q
+sha: 12d5615151aa1f482501db4b05c6982c0c2b5f9a
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: [devin/b18-goal-home-q merged on main]
