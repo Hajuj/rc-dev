@@ -300,7 +300,7 @@ def test_controller_chunks_are_clamped_and_tracked(policy: TeamPolicy, detected_
 
     policy.act(sample_obs(0, "track"))
     ep = policy.episode
-    if not ep.spec.placements:
+    if ep.spec is None or not ep.spec.placements:
         pytest.skip("sample scene parsed to no placements; controller is not called")
     ep.controller = _ScriptedController()
     action = policy.act(sample_obs(1, "track"))
@@ -321,6 +321,9 @@ def test_malformed_controller_output_holds(policy: TeamPolicy, detected_fixture:
             return [{"type": "joint_delta", "values": [float("nan")] * 6, "gripper": 1.0}]
 
     policy.act(sample_obs(0, "bad-ctrl"))
+    policy.episode.look_actions.clear()
+    policy.episode.far_survey_pending = False
+    policy.episode.far_surveyed = True
     policy.episode.controller = Bad()
     action = policy.act(sample_obs(1, "bad-ctrl"))
     assert_well_formed(action)
@@ -408,7 +411,7 @@ def test_always_slow_classical_fixture_resumes_at_parts(
     assert parts_steps == [(0, detected_fixture, True)]
     assert policy.episode.act_s == estimate_s
     assert policy.episode.scene.fixture == detected_fixture
-    assert policy.episode.spec is not None
+    assert policy.episode.spec is not None or policy.episode.far_survey_pending
 
 
 def test_deferred_learned_fixture_falls_back_to_classical(
@@ -436,7 +439,7 @@ def test_deferred_learned_fixture_falls_back_to_classical(
     assert_well_formed(policy.act(dict(obs, step=FIXTURE_RETRY_STEPS)))
     assert policy.episode.act_s == estimate_s
     assert policy.episode.scene.fixture == detected_fixture
-    assert policy.episode.spec is not None
+    assert policy.episode.spec is not None or policy.episode.far_survey_pending
 
 
 def test_cumulative_budget_uses_hold_chunks_and_resets(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -830,3 +833,119 @@ def test_first_call_p95_with_jpegs(policy: TeamPolicy) -> None:
     p95 = first[18]
     print(f"\n[test_entry] first-call p95 {p95 * 1000:.1f} ms over {len(first)} episodes")
     assert p95 < 1.0
+
+
+def test_missing_instructed_part_checks_kind_count_size_and_metric(detected_fixture: FixtureEstimate) -> None:
+    from policy.common.types import PartEstimate, SceneEstimate
+    from policy.entry import _missing_instructed_part
+
+    q = (1.0, 0.0, 0.0, 0.0)
+    bolt = PartEstimate(part_id="bolt_m16x50", position=(0.55, -0.20, 0.0), orientation=q, track_id="part_0")
+    nut24 = PartEstimate(part_id="nut_m24", position=(0.88, -0.10, 0.0), orientation=q, track_id="part_1")
+    nut30 = PartEstimate(part_id="nut_m30", position=(0.75, -0.15, 0.0), orientation=q, track_id="part_2")
+    clutter_nut = PartEstimate(part_id="nut_m16", position=(0.50, -0.10, 0.0), orientation=q, track_id="part_c")
+    washer = PartEstimate(part_id="washer_m33", position=(0.60, -0.15, 0.0), orientation=q, track_id="part_3")
+
+    scene_bolt = SceneEstimate(fixture=detected_fixture, parts=(bolt,), step=0)
+    assert not _missing_instructed_part("Put the bolt in the tray.", scene_bolt)
+    assert _missing_instructed_part("Put the bolt in its hole and the nut in its pocket.", scene_bolt)
+    assert _missing_instructed_part("Put the larger bolt in the tray.", scene_bolt)
+
+    # Clutter nut (task_part=False) must not satisfy an instructed nut.
+    scene_bolt_clutter = SceneEstimate(fixture=detected_fixture, parts=(bolt, clutter_nut), step=0)
+    assert _missing_instructed_part("Put the bolt in its hole and the nut in its pocket.", scene_bolt_clutter)
+
+    scene_bolt_nut = SceneEstimate(fixture=detected_fixture, parts=(bolt, nut24), step=0)
+    assert not _missing_instructed_part("Put the bolt in its hole and the nut in its pocket.", scene_bolt_nut)
+    assert _missing_instructed_part("Put the M30 nut in its pocket.", scene_bolt_nut)
+    assert _missing_instructed_part("Put the larger nut in its pocket.", scene_bolt_nut)
+
+    scene_two_nuts = SceneEstimate(fixture=detected_fixture, parts=(nut24, nut30), step=0)
+    assert not _missing_instructed_part("Put the larger nut in its pocket.", scene_two_nuts)
+    assert not _missing_instructed_part("Put the M30 nut in its pocket.", scene_two_nuts)
+    assert _missing_instructed_part("Put the middle-sized nut in its pocket.", scene_two_nuts)
+    assert _missing_instructed_part("Put the bolt nearer the tray in the tray.", scene_bolt)
+    assert _missing_instructed_part("Put the 100 mm bolt in the tray.", scene_bolt)
+    assert not _missing_instructed_part("Put the 50 mm bolt in the tray.", scene_bolt)
+    assert _missing_instructed_part("Put the 50 mm bolt in its hole and the other bolt in the tray.", scene_bolt)
+
+    # `step.on` referencing the same bolt placed in step 1 must not double-count required bolts.
+    scene_bolt_washer = SceneEstimate(fixture=detected_fixture, parts=(bolt, washer), step=0)
+    assert not _missing_instructed_part(
+        "Put the bolt in its hole, then put the washer on the bolt.", scene_bolt_washer,
+    )
+
+
+def test_far_survey_targets_pass_all_safety_checks_from_home(policy: TeamPolicy) -> None:
+    from policy.entry import EpisodeContext
+    from policy.entry_config import FAR_SURVEY_HEIGHT_M, FAR_SURVEY_TARGETS_M
+
+    for idx, target in enumerate(FAR_SURVEY_TARGETS_M):
+        ep = EpisodeContext(f"far-safe-{idx}")
+        policy.state.begin_step(ep.episode_id, 0)
+        assert policy._queue_look(ep, target, FAR_SURVEY_HEIGHT_M)
+        assert ep.look_actions
+
+
+def test_far_survey_skipped_when_instructed_parts_already_found(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.common.types import PartEstimate
+
+    bolt = PartEstimate(part_id="bolt_m16x50", position=(0.55, -0.20, 0.0), orientation=(1.0, 0.0, 0.0, 0.0), track_id="part_0")
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **__: [bolt])
+
+    obs = sample_obs(0, "far-skip")
+    obs["instruction"] = "Put the bolt in the tray."
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert not policy.episode.far_surveyed
+    assert not policy.episode.far_survey_pending
+    assert policy.episode.spec is not None
+
+
+def test_far_survey_triggers_when_instructed_kind_missing_and_merges_dedup(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.common.types import PartEstimate
+
+    q = (1.0, 0.0, 0.0, 0.0)
+    bolt = PartEstimate(part_id="bolt_m16x50", position=(0.55, -0.20, 0.0), orientation=q, track_id="part_0")
+    dup_bolt = PartEstimate(part_id="", position=(0.56, -0.21, 0.0), orientation=q, track_id="part_0")
+    far_nut = PartEstimate(part_id="", position=(0.88, -0.10, 0.0), orientation=q, track_id="part_1")
+    far_nut_classified = PartEstimate(part_id="nut_m24", position=(0.88, -0.10, 0.0), orientation=q, track_id="part_1")
+    calls = {"n": 0}
+
+    def fake_detect(*_args, **_kwargs):
+        calls["n"] += 1
+        return [bolt] if calls["n"] == 1 else [dup_bolt, far_nut]
+
+    monkeypatch.setattr("policy.perception.parts.detect_parts", fake_detect)
+    monkeypatch.setattr("policy.perception.parts_classify.classify_part", lambda *_, **__: far_nut_classified)
+
+    obs = sample_obs(0, "far-trigger")
+    obs["instruction"] = "Put the bolt in its hole and the nut in its pocket."
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert policy.episode.far_surveyed
+    assert policy.episode.far_survey_pending
+    assert policy.episode.spec is None
+
+    # Drain the far-survey look actions and settle, then trigger _scan_far_table.
+    ep = policy.episode
+    ep.look_actions.clear()
+    ep.look_ready_step = 1
+    action2 = policy.act(dict(obs, step=1))
+    assert_well_formed(action2)
+    assert not ep.far_survey_pending
+    assert len(ep.scene.parts) == 2
+    assert ep.scene.parts[1].track_id == "part_1"
+    assert ep.look_part is not None and ep.look_part.track_id == "part_1"
+
+    # Drain close-look on the discovered far nut and settle -> classify & bind.
+    ep.look_actions.clear()
+    ep.look_ready_step = 2
+    action3 = policy.act(dict(obs, step=2))
+    assert_well_formed(action3)
+    assert ep.spec is not None
+    assert sum(p.kit is not None for p in ep.scene.parts) == 2
