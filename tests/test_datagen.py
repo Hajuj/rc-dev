@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import tarfile
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -12,8 +13,8 @@ pytest.importorskip("mujoco")
 
 from policy.common.kit import SIMREADY_ATTRIBUTION, SIMREADY_REVISION
 from tools.datagen.lerobot_export import export_episode
-from tools.datagen.metadata import dataset_card, index_catalog
-from tools.datagen.rollout import archive_episode, sweep
+from tools.datagen.metadata import dataset_card, index_catalog, perception_card
+from tools.datagen.rollout import ROOMS, archive_episode, perception_sweep, sweep
 from tools.datagen.verify_schema import verify
 from tools.train.perception.record_gt import CAMERAS
 
@@ -30,6 +31,22 @@ def test_smoke_grid():
         sweep("bolt_to_tray", "0", "all", "eval")
     with pytest.raises(ValueError, match="episode count"):
         sweep("bolt_to_tray", "0", "all", "public", 5)
+
+
+def test_perception_grid_balances_both_profiles_and_every_room():
+    tasks = [f"task_{i}" for i in range(32)]
+
+    def room_at(seed, profile):
+        return ROOMS[(seed + (profile == "eval")) % len(ROOMS)]
+
+    jobs = perception_sweep(tasks, 2000, room_at)
+    assert len(jobs) == len(set(jobs)) == 2000
+    cells = Counter((task, room, profile) for task, seed, room, profile in jobs)
+    assert len(cells) == 32 * 4 * 2
+    assert set(cells.values()) == {7, 8}
+    assert all(room == room_at(seed, profile) for _, seed, room, profile in jobs)
+    with pytest.raises(ValueError, match="one episode per task/profile/room"):
+        perception_sweep(tasks, 255, room_at)
 
 
 def test_b35_archive_and_lerobot_alignment(tmp_path):
@@ -111,3 +128,7 @@ def test_simready_metadata_uses_exact_source_geometry_and_canonical_credit():
         index_catalog(catalog, manifest)
     card = dataset_card("smoke", {"episodes": 1, "successes": 0, "frames": 2, "b35_jpegs": 12}, "pack")
     assert SIMREADY_ATTRIBUTION in card and SIMREADY_REVISION in card
+    card = perception_card("scans", {"episodes": 1, "b35_jpegs": 18, "tasks": ["bolt_to_tray"],
+                                    "rooms": ["office"], "profiles": ["eval"]}, "pack")
+    assert SIMREADY_ATTRIBUTION in card and SIMREADY_REVISION in card
+    assert "scripted scan" in card and "episode_results.jsonl" in card

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-import os
+import math
 import re
 import shutil
 import subprocess
@@ -10,7 +10,6 @@ import sys
 import tarfile
 import time
 from importlib import import_module
-from itertools import groupby
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -21,9 +20,9 @@ try:
 except ImportError as exc:
     raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
 
-from policy.common.config import HF_ORG, MAX_STEPS
-from tools.datagen.metadata import dataset_card, load_catalog
-from tools.eval.modal_engine import ENGINE_DIR, ENGINE_SRC, GPU, REPO_ROOT, engine_image, gl_backend
+from policy.common.config import HF_ORG, HOME_Q, MAX_STEPS
+from tools.datagen.metadata import dataset_card, load_catalog, perception_card
+from tools.eval.modal_engine import ENGINE_DIR, ENGINE_SRC, GPU, REPO_ROOT, EngineProcesses, engine_image
 from tools.modal_common import HF_SECRET, OUT_VOLUME
 
 app = modal.App("rc-datagen", tags={"project": "b20-datagen"})
@@ -32,8 +31,13 @@ CAPTURE_MEMORY_MIB = 8192
 EXPORT_CPUS = 4
 EXPORT_MEMORY_MIB = 8192
 PACK_REVISION = ENGINE_SRC.parents[1] / "PUBLISHED_FROM"
+PERCEPTION_WORKERS = 32
+PERCEPTION_BATCH = 16
+SCAN_STEPS = 16
+SCAN_FRAME_EVERY = 4
 capture_image = (
-    engine_image.add_local_python_source("policy")
+    engine_image.env({"PYTHONPATH": ENGINE_DIR, "OPENBLAS_NUM_THREADS": "1"})
+    .add_local_python_source("policy")
     .add_local_file(REPO_ROOT / "policy/kinematics_model.xml", "/root/policy/kinematics_model.xml")
     .add_local_dir(REPO_ROOT / "tools/tasks_extra", "/root/tools/tasks_extra", ignore=["**/__pycache__"])
     .add_local_file(REPO_ROOT / "tools/eval/profiles/eval.json", "/root/tools/eval/profiles/eval.json")
@@ -50,46 +54,106 @@ export_image = (
               volumes={"/out": OUT_VOLUME}, timeout=3600, max_containers=4)
 def capture(run: str, start: int, jobs: list[tuple[str, int, str | None]], profile: str, steps: int,
             part_catalog: dict[str, dict]) -> dict:
+    return _capture(run, start, [(task, seed, room, profile) for task, seed, room in jobs],
+                    steps, part_catalog)
+
+
+def _capture(run: str, start: int, jobs: list[tuple[str, int, str | None, str]], steps: int,
+             part_catalog: dict[str, dict], scan: bool = False) -> dict:
     started = time.perf_counter()
-    gl = gl_backend()
-    os.environ.update(MUJOCO_GL=gl, PYOPENGL_PLATFORM=gl)
-    sys.path.insert(0, ENGINE_DIR)
-    # B21's image has runtime source mounts and cannot be extended with another build layer.
     subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "opencv-python-headless==4.13.0.92"],
                    check=True)
     from policy.controller import Controller
-    from tools.datagen.rollout import archive_episode, record_episode
+    from policy.episode import TargetTracker
+    from policy.kinematics import Kinematics
+    from tools.datagen.rollout import ExpertActions, archive_episode
     from tools.eval.packs import build_task_packs
-    from tools.train.perception.record_gt import load_tasks
+    from tools.train.perception.record_gt import load_tasks, record_episode
 
-    catalog = import_module("rc_engine.tasks").builtin_catalog()
-    controller = Controller()
+    kin = Kinematics()
+    controller = None if scan else Controller(kin)
+    tracker = TargetTracker(kin)
+    clearance_fix = math.isfinite(kin.table_clearance(HOME_Q)[0])
     output = Path("/out") / run / "b35"
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as scratch:
         root = Path(scratch)
-        pack = build_task_packs(root / "packs", with_profile=profile == "eval")
-        import_module("rc_engine.packs").load_packs(pack, catalog)
+        pack = build_task_packs(root / "packs", with_profile=any(job[3] == "eval" for job in jobs))
         tasks = load_tasks(Path(ENGINE_DIR) / "rc_engine/assets/tasks") | load_tasks(pack)
-        if unknown := {task for task, _, _ in jobs} - tasks.keys():
+        if unknown := {task for task, _, _, _ in jobs} - tasks.keys():
             raise ValueError(f"unknown public tabletop tasks: {sorted(unknown)}")
-        indexed = sorted(enumerate(jobs, start), key=lambda job: job[1][0])
-        for task, group in groupby(indexed, key=lambda job: job[1][0]):
-            env = catalog.make(task)
-            try:
-                for index, (_, seed, room) in group:
-                    directory = root / "episode"
-                    meta = record_episode(env, tasks[task], seed, room, profile, steps, controller, directory,
-                                          part_catalog)
-                    name = f"{task}_s{seed}_{meta['room']}_{profile}"
-                    archive_episode(directory, output / f"{index:06d}.tar", name)
-                    shutil.rmtree(directory)
-                    print(json.dumps({key: meta[key] for key in
-                                      ("task", "seed", "room", "steps", "success", "quality")}), flush=True)
-            finally:
-                env.close()
+        episodes = root / "episodes"
+        episodes.mkdir()
+        results = []
+        task_ids = ",".join(sorted({job[0] for job in jobs}))
+        with EngineProcesses(extra_args=("--task-packs", str(pack), "--tasks", task_ids)) as engines:
+            for index, (task, seed, room, profile) in enumerate(jobs, start):
+                def finish(meta, result, stats):
+                    if scan and meta["room"] != room:
+                        raise ValueError(f"planned room {room!r}, got {meta['room']!r} at seed {seed}")
+                    meta.update({key: result[key] for key in ("success", "quality", "score", "done", "quality_limit")})
+                    meta.update(stats, mjtgeom_int_clearance=clearance_fix,
+                                simready_parts={body: part_catalog[kit] for body, (kit, _) in meta["parts"].items()},
+                                expert_notes=list(controller.state.notes) if controller else [])
+
+                motion = {} if scan else {"action_source": ExpertActions(controller, tasks[task]),
+                                          "action_uses_response": True}
+                recorded = record_episode(engines.urls[0], episodes, tasks[task], seed, None if scan else room,
+                                          profile, steps, SCAN_FRAME_EVERY if scan else 1, tracker,
+                                          finish_metadata=finish, **motion)
+                directory = episodes / recorded["episode"]
+                meta = json.loads((directory / "meta.json").read_text())
+                archive = output / f"{index:06d}.tar"
+                archive_episode(directory, archive, directory.name)
+                shutil.rmtree(directory)
+                summary = {key: meta[key] for key in ("task", "seed", "room", "steps", "success", "quality",
+                                                      "mjtgeom_int_clearance")}
+                if scan:
+                    results.append({**summary, "profile": profile, "frame_every": meta["frame_every"],
+                                    "archive": f"b35/{archive.name}", "bytes": archive.stat().st_size})
+                else:
+                    print(json.dumps(summary), flush=True)
     OUT_VOLUME.commit()
-    return {"episodes": len(jobs), "seconds": round(time.perf_counter() - started, 2), "gl": gl}
+    return {"episodes": len(jobs), "seconds": round(time.perf_counter() - started, 2), "gl": engines.gl,
+            **({"results": results} if scan else {})}
+
+
+def _scan(run: str, start: int, jobs: list[tuple[str, int, str, str]], part_catalog: dict[str, dict]) -> dict:
+    return _capture(run, start, jobs, SCAN_STEPS, part_catalog, scan=True)
+
+
+scan_cpu = app.function(name="scan_cpu", image=capture_image, cpu=CAPTURE_CPUS, memory=CAPTURE_MEMORY_MIB,
+                        volumes={"/out": OUT_VOLUME}, timeout=900, max_containers=PERCEPTION_WORKERS)(_scan)
+scan_l4 = app.function(name="scan_l4", image=capture_image, gpu="L4", cpu=CAPTURE_CPUS, memory=CAPTURE_MEMORY_MIB,
+                       volumes={"/out": OUT_VOLUME}, timeout=900, max_containers=PERCEPTION_WORKERS)(_scan)
+
+
+@app.function(image=export_image, cpu=2, memory=4096, secrets=[HF_SECRET], volumes={"/out": OUT_VOLUME},
+              timeout=7200)
+def publish_perception(run: str, episodes: list[dict], repo_name: str, pack: str) -> dict:
+    from tools.hf_push import push
+
+    started = time.perf_counter()
+    OUT_VOLUME.reload()
+    root = Path("/out") / run
+    expected = [f"b35/{i:06d}.tar" for i in range(len(episodes))]
+    if [e["archive"] for e in episodes] != expected or sorted(root.glob("b35/*.tar")) != [
+        root / path for path in expected
+    ]:
+        raise ValueError("incomplete B35 archive sequence")
+    stats = {
+        "episodes": len(episodes),
+        "b35_jpegs": 3 * sum(e["steps"] // e["frame_every"] + 2 for e in episodes),
+        "tasks": sorted({e["task"] for e in episodes}),
+        "rooms": sorted({e["room"] for e in episodes}),
+        "profiles": sorted({e["profile"] for e in episodes}),
+        "mjtgeom_int_clearance": all(e["mjtgeom_int_clearance"] for e in episodes),
+    }
+    (root / "episode_results.jsonl").write_text("".join(json.dumps(e) + "\n" for e in episodes))
+    (root / "README.md").write_text(perception_card(repo_name, stats, pack))
+    result = push("dataset", root, repo_name, message=f"Publish {len(episodes)} B35 perception episodes", board=False)
+    OUT_VOLUME.commit()
+    return {**stats, **result.as_dict(), "seconds": round(time.perf_counter() - started, 2)}
 
 
 @app.function(image=export_image, cpu=EXPORT_CPUS, memory=EXPORT_MEMORY_MIB,
@@ -125,12 +189,18 @@ def publish(run: str, count: int, repo_name: str, pack: str) -> dict:
             "episodes": len(episodes), "successes": len(successes), "frames": frames,
             "b35_jpegs": 3 * (frames + 2 * len(episodes)),
             "tasks": sorted({e["task"] for e in episodes}), "rooms": sorted({e["room"] for e in episodes}),
+            "mjtgeom_int_clearance": all(e.get("mjtgeom_int_clearance", False) for e in episodes),
             "profiles": sorted({e["profile"] for e in episodes}), "seeds": sorted({e["seed"] for e in episodes}),
             "median_success_steps": median(e["steps"] for e in successes) if successes else None,
             "mean_success_quality": sum(e["quality"] for e in successes) / len(successes) if successes else None,
             "max_target_error_rad": max(e["max_target_error_rad"] for e in episodes),
             "clamps": {key: sum(e["clamps"].get(key, 0) for e in episodes) for key in
                        ("tcp_speed", "elbow_speed", "joint_clamp")},
+        }
+        stats["success_by_task"] = {
+            task: {"episodes": sum(e["task"] == task for e in episodes),
+                   "successes": sum(e["task"] == task for e in successes)}
+            for task in stats["tasks"]
         }
         (root / "episode_results.jsonl").write_text("".join(json.dumps(e) + "\n" for e in episodes))
         (root / "README.md").write_text(dataset_card(repo_name, stats, pack))
@@ -153,6 +223,8 @@ def main(task: str = "bolt_to_tray", seeds: str = "0-9", rooms: str = "all", pro
     jobs = sweep(task, seeds, rooms, profile, episodes)
     batch = (len(jobs) + workers - 1) // workers
     pack = PACK_REVISION.read_text().strip()
+    if not pack.startswith("f864e36a"):
+        raise ValueError("expert capture requires the f864e36a venue pack")
     part_catalog = load_catalog(ENGINE_SRC / "assets/fasteners/manifest.json")
     run = f"b20-{uuid4().hex}"
     print(f"Recording {len(jobs)} episodes into rc-out:/{run} from pack {pack}", flush=True)
@@ -162,3 +234,44 @@ def main(task: str = "bolt_to_tray", seeds: str = "0-9", rooms: str = "all", pro
     result = publish.remote(run, len(jobs), repo_name, pack)
     print(json.dumps({**result, "capture": captures, "wall_seconds": round(time.perf_counter() - started, 2)}),
           flush=True)
+
+
+@app.local_entrypoint()
+def perception(benchmark: bool = False, backend: str = "l4", episodes: int = 2000,
+               repo_name: str = "b20-perception-labels") -> None:
+    from tools.datagen.rollout import perception_sweep
+    from tools.eval.packs import EVAL_PROFILE, TASKS_EXTRA
+    from tools.train.perception.record_gt import load_tasks
+
+    if backend not in ("cpu", "l4") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", repo_name):
+        raise ValueError("expected cpu or l4 and a bare HF dataset name")
+    pack = PACK_REVISION.read_text().strip()
+    if not pack.startswith("f864e36a"):
+        raise ValueError("perception capture requires the f864e36a venue pack")
+    sys.path.insert(0, str(ENGINE_SRC.parent))
+    variation = import_module("rc_engine.tasks.variation")
+
+    variation.load_eval_profile(EVAL_PROFILE.parents[1])
+    public = sorted(load_tasks(ENGINE_SRC / "assets/tasks"))
+    extra = sorted(load_tasks(TASKS_EXTRA))
+    tasks = public + extra
+    if benchmark:
+        tasks = public + extra[::max(1, len(extra) // 2)][:2]
+        episodes = len(tasks) * 16
+    profiles = {profile: variation.profile_named(profile) for profile in ("public", "eval")}
+    jobs = perception_sweep(tasks, episodes, lambda seed, profile: variation.draw_room(seed, profiles[profile]))
+    part_catalog = load_catalog(ENGINE_SRC / "assets/fasteners/manifest.json")
+    worker = scan_cpu if backend == "cpu" else scan_l4
+    run = f"b20-perception-{uuid4().hex}"
+    print(f"Recording {len(jobs)} scans on {backend} into rc-out:/{run} from pack {pack}", flush=True)
+    started = time.perf_counter()
+    captures = list(worker.starmap((run, i, jobs[i:i + PERCEPTION_BATCH], part_catalog)
+                                   for i in range(0, len(jobs), PERCEPTION_BATCH)))
+    results = [episode for batch in captures for episode in batch["results"]]
+    print(json.dumps({"capture_episodes": len(results), "backend": backend,
+                      "worker_seconds": sum(batch["seconds"] for batch in captures),
+                      "bytes": sum(e["bytes"] for e in results),
+                      "capture_wall_seconds": round(time.perf_counter() - started, 2)}), flush=True)
+    if not benchmark:
+        result = publish_perception.remote(run, results, repo_name, pack)
+        print(json.dumps({**result, "wall_seconds": round(time.perf_counter() - started, 2)}), flush=True)

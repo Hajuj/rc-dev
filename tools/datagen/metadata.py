@@ -38,6 +38,7 @@ def load_catalog(manifest_path: Path) -> dict[str, dict]:
 
 
 def dataset_card(repo_name: str, stats: dict, pack: str) -> str:
+    clearance = "enabled" if stats.get("mjtgeom_int_clearance") else "not enabled"
     return f"""---
 tags:
 - lerobot
@@ -53,6 +54,7 @@ configs:
 Rendered Reality Check B07 expert rollouts from venue pack `{pack}`. The expert uses
 simulator state to plan; the exported observations contain only images and proprioception.
 Both successes and failures are included; see `episode_results.jsonl`.
+The MuJoCo 4.0.1 arm clearance enum fix was {clearance} during capture.
 
 - Episodes: {stats['episodes']}; completed: {stats['successes']}.
 - LeRobot v3 training samples: {stats['frames']} at 20 Hz.
@@ -75,4 +77,38 @@ size and the catalog material variants of the source geometry per body.
 {SIMREADY_ATTRIBUTION} Source revision: `{SIMREADY_REVISION}`. The Reality Check
 team converted, decimated and added simulator colliders to the parts. This dataset
 contains simulated images and trajectories generated using those adapted parts.
+"""
+
+
+def perception_card(repo_name: str, stats: dict, pack: str) -> str:
+    clearance = "enabled" if stats.get("mjtgeom_int_clearance") else "not enabled"
+    return f"""---
+tags:
+- robotics
+- perception
+---
+# {repo_name}
+
+Simulator ground-truth labels from Reality Check venue pack `{pack}`.
+The arm executes a scripted scan, not an expert demonstration. Task success is
+not a selection criterion.
+The MuJoCo 4.0.1 arm clearance enum fix was {clearance} during capture.
+
+- {stats['episodes']} episodes and {stats['b35_jpegs']} JPEGs, including goal views.
+- Tasks: {', '.join(stats['tasks'])}.
+- Rooms: {', '.join(stats['rooms'])}.
+- Profiles: {', '.join(stats['profiles'])} (the latter terminology uses the engine's
+  `eval` profile for the team's wider jitter, not the organisers' hidden evaluation).
+
+The index is `episode_results.jsonl`. Extract each listed `b35/*.tar` to get
+`meta.json`, `steps.jsonl`, three synchronized wrist/left/right frame streams,
+and goal views. `frame_every` in the metadata is the frame sampling stride;
+ground-truth poses and proprioception are recorded on every simulator step.
+`simready_parts` stores source nominal sizes and catalog material variants,
+separate from the rendered part materials.
+
+## SimReady attribution
+
+{SIMREADY_ATTRIBUTION} Source revision: `{SIMREADY_REVISION}`. The Reality Check
+team converted, decimated and added simulator colliders to the parts.
 """

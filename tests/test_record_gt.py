@@ -113,6 +113,31 @@ def test_snapshot_mismatch_does_not_publish_episode(tmp_path, transcript):
     assert not list(tmp_path.iterdir())
 
 
+def test_response_action_and_terminal_metadata(tmp_path, transcript):
+    task, _, action, responses, _ = transcript
+    for response in responses:
+        response["observation"]["proprio"]["joint_vel"] = [0.12] * 6
+        response["info"] = {"speed_scaled": {"tcp_speed": 1}}
+    seen = []
+
+    def drive(response):
+        seen.append(response)
+        return action
+
+    def finish(meta, result, stats):
+        assert result is responses[-1]
+        meta.update(stats, success=False)
+
+    recorded = record_gt.record_episode("http://engine", tmp_path, task, 3, "public", "office",
+                                        6, 1, TargetTracker(Kinematics()), drive, action_uses_response=True,
+                                        finish_metadata=finish)
+    meta, rows = record_gt.read_episode(tmp_path / recorded["episode"])
+    assert seen == responses[:-1]
+    assert meta["success"] is False
+    assert meta["steps"] == 3 and meta["clamps"] == {"tcp_speed": 3}
+    assert all(row["joint_vel"] == [0.12] * 6 for row in rows)
+
+
 @pytest.mark.parametrize("room", ["..", "office/workshop", "office\\workshop"])
 def test_rejects_unsafe_engine_room(tmp_path, transcript, room):
     task, _, _, responses, _ = transcript

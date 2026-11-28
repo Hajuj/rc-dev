@@ -2,27 +2,19 @@
 from __future__ import annotations
 
 import itertools
-import json
+import math
 import tarfile
-from importlib import import_module
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-import numpy as np
-
+from policy.common.kit import KIT, PartKind
+from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
 from policy.controller import Controller
-from policy.episode import EpisodeState, TargetTracker
+from policy.controller.grasp import classify_bolt, quat_to_matrix
+from policy.episode import EpisodeState
 from policy.safety import joint_delta, validate_action
-from tools.expert.expert import _matrix_to_quat, scene_from_engine, task_spec_from_engine
+from tools.expert.expert import PARKED_Z
 from tools.train.perception.eval_fixture import ROOMS, parse_seeds
-from tools.train.perception.record_gt import (
-    TARGET_TOLERANCE_RAD,
-    episode_metadata,
-    step_label,
-    write_views,
-)
-
-JPEG_QUALITY = 90
 
 
 def sweep(tasks: str, seeds: str, rooms: str, profile: str,
@@ -45,70 +37,73 @@ def sweep(tasks: str, seeds: str, rooms: str, profile: str,
     return grid[:episodes] if episodes else grid
 
 
-def _camera_poses(env: Any) -> dict[str, list[float]]:
-    poses = {}
-    for role in ("left", "right"):
-        camera = env.model.camera(role).id
-        rotation = env.data.cam_xmat[camera].reshape(3, 3)
-        poses[role] = [*env.data.cam_xpos[camera].tolist(), *_matrix_to_quat(rotation)]
-    return poses
-
-
-def record_episode(env: Any, task: dict, seed: int, room: str | None, profile: str,
-                   steps: int, controller: Controller, directory: Path, part_catalog: dict[str, dict]) -> dict:
-    schema = import_module("rc_engine.schema")
-    options = {"profile": profile, **({"room": room} if room is not None else {})}
-    env.render = True
-    env.configure_episode("three_view", steps)
-    obs = env.reset(seed, options=options)
-    directory.mkdir()
-    reset = {"render_pose": env.render_pose(), "observation": {"instruction": env.spec.sentence()},
-             "simulator_state": env.replay_snapshot()}
-    meta = episode_metadata(task, seed, reset, 1, camera_poses=_camera_poses(env))
-    meta["simready_parts"] = {body: part_catalog[kit_id] for body, (kit_id, _) in meta["parts"].items()}
-    write_views(directory / "goal", env.spec.episode_goal.jpeg(JPEG_QUALITY))
-    controller.reset()
-    spec = task_spec_from_engine(env.task)
-    state, tracker = EpisodeState(controller.kin), TargetTracker(controller.kin)
-    result = None
-    max_error = 0.0
-    remaining = iter(())
-    action = None
-    clamps: dict[str, int] = {}
-    with (directory / "steps.jsonl").open("w") as labels:
-        for step in range(steps + 1):
-            response = {"step": step, "observation": {"proprio": schema.encode_proprio(obs)},
-                        "render_pose": env.render_pose()}
-            error = float(np.max(np.abs(tracker.target - env.target)))
-            if error > TARGET_TOLERANCE_RAD:
-                raise ValueError(f"commanded target disagrees with engine at step {step}: {error:.3g} rad")
-            max_error = max(max_error, error)
-            row = step_label(response, tracker.target.tolist(), action)
-            row["joint_vel"] = response["observation"]["proprio"]["joint_vel"]
-            labels.write(json.dumps(row, allow_nan=False) + "\n")
-            write_views(directory / "frames", schema.encode_policy_images(obs.images, JPEG_QUALITY), step)
-            if step == steps or (result is not None and result.done):
+def perception_sweep(tasks: list[str], episodes: int, room_at: Callable[[int, str], str]
+                     ) -> list[tuple[str, int, str, str]]:
+    cells = list(itertools.product(sorted(tasks), ("public", "eval"), ROOMS))
+    if not cells or episodes < len(cells):
+        raise ValueError(f"need at least one episode per task/profile/room ({len(cells)} total)")
+    per_cell, extra = divmod(episodes, len(cells))
+    seeds: dict[tuple[str, str], list[int]] = {}
+    for profile in ("public", "eval"):
+        pools = {room: [] for room in ROOMS}
+        for seed in range(100 * (per_cell + 1)):
+            pools[room_at(seed, profile)].append(seed)
+            if min(map(len, pools.values())) > per_cell:
                 break
-            pair = next(remaining, None)
-            if pair is None:
-                state.begin_step("expert", step)
-                actions = controller.plan(scene_from_engine(env, step), spec,
-                                          tuple(state.target), state.gripper, observed_gripper=float(obs.gripper))
-                proposal = actions[0] if len(actions) == 1 else {"type": "action_chunk", "actions": actions}
-                remaining = iter(validate_action(state.commit("expert", step, proposal)))
-                pair = next(remaining)
-            values, gripper = pair
-            action = joint_delta(values, gripper)
-            tracker.apply(values)
-            result = env.step(schema.JointDelta(tuple(values), gripper))
-            for key, value in (result.limits or {}).get("speed_scaled", {}).items():
-                clamps[key] = clamps.get(key, 0) + value
-            obs = result.obs
-    meta.update(success=bool(result.success), quality=result.quality, score=result.score, done=result.done,
-                quality_limit=result.quality_limit, steps=step, clamps=clamps,
-                max_target_error_rad=max_error, expert_notes=list(controller.state.notes))
-    (directory / "meta.json").write_text(json.dumps(meta, indent=2, allow_nan=False) + "\n")
-    return meta
+        else:
+            raise ValueError(f"could not find enough {profile} seeds in all rooms")
+        seeds.update({(profile, room): pool for room, pool in pools.items()})
+    return [(task, seed, room, profile)
+            for i, (task, profile, room) in enumerate(cells)
+            for seed in seeds[profile, room][:per_cell + (i < extra)]]
+
+
+def scene_from_response(response: dict) -> SceneEstimate:
+    pose = response["render_pose"]
+    bodies = pose["bodies"]
+    base_z = bodies["base_link"][2]
+    fx, fy, _, *quat = bodies["fixture"]
+    rot = quat_to_matrix(quat)
+    fixture = FixtureEstimate((fx, fy, -base_z), math.atan2(rot[1, 0], rot[0, 0]))
+    parts = []
+    for body, (kit_id, _) in pose["parts"].items():
+        x, y, z, *quat = bodies[body]
+        if z < PARKED_Z:
+            continue
+        start = ({"start_state": classify_bolt(quat_to_matrix(quat)[:, 0])}
+                 if kit_id in KIT and KIT[kit_id].kind == PartKind.BOLT else {})
+        parts.append(PartEstimate(body.removeprefix("part_"), kit_id, (x, y, z - base_z), tuple(quat), **start))
+    return SceneEstimate(fixture, tuple(parts), privileged=True, step=response["step"])
+
+
+class ExpertActions:
+    """Drive B07 through the HTTP pose feed while B35 records individual applied actions."""
+
+    def __init__(self, controller: Controller, task: dict):
+        self.controller = controller
+        self.task = task
+        self.state = EpisodeState(controller.kin)
+        self.remaining = iter(())
+        controller.reset()
+
+    def __call__(self, response: dict) -> dict:
+        pair = next(self.remaining, None)
+        if pair is None:
+            observation = response["observation"]
+            task = self.task
+            if variants := task.get("variants"):
+                task = {**task, **variants[response["render_pose"]["variant"]]}
+            goals = tuple(Placement(goal["part"], goal.get("seat", ""), on=goal.get("on", ""),
+                                    pose=goal.get("pose", "")) for goal in task["goals"])
+            spec = TaskSpec(goals, bool(task.get("ordered")), observation["instruction"])
+            episode, step = response["episode_id"], response["step"]
+            self.state.begin_step(episode, step)
+            actions = self.controller.plan(scene_from_response(response), spec, tuple(self.state.target),
+                                           self.state.gripper, observed_gripper=observation["proprio"]["gripper"])
+            proposal = actions[0] if len(actions) == 1 else {"type": "action_chunk", "actions": actions}
+            self.remaining = iter(validate_action(self.state.commit(episode, step, proposal)))
+            pair = next(self.remaining)
+        return joint_delta(*pair)
 
 
 def archive_episode(source: Path, destination: Path, name: str) -> None:

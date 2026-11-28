@@ -1,8 +1,9 @@
-# B20: expert datagen on Modal
+# B20: expert and perception datagen on Modal
 
-The app reuses the B21 engine image and renderer probe. Each worker runs Sean's
-B07 scene/spec adapters, controller and chunk handling in-process, so the B35
-labels and rendered frames come from the exact same simulation steps. Public
+Each worker starts a B21 `EngineProcesses` server on its own port, then uses
+the B35 recorder's Python API. For expert capture, B07 plans from the engine's
+public ground-truth pose response; the recorder writes each applied action
+and its synchronized labels and frames. Public
 and `tools/tasks_extra` tabletop tasks are available. Public jitter supports
 four forced rooms; the wider B33 eval profile uses seed-selected rooms
 (`--profile eval --rooms seed`).
@@ -27,8 +28,8 @@ HF URL, revision, counts and elapsed times without touching BOARD.md.
 ## Smoke cost estimate before launch
 
 Four L4 capture workers at four CPUs and 8 GiB per worker. For a maximum of
-24,000 steps, budgeting 10 rendered steps/s per worker (versus B21's raw
-41.7 steps/s on venue L4) gives 40 aggregate worker-minutes, or about 10
+24,000 steps, budgeting 10 recorded steps/s per worker (versus B21's raw
+41.7 HTTP steps/s per engine on venue L4, before recorder overhead) gives 40 aggregate worker-minutes, or about 10
 minutes elapsed plus boot and image setup. At $0.000222/s for L4,
 $0.0000131/core/s and $0.00000222/GiB/s, capture is about $0.70.
 Allowing 30 minutes at four CPUs and 8 GiB for CPU video export and the HF
@@ -37,6 +38,36 @@ well below the $20 launch threshold and $500 team cap. Queue/build time and
 volume storage are separate; the four one-hour capture timeouts plus the
 two-hour publisher timeout bound requested runtime compute to about $4.72
 at those rates, excluding setup.
+
+## Perception-only dataset
+
+First compare CPU and L4 using the same 64-episode pilot (no HF upload):
+
+```sh
+modal run -m tools.datagen.modal_app::perception --benchmark --backend cpu
+modal run -m tools.datagen.modal_app::perception --benchmark --backend l4
+```
+
+Multiply each pilot's reported worker-seconds per episode by 2,000 and by
+its worker rate (4 CPUs + 8 GiB, plus L4 on GPU). Choose the cheaper backend,
+allow for CPU publication and volume storage, then run:
+
+```sh
+modal run -m tools.datagen.modal_app::perception --backend <cpu-or-l4> \
+  --episodes 2000 --repo-name b20-perception-labels
+```
+
+Each task, room and profile gets 8–9 episodes for the current 31-task pack.
+The app selects seeds using the engine's room draw and checks the actual
+room after reset. Up to 32 containers process 16 episodes per batch.
+The B35 scripted wrist-view sweep records 16 steps and samples frames every
+four steps, with separate goal images. No training demo or LeRobot export
+is produced; success is recorded but is not a selection criterion.
+
+At the smoke estimate's rates, the 125 batch timeouts of 15 minutes each
+bound requested L4 capture compute to about $33; two hours of CPU publication
+adds about $0.25, excluding startup, storage and any retry. Check the pilot
+estimate before the full launch against the $60 approval.
 
 ## Dataset layout
 
