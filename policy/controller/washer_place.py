@@ -7,7 +7,7 @@ import numpy as np
 
 from policy.common.kit import FIXTURE_TOP_Z, SEATS, TRAY_INNER_X, TRAY_INNER_Y, SeatKind
 from policy.common.types import FixtureEstimate, PartEstimate, Placement
-from policy.config import WASHER_FOLLOWER_SWEEP_M, WASHER_PAD_SWEEP_M, ControllerParams
+from policy.config import WASHER_FOLLOWER_SWEEP_M, WASHER_PAD_SWEEP_M, WASHER_SPRING_SWEEP_M, ControllerParams
 from policy.controller.grasp import MM, GraspCandidate, free_yaws, tray_center
 
 
@@ -50,6 +50,11 @@ def _clear_washer_yaws(position: np.ndarray, radius: float, fixture: FixtureEsti
         walls = tuple(bounds for top, bounds in solids if z - depth <= top)
         inner = max(0.0, radius - behind_rim)
         sweeps.append(((outer + inner) / 2, np.array([half_width, (outer - inner) / 2]) + margin, walls))
+
+    # The open spring links can reach the tall block even when the pad and follower clear it.
+    half_width, outer, depth = WASHER_SPRING_SWEEP_M
+    walls = tuple(bounds for top, bounds in solids if z - depth <= top)
+    sweeps.append((outer / 2, np.array([half_width, outer / 2]) + margin, walls))
 
     def clear(yaw: float) -> bool:
         rel = yaw - fixture.yaw

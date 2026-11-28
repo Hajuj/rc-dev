@@ -11,6 +11,7 @@ from pathlib import Path
 
 WASHER_FOLLOWER_SWEEP_M = (0.008, 0.031, 0.102, 0.106)
 WASHER_PAD_SWEEP_M = (0.014, 0.010, 0.073, 0.139)
+WASHER_SPRING_SWEEP_M = (0.020, 0.084, 0.050)
 
 
 @dataclass(frozen=True)
