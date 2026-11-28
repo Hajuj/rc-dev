@@ -347,6 +347,28 @@ def test_manual_waypoint_phase_cap_counts_detached_and_rollout_reserves(tmp_path
         waypoint_eval.check_rollout_budget(tmp_path, started.date(), started, 0., 150.)
 
 
+def test_manual_waypoint_passes_verified_zero_charge_ids_to_phase_budget(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from tools.train.flux import contact_continuation as contact, waypoint_eval
+
+    started = datetime.fromisoformat("2026-11-28T19:59:00+00:00")
+    app = dict(app_id="ap-zero", description="rc-b28-flux-lora", state="ephemeral (detached)")
+    monkeypatch.setattr(contact, "require_workspace", lambda: None)
+    monkeypatch.setattr(contact, "modal_json", lambda entry, *args: [app] if entry == "app" else [])
+    contact.record_detached_reserve(tmp_path, "ap-zero", 99.)
+
+    def check(**kwargs):
+        waypoint_eval.check_rollout_budget(tmp_path, started.date(), started, 0., 100., **kwargs)
+
+    with pytest.raises(RuntimeError, match="phase cap refuses"):
+        check(confirmed_zero=["ap-zero"])
+    app.update(state="stopped", stopped_at=(datetime.now(timezone.utc) - contact.BILLING_LAG).isoformat())
+    with pytest.raises(RuntimeError, match="phase cap refuses"):
+        check()
+    check(confirmed_zero=["ap-zero"])
+
+
 def test_warm_start_checks_gate_provenance_without_optimizer_access(tmp_path):
     manifest = {"real_done": [0], "b23_pack_revision": PACK, "b23_revision": "d" * 40, "b23_episodes": 6}
     assert validate_run(manifest, "next", 403, "mohamad-go", warm_run="gate", warm_step=400)

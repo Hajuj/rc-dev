@@ -76,9 +76,9 @@ def stage_scene(destination):
         packaged.extractall(destination, filter="data")
 
 
-def check_rollout_budget(logs, billing_start, phase_start, baseline, budget):
+def check_rollout_budget(logs, billing_start, phase_start, baseline, budget, *, confirmed_zero=()):
     posted, committed = phase_exposure(str(billing_start), baseline, logs, contact_reservations(logs),
-                                       phase_start=phase_start)
+                                       confirmed_zero=confirmed_zero, phase_start=phase_start)
     if not rollout_fits(posted, committed, budget):
         raise RuntimeError(f"phase cap refuses waypoint rollout: posted=${posted:.2f}, "
                            f"commitments=${committed:.2f}, rollout=${ROLLOUT_RESERVE_USD:.2f}, cap=${budget:.2f}")
@@ -96,6 +96,8 @@ def main():
     parser.add_argument("--phase-start", type=datetime.fromisoformat)
     parser.add_argument("--baseline", type=float, help="posted B28 USD before the phase")
     parser.add_argument("--budget", type=float, default=PHASE_CAP_USD)
+    parser.add_argument("--confirmed-zero-charge", action="append", default=[],
+                        help="stopped app ID verified to have incurred no charge; can be repeated")
     args = parser.parse_args()
     if not re.fullmatch("[0-9a-f]{40}", args.revision):
         parser.error("revision must be a full immutable Hugging Face SHA")
@@ -128,7 +130,8 @@ def main():
         print(json.dumps(pins), flush=True)
         if args.stage_only:
             return
-        check_rollout_budget(args.logs, args.billing_start, args.phase_start, args.baseline, args.budget)
+        check_rollout_budget(args.logs, args.billing_start, args.phase_start, args.baseline, args.budget,
+                             confirmed_zero=args.confirmed_zero_charge)
         apps = modal_json("app", "list", "--limit", "0", "--json")
         if any(a["description"] == "rc-b28-flux-rollout" and a["state"] != "stopped" for a in apps):
             raise RuntimeError("a B28 rollout is already active")

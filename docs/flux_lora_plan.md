@@ -473,8 +473,9 @@ A public-simulation pass requires zero hybrid protective stops, zero hybrid reps
 at or above 150 N, and a positive lower confidence bound versus scripted-only.
 It is not a judged or real-arm readiness decision. Use the corresponding accounting
 arguments and shared log directory for another phase. The trial reserves $3 against
-posted spend and outstanding commitments before launching. For an input-only
-smoke test, pass just the revision and `--stage-only`.
+posted spend and outstanding commitments before launching. Pass
+`--confirmed-zero-charge APP_ID` for each stopped app verified to have incurred no charge.
+For an input-only smoke test, pass just the revision and `--stage-only`.
 
 **After separate export approval.** BFL Sam cleared a public ungated Reality Check
 judging re-upload at 15:23 via Ricktho. Build an offline-loadable snapshot by merging the
