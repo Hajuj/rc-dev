@@ -963,13 +963,19 @@ class Controller:
                               self.params.cart_speed_mps if speed is None else speed, self._joint_step())
         if clearance_scene is not None:
             self._check_bolt_path(clearance_scene, [target, *path], grip)
-            stop_opening = CLOSED
+            pinch_opening = CLOSED
             if grasped_washer is not None:
                 assert self._bolt_clearance is not None
-                stop_opening = self._bolt_clearance.washer_contact_opening(path[-1], grasped_washer, grip,
-                                                                          GRASP_CLOSURE_SAMPLES)
-            for opening in np.linspace(grip, stop_opening, GRASP_CLOSURE_SAMPLES + 1)[1:]:
+                pinch_opening = self._bolt_clearance.washer_contact_opening(path[-1], grasped_washer, grip,
+                                                                           GRASP_CLOSURE_SAMPLES)
+            for opening in np.linspace(grip, pinch_opening, GRASP_CLOSURE_SAMPLES + 1)[1:]:
                 self._check_bolt_path(clearance_scene, [path[-1]], opening)
+            if pinch_opening > CLOSED:
+                try:
+                    for opening in np.linspace(pinch_opening, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]:
+                        self._check_bolt_path(clearance_scene, [path[-1]], opening)
+                except PlanningError as exc:
+                    raise PlanningError("cannot safely close if the washer is absent") from exc
         self._push(path + hold_for(path[-1], settle), grip)
         self.state.phase = then
 

@@ -150,7 +150,7 @@ def test_regrasp_descent_rejects_fixture_contact_during_jaw_closure(kin, monkeyp
     assert "descend: jaw sweep hits fixture" in controller.state.notes
 
 
-def test_washer_regrasp_stops_clearance_sweep_at_physical_contact(kin, monkeypatch) -> None:
+def test_washer_regrasp_aborts_if_empty_jaws_could_hit_fixture(kin, monkeypatch) -> None:
     from policy.common.kit import FIXTURE_TOP_Z, SEATS
     from policy.controller.bolt_clearance import BoltClearance
     from policy.controller.washer_place import washer_grasp
@@ -170,11 +170,15 @@ def test_washer_regrasp_stops_clearance_sweep_at_physical_contact(kin, monkeypat
     assert end.ok
     clearance = BoltClearance(DEFAULT_PARAMS)
     assert not clearance.clear([end.q], fixture, 0.0)
-    assert 0.45 < clearance.washer_contact_opening(end.q, washer, 1.0, 8) < 0.55
+    pinch = clearance.washer_contact_opening(end.q, washer, 1.0, 8)
+    assert 0.45 < pinch < 0.55
+    assert all(clearance.clear([end.q], fixture, opening) for opening in np.linspace(1.0, pinch, 9))
     monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [end.q])
 
-    controller.plan(scene, TaskSpec((Placement("ring", "tray"),)), tuple(end.q), 1.0)
-    assert controller.state.phase is Phase.GRASP and not controller.state.notes
+    actions = controller.plan(scene, TaskSpec((Placement("ring", "tray"),)), tuple(end.q), 1.0)
+    assert all(not any(a["values"]) and a["gripper"] == 1.0 for a in actions)
+    assert controller.state.phase is Phase.PREGRASP and controller.state.retries == 2
+    assert "descend: cannot safely close if the washer is absent" in controller.state.notes
 
 
 def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
