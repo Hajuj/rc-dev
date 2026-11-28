@@ -35,6 +35,26 @@ def test_learned_result_is_not_a_scripted_result(tmp_path, monkeypatch):
     assert arena.load_result(cand, "scripted") is None
 
 
+def test_result_modes_preserve_independent_gate_and_official_metadata(tmp_path, monkeypatch):
+    monkeypatch.setattr(arena, "RESULTS", tmp_path)
+    cand = arena.Candidate("candidate", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")
+    base = {"sha": cand.sha, "revision": cand.revision, "suite_version": arena.SUITE["version"]}
+    official = {"official": 42.5, "official_id": "111", "official_public": 33.0}
+    scripted = {**base, **official, "gate": {"verdict": "PASS"}}
+    learned = {**base, "image": "v13-learned", "gate": {"verdict": "FAIL"}}
+    arena.save_result(cand, scripted)
+    arena.save_result(cand, learned)
+    assert (tmp_path / "candidate.json").is_file()
+    assert (tmp_path / "v13-learned" / "candidate.json").is_file()
+    assert arena.load_result(cand) == scripted
+    assert arena.load_result(cand, "v13-learned") == learned
+
+    refresh = {**base, "image": "scripted", "gate": scripted["gate"], "evaluated": "Sun 11:00"}
+    arena.save_result(cand, refresh)
+    assert arena.load_result(cand, "scripted") == {**refresh, **official}
+    assert arena.load_result(cand, "v13-learned") == learned
+
+
 def test_flat_yaml_parses_comments_and_quotes():
     data = arena.parse_flat_yaml("# c\nname: x\nnotes: 'a: b'\n\nsha: abc1234\n")
     assert data == {"name": "x", "notes": "a: b", "sha": "abc1234"}

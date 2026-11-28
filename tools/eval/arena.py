@@ -12,7 +12,8 @@
 Candidates are `arena/candidates/<name>.yaml` (flat `key: value` lines). Each is scored with `tools.eval.modal_eval`
 (the candidate commit's policy/ + rc_sdk/ + manifest.json, its HF weights) on the suite in SUITE; runs reuse
 `tools.eval.gate`'s cache by commit, weights, pack, tasks, seeds, profile and image. Results go to
-`arena/results/<name>.json` (committed, compact), the leaderboard to `arena/ARCH_LEADERBOARD.md`.
+`arena/results/<name>.json` for scripted and `arena/results/v13-learned/<name>.json` for learned runs.
+The leaderboard is `arena/ARCH_LEADERBOARD.md`.
 
 Ranking is by mean judged points over the proxy and wider splits (public is reported, not ranked). Promotion needs
 the paired bootstrap 95% CI of (candidate - banked) points over shared episodes to be above 0 and the gate to PASS.
@@ -335,24 +336,30 @@ def paired_bootstrap(cand: dict[Key, dict[str, Any]], base: dict[Key, dict[str, 
 
 # ---------------------------------------------------------------- results files
 
-def result_path(cand: Candidate) -> Path:
-    return RESULTS / f"{cand.name}.json"
+def result_path(cand: Candidate, image: str = "scripted") -> Path:
+    root = RESULTS if image == "scripted" else RESULTS / image
+    return root / f"{cand.name}.json"
 
 
 def load_result(cand: Candidate, image: str | None = None) -> dict[str, Any] | None:
-    path = result_path(cand)
-    if not path.is_file():
-        return None
-    data = json.loads(path.read_text())
-    same = (data.get("sha", "")[:7] == cand.sha[:7] and data.get("revision", "")[:7] == cand.revision[:7]
-            and data.get("suite_version") == SUITE["version"]
-            and (image is None or data.get("image", "scripted") == image))
-    return data if same else None
+    for mode in ("scripted", "v13-learned") if image is None else (image,):
+        path = result_path(cand, mode)
+        if not path.is_file():
+            continue
+        data = json.loads(path.read_text())
+        if (data.get("sha", "")[:7] == cand.sha[:7] and data.get("revision", "")[:7] == cand.revision[:7]
+                and data.get("suite_version") == SUITE["version"] and data.get("image", "scripted") == mode):
+            return data
+    return None
 
 
 def save_result(cand: Candidate, data: dict[str, Any]) -> None:
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    result_path(cand).write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+    image = data.get("image", "scripted")
+    previous = load_result(cand, image) or {}
+    official = {k: previous[k] for k in ("official", "official_id", "official_public") if k in previous}
+    path = result_path(cand, image)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**official, **data}, indent=1, sort_keys=True) + "\n")
 
 
 def load_banked() -> dict[str, Any] | None:
@@ -442,7 +449,7 @@ def on_origin(sha: str) -> list[str]:
 
 def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
              image: str = "scripted") -> dict[str, Any]:
-    """Score the candidate on every suite profile (cached runs reused), save arena/results/<name>.json."""
+    """Score the candidate on every suite profile (cached runs reused), save the result for this image."""
     from concurrent.futures import ThreadPoolExecutor
 
     from tools.eval.gate import LAUNCH_GAP_S, Arm, cached_run, run_arm
@@ -558,7 +565,7 @@ def check_renderer(payload: dict[str, Any], run: Path) -> None:
 # ---------------------------------------------------------------- gate
 
 def gate(cand: Candidate, skip_tests: bool = False) -> dict[str, Any]:
-    """Pass/fail checks required for submission. Writes the verdict into arena/results/<name>.json."""
+    """Pass/fail checks required for submission. Writes the verdict into the selected result."""
     result = load_result(cand)
     if result is None:
         raise SystemExit(f"[arena] {cand.name}: evaluate it on suite v{SUITE['version']} first")
