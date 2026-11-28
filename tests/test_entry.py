@@ -15,9 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_sdk/rc_sdk
     sys.path.insert(0, str(ROOT / "rc_sdk"))
 
-from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
+from policy import entry  # noqa: E402
+from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate, StartState  # noqa: E402
+from policy.config import ACT_BUDGET_RESERVE_S, ACT_BUDGET_S, ACT_CALL_LIMIT_S, ACT_STEP0_LIMIT_S  # noqa: E402
 from policy.entry import TeamPolicy  # noqa: E402
+from policy.entry_config import FIXTURE_RETRY_STEPS  # noqa: E402
 
 SAMPLE_DIR = ROOT / "scripts" / "sample_obs"
 VIEWS = ("wrist", "left", "right")
@@ -315,6 +318,91 @@ def test_perception_failure_is_cached(policy: TeamPolicy, monkeypatch: pytest.Mo
     assert is_hold(action)
     assert policy.state._cache[("perception-error", 0)] == action
     assert policy.act(obs) == action
+
+
+@pytest.mark.parametrize("learned", [False, True], ids=["classical", "learned"])
+def test_step_zero_deadline_skips_remaining_perception(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, learned: bool,
+) -> None:
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    estimate_s = (ACT_STEP0_LIMIT_S + ACT_CALL_LIMIT_S) / 2
+
+    def slow_fixture(*args):
+        clock.now += estimate_s
+
+    steps_detected = []
+
+    def detect_parts(_wrist, _camera, step):
+        steps_detected.append(step)
+        return []
+
+    if learned:
+        monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=slow_fixture))
+        monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: None)
+    else:
+        monkeypatch.setattr("policy.perception.fixture.estimate_fixture", slow_fixture)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", detect_parts)
+
+    episode_id = f"step-zero-deadline-{learned}"
+    obs = sample_obs(0, episode_id)
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert is_hold(action)
+    assert policy.act(obs) == action
+    assert steps_detected == []
+
+    assert_well_formed(policy.act(sample_obs(FIXTURE_RETRY_STEPS, episode_id)))
+    assert steps_detected == [FIXTURE_RETRY_STEPS]
+
+
+def test_predicted_slow_stage_is_not_retried(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    estimate_s = ACT_CALL_LIMIT_S + 0.25
+
+    def slow_fixture(*args):
+        clock.now += estimate_s
+
+    monkeypatch.setattr("policy.perception.fixture.estimate_fixture", slow_fixture)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: pytest.fail("started after the deadline"))
+
+    for step in (0, FIXTURE_RETRY_STEPS):
+        action = policy.act(sample_obs(step, "slow-stage"))
+        assert_well_formed(action)
+        assert is_hold(action)
+    assert policy.episode.act_s == estimate_s
+
+
+def test_cumulative_budget_uses_hold_chunks_and_resets(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    seen = []
+
+    def survey(ep, obs, step):
+        seen.append(ep.episode_id)
+        clock.now += 0.75
+
+    monkeypatch.setattr(policy, "_survey", survey)
+    move = {"type": "joint_delta", "values": [0.01] + [0.0] * 5, "gripper": 0.4}
+    monkeypatch.setattr(policy, "_plan", lambda *_: [move])
+    obs = sample_obs(episode_id="cumulative-budget")
+    n = math.ceil((ACT_BUDGET_S - ACT_BUDGET_RESERVE_S) / 0.75)
+    for step in range(n):
+        assert policy.act(dict(obs, step=step)) == move
+    assert policy.episode.act_s == n * 0.75
+
+    guarded = policy.act(dict(obs, step=n))
+    assert_well_formed(guarded)
+    assert guarded["type"] == "action_chunk" and len(guarded["actions"]) == MAX_CHUNK
+    assert all(is_hold(action) and action["gripper"] == 0.4 for action in guarded["actions"])
+    assert policy.act(dict(obs, step=n)) == guarded
+    assert policy.act(obs) == move
+    assert len(seen) == n
+
+    assert policy.act(dict(obs, episode_id="new-budget")) == move
+    assert seen[-1] == "new-budget"
+    assert policy.episode.act_s == 0.75
 
 
 def test_close_looks_rebind_to_classified_track(
