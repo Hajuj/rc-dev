@@ -35,6 +35,9 @@ FULL_STARTS = 10
 
 
 def _entry_points() -> tuple[str, ...]:
+    requested = os.environ.get("RC_LATENCY_ENTRY_POINT")
+    if requested:
+        return (requested,)
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     submitted = manifest["entry_point"]
     entries = [submitted]
@@ -42,6 +45,12 @@ def _entry_points() -> tuple[str, ...]:
         if hasattr(importlib.import_module("policy.entry"), "TeamPolicy"):
             entries.insert(0, TEAM_ENTRY)
     return tuple(dict.fromkeys([*entries, EXAMPLE_ENTRY]))
+
+
+def test_explicit_latency_entry_overrides_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = "policy.learned.act_sean:SeanACTPolicy"
+    monkeypatch.setenv("RC_LATENCY_ENTRY_POINT", entry)
+    assert _entry_points() == (entry,)
 
 
 def _p95(samples: list[float]) -> float:

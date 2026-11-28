@@ -492,6 +492,7 @@ def judged_latency(tree_tar: bytes, key: str) -> dict[str, Any]:
     _fresh_scratch()
     env = {**os.environ, "RC_WEIGHTS_DIR": "/weights", "TMPDIR": "/scratch", "HOME": "/scratch",
            "XDG_CACHE_HOME": "/scratch/.cache", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+           "RC_LATENCY_ENTRY_POINT": "policy.learned.act_sean:SeanACTPolicy",
            "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2", "PYTHONDONTWRITEBYTECODE": "1"}
     result = subprocess.run([sys.executable, "-m", "pytest", "-s", "-q", "-p", "no:cacheprovider",
                              "tests/test_latency.py", "-k", "SeanACTPolicy"],
