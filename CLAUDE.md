@@ -13,6 +13,7 @@
 
 ## 2. Working rhythm
 - Run `bash tools/sync.sh` **at least every 2 minutes** (e.g. `/loop 2m RC_PERSON=<YourName> bash tools/sync.sh`) and before every push, then read the messages addressed to you. BOARD.md is how we talk, so stale checkouts mean missed messages.
+- **The sync loop never stops.** A `/loop`, monitor or watcher expires (Claude monitors last ≤ 30 min): re-arm it immediately, and at the start of every turn check it is still running; if not, restart it before anything else. Before you end a session or close a laptop, say so in your BOARD section and hand your rows over. Devin sessions follow the same rule.
 - Stay in your own folders (PLAN.md "Ownership"). Need a change elsewhere? Write `@Pn: ...` in your own BOARD.md section.
 - BOARD.md: edit only your own section plus backlog rows you own. Short, timestamped (`HH:MM`, London) entries. Never delete other people's text.
 - **Capacity differs per person; plan to it.**
