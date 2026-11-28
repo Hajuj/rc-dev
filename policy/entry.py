@@ -36,6 +36,9 @@ from policy.entry_config import (
 from policy.safety import hold
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
+    from policy.kinematics import IKResult
     from policy.perception.learned_fixture import LearnedFixtureEstimator
 
 N_JOINTS = 6
@@ -110,6 +113,7 @@ class EpisodeContext:
     stage_s: dict[str, float] = field(default_factory=dict)
     fixture_frame: _FixtureFrame | None = None
     initial_fixture_frame: _FixtureFrame | None = None
+    deferred_look: tuple[tuple[float, ...], IKResult] | None = None
 
 
 def decode_jpeg(payload: Any) -> Any:
@@ -289,6 +293,7 @@ class TeamPolicy(Policy):
         if ACT_BUDGET_S - ep.act_s <= ACT_BUDGET_RESERVE_S:
             ep.fixture_frame = None
             ep.initial_fixture_frame = None
+            ep.deferred_look = None
             chunk = {"type": "action_chunk", "actions": [hold(state.gripper)] * MAX_CHUNK}
             return state.commit(ep.episode_id, step, chunk)
         try:
@@ -510,6 +515,24 @@ class TeamPolicy(Policy):
             ep.fixture_looks += 1
 
     def _queue_look(self, ep: EpisodeContext, xy: Any, height: float) -> bool:
+        start = self.state.target
+        # The camera sits above the fingertips: a low camera pose can strike the fixture or loose parts.
+        height = max(height, FIXTURE_LOOK_HEIGHT_M)
+        key = (xy[0], xy[1], height, *start)
+        deferred, ep.deferred_look = ep.deferred_look, None
+        if deferred is not None and deferred[0] == key:
+            look = deferred[1]
+        else:
+            look = self.kin.look_pose(xy, height, start)
+        if not look.ok:
+            return False
+        try:
+            return self._queue_look_path(ep, start, look.q)
+        except _ActBudgetExceeded:
+            ep.deferred_look = (key, look)
+            raise
+
+    def _queue_look_path(self, ep: EpisodeContext, start: NDArray, goal: NDArray) -> bool:
         import mujoco
         import numpy as np
 
@@ -521,20 +544,14 @@ class TeamPolicy(Policy):
             FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD, joint_delta,
         )
 
-        start = self.state.target
-        # The camera sits above the fingertips: a low camera pose can strike the fixture or loose parts.
-        look = self.kin.look_pose(xy, max(height, FIXTURE_LOOK_HEIGHT_M), start)
-        if not look.ok:
-            return False
-
-        travel = look.q - start
+        travel = goal - start
         if not np.any(travel):
             return False
         max_step = min(LOOK_JOINT_STEP_RAD, self.controller_params.max_joint_step_rad,
                        DEFAULT_PARAMS.max_joint_step_rad)
         # A quintic time law starts and ends at zero speed and acceleration.
         # Its peak slope is 15/8; increase the duration uniformly if the flange cap binds.
-        steps = max(2, len(joint_move(start, look.q, max_step * 8 / 15)))
+        steps = max(2, len(joint_move(start, goal, max_step * 8 / 15)))
         while steps <= MAX_STEPS:
             self._check_act_deadline()
             fractions = np.linspace(0.0, 1.0, steps + 1)[1:]
