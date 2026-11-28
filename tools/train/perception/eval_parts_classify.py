@@ -16,7 +16,7 @@ from policy.common.config import TABLE_Z_M
 from policy.common.kit import KIT, PartKind
 from policy.common.types import StartState
 from policy.kinematics import Kinematics
-from policy.perception.camera import Camera
+from policy.perception.camera import camera_from_mujoco
 from policy.perception.config import WRIST_FOVY_DEG
 from policy.perception.parts_classify import classify_part
 
@@ -40,6 +40,7 @@ def _state(part_id: str, rotation: np.ndarray) -> StartState:
 def _capture(engine: str, tasks: list[str], seeds: list[int], views: Path) -> None:
     kin = Kinematics()
     wrist = kin.model.camera("wrist").id
+    parent_name = kin.model.body(int(kin.model.cam_bodyid[wrist])).name
     rows = []
     for task in tasks:
         for i, seed in enumerate(seeds):
@@ -50,34 +51,40 @@ def _capture(engine: str, tasks: list[str], seeds: list[int], views: Path) -> No
             gt = reset["render_pose"]
             bodies = gt["bodies"]
             base_z = bodies["base_link"][2]
-            q = reset["observation"]["proprio"]["joint_pos"]
-            parent = kin.tool0(q)
+            parent_pos, parent_rot = body_pose(bodies, parent_name, base_z)
             rng = np.random.default_rng(seed)
             for name, (part_id, _) in gt["parts"].items():
                 pos, rot = body_pose(bodies, name, base_z)
                 angle = rng.uniform(0, 2 * np.pi)
                 prior = pos[:2] + PRIOR_ERROR_M * np.array([np.cos(angle), np.sin(angle)])
                 centre = np.r_[prior, TABLE_Z_M + LOOK_HEIGHT_M]
-                # The reset override takes the compiled camera's pose relative to its tool0 body.
-                local_pos = parent.rotation.T @ (centre - parent.position)
-                local_rot = parent.rotation.T
+                # MuJoCo folds the tool_mount frame into the compiled camera's parent-relative pose.
+                local_pos = parent_rot.T @ (centre - parent_pos)
+                local_rot = parent_rot.T
                 look = {"pos": local_pos.tolist(), "xyaxes": local_rot[:, :2].T.ravel().tolist(),
                         "fovy": WRIST_FOVY_DEG}
                 render = post(engine, "/reset", {**request, "camera_poses": {"wrist": look}})
-                if render["render_pose"]["bodies"][name] != bodies[name]:
+                rendered_bodies = render["render_pose"]["bodies"]
+                if rendered_bodies[name] != bodies[name]:
                     raise RuntimeError(f"Camera override changed the part pose: {task}/{seed}/{name}")
                 kin.model.cam_pos[wrist] = local_pos
                 mujoco.mju_mat2Quat(kin.model.cam_quat[wrist], local_rot.ravel())
                 pose = kin.wrist_camera(render["observation"]["proprio"]["joint_pos"])
-                if not (np.allclose(pose.position, centre, atol=1e-6)
-                        and np.allclose(pose.rotation, np.eye(3), atol=1e-6)):
+                camera = camera_from_mujoco(pose.position, pose.rotation, WRIST_FOVY_DEG)
+                rendered_pos, rendered_rot = body_pose(rendered_bodies, parent_name, base_z)
+                engine_camera = camera_from_mujoco(rendered_pos + rendered_rot @ local_pos,
+                                                   rendered_rot @ local_rot, WRIST_FOVY_DEG)
+                if not (np.allclose(camera.position, engine_camera.position, atol=1e-6)
+                        and np.allclose(camera.rotation, engine_camera.rotation, atol=1e-6)
+                        and np.allclose(camera.position, centre, atol=1e-6)
+                        and np.allclose(camera.rotation, np.eye(3), atol=1e-6)):
                     raise RuntimeError(f"Unexpected look pose: {task}/{seed}/{name}")
                 filename = f"{task}_{seed}_{name}.jpg"
                 (views / filename).write_bytes(base64.b64decode(render["observation"]["images"]["wrist"]))
                 rows.append(dict(task=task, seed=seed, room=room, name=name, part_id=part_id,
                                  state=_state(part_id, rot).value, xy=pos[:2].tolist(),
-                                 prior=prior.tolist(), camera_position=pose.position.tolist(),
-                                 camera_rotation=pose.rotation.tolist(), image=filename))
+                                 prior=prior.tolist(), camera_position=camera.position.tolist(),
+                                 camera_rotation=camera.rotation.tolist(), image=filename))
             print(f"CAPTURED {task} seed={seed} room={room} parts={len(gt['parts'])}", flush=True)
     (views / "labels.json").write_text(json.dumps(rows, indent=2))
 
@@ -97,8 +104,7 @@ def _evaluate(views: Path, out: Path, tasks: list[str], seeds: list[int]) -> Non
         bgr = cv2.imread(str(views / gt["image"]))
         if bgr is None:
             raise ValueError(f"Missing view: {gt['image']}")
-        camera = Camera.from_fovy(WRIST_FOVY_DEG, gt["camera_rotation"], gt["camera_position"],
-                                  width=bgr.shape[1], height=bgr.shape[0])
+        camera = camera_from_mujoco(gt["camera_position"], gt["camera_rotation"], WRIST_FOVY_DEG)
         start = perf_counter()
         estimate = classify_part(bgr, camera, gt["prior"])
         elapsed = (perf_counter() - start) * 1000
