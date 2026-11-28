@@ -258,7 +258,7 @@ class Controller:
             c, s = np.cos(yaw), np.sin(yaw)
             shift = np.array([c * offset_tcp[0] - s * offset_tcp[1], s * offset_tcp[0] + c * offset_tcp[1], 0.0])
             position = release.position - shift
-            above = np.array([*position[:2], self._carry_z()])
+            above = np.array([*position[:2], max(self._carry_z(), position[2])])
             result = self.kin.solve_ik(Pose(above, tcp_rotation(yaw)), target)
             if result.ok:
                 st.release = GraspCandidate(position, release.yaws, release.drop_m)

@@ -72,6 +72,21 @@ def test_retreat_clears_fixture_before_next_placement(kin: Kinematics) -> None:
     np.testing.assert_allclose(settle, np.tile(targets[-1], (len(settle), 1)), atol=1e-9)
 
 
+@pytest.mark.parametrize("drop_m", [0.105, 0.18])
+def test_tray_release_clears_fixture_with_gripper_and_part(drop_m: float) -> None:
+    from policy.common.config import TABLE_Z_M
+    from policy.common.kit import FIXTURE_TOP_Z
+    from policy.common.types import FixtureEstimate
+    from policy.controller.grasp import tray_center, tray_release
+
+    fixture = FixtureEstimate((0.6, -0.3, TABLE_Z_M), 0.4)
+    release = tray_release(fixture, drop_m, False, DEFAULT_PARAMS)
+    centre, _ = tray_center(fixture)
+    np.testing.assert_allclose(release.position[:2], centre[:2])
+    lowest_point = release.position[2] - max(drop_m, DEFAULT_PARAMS.fingertip_below_tcp_m)
+    assert lowest_point == pytest.approx(TABLE_Z_M + FIXTURE_TOP_Z / 1000 + DEFAULT_PARAMS.release_clearance_m)
+
+
 def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     path.write_text('{"carry_height_m": 0.3, "grasp_wait_steps": 12, "unknown": 1}', encoding="utf-8")
