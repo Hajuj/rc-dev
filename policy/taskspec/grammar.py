@@ -145,6 +145,10 @@ def _is_mid_clause_order(current: list[str], tokens: list[str], next_idx: int) -
     )
 
 
+def _is_non_order_next(tok: str, nxt: str) -> bool:
+    return tok == "next" and (nxt in ("to", "size") or nxt in C.MAX_WORDS or nxt in C.MIN_WORDS)
+
+
 def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     """Split on separators and order words. Returns clauses in execution order, whether an order was
     stated, and how many clauses came before a colon (a heading such as "Use the bolt and the nut:")."""
@@ -173,12 +177,12 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     while i < len(tokens):
         tok = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
-        if delayed is not None and not (tok == "next" and nxt == "to"):
+        if delayed is not None and not _is_non_order_next(tok, nxt):
             if (tok in _ORDER_SPLIT or tok in C.ORDER_WORDS or tok in _NEG_SPLIT or tok in _DESC_SPLIT
                     or (tok in _CLAUSE_SPLIT and
                         (tok not in _COORD_SPLIT or not _has_until_placement(tokens, i + 1)))):
                 finish_prerequisites()
-        if tok == "next" and nxt == "to":
+        if _is_non_order_next(tok, nxt):
             current.append(tok)
         elif tok == "followed" and nxt == "by":
             ordered = True
@@ -553,7 +557,7 @@ def _parse_clause(clause: list[str]) -> Step | None:
         pose = POSE_STANDING                     # standing is a tray pose; "stand it in its hole" is an insert
         if not seat.kind and not seat.match:
             seat = SeatRef(kind=SEAT_TRAY)
-    if not seat.kind and on_ref is None and verb.startswith(_SEATING_VERBS):
+    if not seat.kind and not seat.explicit and on_ref is None and verb.startswith(_SEATING_VERBS):
         seat = SeatRef(kind="", match=True)
     if not seat.kind and subject_kind is PartKind.BOLT and on_ref is not None:
         seat = SeatRef(kind=SEAT_HOLE, match=True)   # a bolt through a washer always ends in a hole
@@ -639,6 +643,26 @@ def _partitive_kind(clause: list[str]) -> PartKind | None:
     return None
 
 
+def _negates_seat_only(clause: list[str]) -> bool:
+    """True when a negative clause negates a seat ("not the one that matches the bolt"), not a part."""
+    clean = [t for t in clause if not t.startswith("_")]
+    clean, _, _ = _strip_position(clean)
+    clean, _ = _strip_standing(clean)
+    clean, _ = _strip_seat_offset(clean)
+    mentions = _mentions(clean)
+    seats = [m for m in mentions if not _is_part_mention(m)]
+    parts = [m for m in mentions if _is_part_mention(m)]
+    if not seats or not parts:
+        return False
+    s = seats[0]
+    return all(
+        m.index > s.index and (
+            s.mods.match or any(t in C.MATCH_WORDS or t in ("that", "which", "for", "of") for t in clean[s.index + 1:m.index])
+        )
+        for m in parts
+    )
+
+
 def _parse_text(instruction: str) -> Program:
     tokens = tokenise(instruction)
     text = " ".join(tokens)
@@ -651,7 +675,10 @@ def _parse_text(instruction: str) -> Program:
     kept = [c for c in clauses if c not in avoid_clauses and c not in described]
     partitive = next((k for c in kept if (k := _partitive_kind(c)) is not None), None)
     kept = [c for c in kept if _partitive_kind(c) is None]
-    avoid = tuple(s.part for c in avoid_clauses if (s := _parse_clause(c)) is not None and not s.part.pronoun)
+    avoid = tuple(
+        s.part for c in avoid_clauses
+        if not _negates_seat_only(c) and (s := _parse_clause(c)) is not None and not s.part.pronoun
+    )
 
     steps: list[Step] = []
     heading_steps = 0

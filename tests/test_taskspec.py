@@ -183,6 +183,9 @@ PARAPHRASES: list[tuple[str, SceneEstimate, list[tuple[str, str, str, str]], boo
     ("Drop the M24 nut into the biggest hex pocket", one(N24), [(N24, "hex_m36", "", "")], False),
     ("Set the nut in the 60 mm socket, not the one that matches it", one(N24), [(N24, "hex_m36", "", "")], False),
     ("Place the nut one pocket size up", one(N24), [(N24, "hex_m30", "", "")], False),
+    ("Put the M24 nut into the next larger pocket", one(N24), [(N24, "hex_m30", "", "")], False),
+    ("Seat each nut one size up", S_NUTS_24_30, [(N24, "hex_m30", "", ""), (N30, "hex_m36", "", "")], False),
+    ("Seat the nut in the largest one", one(N24), [(N24, "hex_m36", "", "")], False),
     ("Put the bigger nut into the largest hex pocket and the smaller nut into the middle one", S_NUTS_24_30,
      [(N30, "hex_m36", "", ""), (N24, "hex_m30", "", "")], False),
     ("Move both nuts one size up: the small nut in the 51 mm pocket, the big nut in the largest one", S_NUTS_24_30,
@@ -192,6 +195,7 @@ PARAPHRASES: list[tuple[str, SceneEstimate, list[tuple[str, str, str, str]], boo
     # bolt into a larger hole
     ("Drive the M24 bolt into the 35 mm bore", one(B24), [(B24, "bore_m30", "", "")], False),
     ("Put the bolt into the largest bore, not the matching one", one(B24), [(B24, "bore_m30", "", "")], False),
+    ("Put the bolt into the largest bore, not the one that matches the bolt", one(B24), [(B24, "bore_m30", "", "")], False),
     ("Drop the bolt one hole size up", one(B16), [(B16, "bore_m24", "", "")], False),
     # bolt through washer (non-M30 bolt/hole, bolt-matched washer hole, mid-clause order adverb, larger hole)
     ("Set the washer over the bore that fits the bolt, then drive the bolt through the washer into that bore",
