@@ -109,6 +109,33 @@ def _scene_report(env: Any, policy: Any) -> dict:
     return out
 
 
+def _refresh_report(env: Any, scene: Any, before: Any, step: int) -> list[dict]:
+    """Parts whose estimate changed between two scenes of the policy (a relook), against ground truth now:
+    xy and z error (mm), angle between the estimated and the true main axis (bolt: head direction; else body z)."""
+    from policy.controller.grasp import quat_to_matrix
+    from tools.expert.expert import scene_from_engine
+
+    truth = scene_from_engine(env)
+    out = []
+    for part in scene.parts:
+        old = before.part(part.track_id) if before is not None else None
+        if old is None or old == part:
+            continue
+        same_kit = [t for t in truth.parts if t.part_id == part.part_id]
+        if not same_kit:
+            continue
+        true_part = min(same_kit, key=lambda t: math.dist(t.position[:2], part.position[:2]))
+        column = 0 if part.part_id.startswith("bolt_") else 2
+        a, b = quat_to_matrix(part.orientation)[:, column], quat_to_matrix(true_part.orientation)[:, column]
+        cosine = float(a @ b) if column == 0 else abs(float(a @ b))
+        out.append({"step": step, "track": part.track_id, "kit": part.part_id, "state": part.start_state.value,
+                    "xy_mm": round(1000 * math.dist(part.position[:2], true_part.position[:2]), 1),
+                    "z_mm": round(1000 * (part.position[2] - true_part.position[2]), 1),
+                    "axis_deg": round(math.degrees(math.acos(max(-1.0, min(1.0, cosine)))), 1),
+                    "true_axis_z": round(float(b[2]), 3)})
+    return out
+
+
 def _drive(episode: PolicyEpisode) -> None:
     from policy.safety import validate_action
 
@@ -124,7 +151,7 @@ def _drive(episode: PolicyEpisode) -> None:
     if getattr(env.task, "decoys", None):
         episode.shapes.append("decoy")
     episode_id = f"{episode.task}-{episode.seed}-{episode.profile}-{time.time_ns()}"
-    step, result, reported = 0, None, False
+    step, result, reported, last_scene = 0, None, False, None
     while step < MAX_STEPS and not (result is not None and result.done):
         obs = schema.encode_obs(env.spec, step, raw, JPEG_QUALITY)
         obs["episode_id"] = episode_id
@@ -136,6 +163,10 @@ def _drive(episode: PolicyEpisode) -> None:
         episode.act_max_s = max(episode.act_max_s, elapsed)
         if not reported and getattr(getattr(_policy, "episode", None), "spec", None) is not None:
             episode.perception, reported = _scene_report(env, _policy), True
+        scene = getattr(getattr(_policy, "episode", None), "scene", None)
+        if reported and scene is not None and scene is not last_scene:
+            episode.perception.setdefault("refreshes", []).extend(_refresh_report(env, scene, last_scene, step))
+        last_scene = scene if scene is not None else last_scene
         steps = validate_action(action)
         for index, (values, gripper) in enumerate(steps):
             env.render = index == len(steps) - 1 or step + 1 >= MAX_STEPS   # only the frame the policy will see

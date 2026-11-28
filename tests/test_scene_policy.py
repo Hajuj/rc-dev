@@ -169,7 +169,7 @@ def test_washer_over_bore_gets_a_block_look(policy: ScenePolicy, monkeypatch: py
     controller.state.phase, controller.state.retreat_scene_step = Phase.VERIFY, ep.scene.step
     assert policy._needs_verify(ep) and not policy._needs_verify(ep)            # noqa: SLF001 - once per release
     assert policy._queue_block_look(ep, VERIFY_LOOK) and ep.look_purpose == VERIFY_LOOK    # noqa: SLF001
-    assert ep.look_actions and ep.return_q is not None
+    assert ep.look_actions and ep.return_path
     monkeypatch.setattr("policy.learned.block_view.washer_on_block", lambda *args: (0.66, 0.05, TABLE_Z_M + 0.1175))
     policy._refresh_on_block(ep, "part0", None, None, verify=True)              # noqa: SLF001
     assert ep.scene.part("part0").position == (0.66, 0.05, TABLE_Z_M + 0.1175)
