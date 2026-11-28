@@ -629,16 +629,18 @@ def test_standing_tray_and_on_bolt_support(kin: Kinematics) -> None:
     )
     assert len(path) >= 1 and r[2, 2] < -0.1
 
-    # on_bolt accepts both fitting washers and nuts on a standing (including slightly tilted) bolt.
-    tilt = math.radians(10.0)
-    # Rotate +x (bolt axis) to near -z: 90+10 deg around +y gives axis_z = -cos(10°) ≈ -0.985
-    ang = math.pi / 2 + tilt
-    q_stand = (math.cos(ang / 2), 0.0, math.sin(ang / 2), 0.0)
+    # on_bolt accepts both fitting washers and nuts on an upright bolt, and rejects tilted/undersized cases.
+    ang_ok = math.pi / 2 + math.radians(5.0)
+    ang_tilt = math.pi / 2 + math.radians(15.0)
+    q_stand = (math.cos(ang_ok / 2), 0.0, math.sin(ang_ok / 2), 0.0)
+    q_tilted = (math.cos(ang_tilt / 2), 0.0, math.sin(ang_tilt / 2), 0.0)
     bolt_stand = PartEstimate("b1", "bolt_m24x70", (0.60, 0.05, TABLE_Z_M + 0.043), q_stand)
+    bolt_tilted = PartEstimate("b2", "bolt_m24x70", (0.60, 0.05, TABLE_Z_M + 0.043), q_tilted)
     washer_fit = PartEstimate("w0", "washer_m33", (0.70, -0.10, TABLE_Z_M + 0.002), (1.0, 0.0, 0.0, 0.0))
     washer_small = PartEstimate("w1", "washer_m20", (0.70, -0.10, TABLE_Z_M + 0.002), (1.0, 0.0, 0.0, 0.0))
     assert stack_kind(washer_fit, bolt_stand, Placement("w0", "", on="b1")) == PartKind.WASHER
     assert stack_kind(nut_flat, bolt_stand, Placement("n0", "", on="b1")) == PartKind.WASHER
+    assert stack_kind(washer_fit, bolt_tilted, Placement("w0", "", on="b2")) is None
     assert stack_kind(washer_small, bolt_stand, Placement("w1", "", on="b1")) is None
     assert stack_kind(washer_fit, bolt_lying, Placement("w0", "", on="b0")) is None
 
