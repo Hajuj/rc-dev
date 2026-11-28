@@ -655,6 +655,10 @@ def test_missing_instructed_part_checks_kind_count_size_and_metric(detected_fixt
     scene_two_nuts = SceneEstimate(fixture=detected_fixture, parts=(nut24, nut30), step=0)
     assert not _missing_instructed_part("Put the larger nut in its pocket.", scene_two_nuts)
     assert not _missing_instructed_part("Put the M30 nut in its pocket.", scene_two_nuts)
+    assert _missing_instructed_part("Put the middle-sized nut in its pocket.", scene_two_nuts)
+    assert _missing_instructed_part("Put the bolt nearer the tray in the tray.", scene_bolt)
+    assert _missing_instructed_part("Put the 100 mm bolt in the tray.", scene_bolt)
+    assert not _missing_instructed_part("Put the 50 mm bolt in the tray.", scene_bolt)
 
     # `step.on` referencing the same bolt placed in step 1 must not double-count required bolts.
     scene_bolt_washer = SceneEstimate(fixture=detected_fixture, parts=(bolt, washer), step=0)
