@@ -391,7 +391,14 @@ def test_force_filtered_cache_keeps_partition_order_and_normalization(tmp_path):
         filtered_cache("previous", source, holdout, {**audit, "records": audit["records"][:-1]})
 
 
-def test_contact_continuation_stops_at_phase_budget_after_publishing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("audit_reserve,audit_posted,budget,expected_steps", [
+    (0., 0., 18., ["900", "1100"]),
+    (1.5, 0., 18., ["900"]),
+    (1.5, 2., 19., ["900"]),
+])
+def test_contact_continuation_stops_at_phase_budget_after_publishing(
+    tmp_path, monkeypatch, audit_reserve, audit_posted, budget, expected_steps
+):
     from types import SimpleNamespace
 
     from tools.train.flux import contact_continuation as contact
@@ -413,14 +420,25 @@ def test_contact_continuation_stops_at_phase_budget_after_publishing(tmp_path, m
         pytest.fail(f"unexpected {entry}")
 
     monkeypatch.setattr(contact, "run_job", run_job)
-    monkeypatch.setattr(contact, "posted_spend", lambda _: 46.)
+    monkeypatch.setattr(contact, "posted_spend_breakdown", lambda _: (46., audit_posted))
     contact.run(SimpleNamespace(
         initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
         holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
-        initial_reserve=8., budget=18., first_eval_in=1800,
+        initial_reserve=8., budget=budget, first_eval_in=1800, audit_reserve=audit_reserve,
     ))
-    assert sorted(entry for entry, _ in calls) == ["holdout_main", "holdout_main", "launch", "publish", "publish"]
-    assert [flags[-1] for entry, flags in calls if entry == "publish"] == ["900", "1100"]
+    assert sum(entry == "launch" for entry, _ in calls) == len(expected_steps) - 1
+    assert [flags[-1] for entry, flags in calls if entry == "publish"] == expected_steps
+    assert [flags[-1] for entry, flags in calls if entry == "holdout_main"] == expected_steps
+
+
+def test_flux_billing_separates_force_audit_from_other_phase_jobs(monkeypatch):
+    monkeypatch.setattr(continue_lora, "modal_json", lambda *args: [
+        {"description": "rc-b28-b23-force-audit", "cost": ".35"},
+        {"description": "rc-b28-b23-force-audit", "cost": ".15"},
+        {"description": "rc-b28-flux-lora", "cost": "10"},
+        {"description": "other", "cost": "20"},
+    ])
+    assert continue_lora.posted_spend_breakdown("2026-11-28") == (10., 0.5)
 
 
 def test_final_benchmark_does_not_launch_if_posted_spend_overtakes_reserve(tmp_path, monkeypatch, capsys):

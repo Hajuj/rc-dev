@@ -11,7 +11,7 @@ from time import monotonic
 from tools.train.flux.continue_lora import (
     EVALUATION_RESERVE_USD,
     GPU_HOUR_USD,
-    posted_spend,
+    posted_spend_breakdown,
     reserve_cost,
     run_job,
     terminal_result,
@@ -19,6 +19,7 @@ from tools.train.flux.continue_lora import (
 
 EVAL_SECONDS = 30 * 60
 ROLLOUT_RESERVE_USD = 3.
+AUDIT_RESERVE_USD = 1.50
 SEGMENT_SECONDS = 660
 UPDATES = 200
 TRAIN_RESERVE_USD = 2 * GPU_HOUR_USD * (SEGMENT_SECONDS + 420) / 3600
@@ -60,14 +61,17 @@ def run(args) -> None:
                 active_rollout = None
             rollout = active_rollout is None and monotonic() >= next_eval
             reserve = EVALUATION_RESERVE_USD + (ROLLOUT_RESERVE_USD if rollout else 0.)
-            posted = max(0., posted_spend(args.billing_start) - baseline)
-            booking = reserve_cost(booked, posted, reserve, args.budget)
+            training_posted, audit_posted = posted_spend_breakdown(args.billing_start)
+            posted = max(0., training_posted - baseline)
+            audit_floor = max(args.audit_reserve, audit_posted)
+            training_budget = args.budget - audit_floor
+            booking = reserve_cost(booked, posted, reserve, training_budget)
             if booking is None:
                 print(f"Budget cannot cover publication/eval at {step}: phase posted=${posted:.2f}, "
                       f"reserved=${booked:.2f}, next=${reserve:.2f}", flush=True)
                 return
             booked = booking
-            booking = reserve_cost(booked, posted, TRAIN_RESERVE_USD, args.budget)
+            booking = reserve_cost(booked, posted, TRAIN_RESERVE_USD, training_budget)
             train = None
             cache_id = args.cache_id
             ready = getattr(args, "cache_ready", None)
@@ -76,11 +80,11 @@ def run(args) -> None:
                 if filtered["normalization_unchanged"] is not True or not filtered["excluded"]:
                     raise ValueError("force-filtered cache was not validated")
                 cache_id = filtered["cache_id"]
-            if booking is not None and reserve_cost(booking, posted, EVALUATION_RESERVE_USD, args.budget) is not None:
+            if booking is not None and reserve_cost(booking, posted, EVALUATION_RESERVE_USD, training_budget) is not None:
                 booked = booking
                 train = pool.submit(job, f"b28-contact-train-{step}", "launch", 2, TRAIN_RESERVE_USD,
                                     *train_args(step, args.manifest, args.run_id, cache_id))
-            print(f"Step {step}: phase posted=${posted:.2f}, reserved=${booked:.2f}, "
+            print(f"Step {step}: phase posted=${posted + audit_posted:.2f}, reserved=${booked + audit_floor:.2f}, "
                   f"train={train is not None}, cache={cache_id}, paired rollout={rollout}", flush=True)
             published = job(f"b28-contact-publish-{step}", "publish", 0, 0.10, *run_flags, "--step", str(step))
             heldout = job(f"b28-contact-holdout-{step}", "holdout_main", 1, EVALUATION_RESERVE_USD - 0.10,
@@ -114,12 +118,15 @@ def main() -> None:
     parser.add_argument("--baseline", type=float, required=True)
     parser.add_argument("--initial-reserve", type=float, required=True)
     parser.add_argument("--budget", type=float, default=60.)
+    parser.add_argument("--audit-reserve", type=float, default=AUDIT_RESERVE_USD)
     parser.add_argument("--first-eval-in", type=float, default=EVAL_SECONDS)
     parser.add_argument("--initial-best-step", type=int)
     parser.add_argument("--initial-best-loss", type=float)
     parser.add_argument("--cache-ready", type=Path)
     args = parser.parse_args()
-    if not (0 <= args.baseline and 0 < args.initial_reserve < args.budget <= 60 and args.first_eval_in >= 0):
+    if not (0 <= args.baseline and 0 <= args.audit_reserve
+            and 0 < args.initial_reserve < args.budget - args.audit_reserve <= args.budget <= 60
+            and args.first_eval_in >= 0):
         parser.error("invalid phase reserve, budget, baseline or eval schedule")
     if (args.initial_best_step is None) != (args.initial_best_loss is None):
         parser.error("provide both initial best step and loss")

@@ -45,10 +45,21 @@ def modal_json(*args: str):
     return json.loads(subprocess.check_output([*MODAL, *args], text=True))
 
 
-def posted_spend(billing_start: str) -> float:
+def posted_spend_breakdown(billing_start: str) -> tuple[float, float]:
     end = datetime.now(timezone.utc).date() + timedelta(days=1)
     rows = modal_json("billing", "report", "--start", billing_start, "--end", str(end), "-r", "h", "--json")
-    return sum(float(row["cost"]) for row in rows if row["description"].startswith("rc-b28"))
+    training = audit = 0.
+    for row in rows:
+        name = row["description"]
+        if name.startswith("rc-b28-b23-force-audit"):
+            audit += float(row["cost"])
+        elif name.startswith("rc-b28"):
+            training += float(row["cost"])
+    return training, audit
+
+
+def posted_spend(billing_start: str) -> float:
+    return sum(posted_spend_breakdown(billing_start))
 
 
 def reserve_cost(booked: float, posted: float, cost: float, budget: float) -> float | None:
