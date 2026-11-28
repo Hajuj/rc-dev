@@ -71,6 +71,7 @@ def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_ac
     """Every (task, seed) through rc_runner.practice in judged mode; one row per episode (runner fields + raw act_ms)."""
     practice, episode, engine_client, policy_client = _runner()
     engine = engine_client.EngineClient(engine_url)
+    stops = record_protective_stops(engine)
     policy = policy_client.PolicyClient(policy_url, act_timeout=10.0, connect_timeout=5.0, retries=0)
     settings = episode.EpisodeSettings(episode_timeout=config.act_budget_s, judged=True, max_steps=config.max_steps)
     try:
@@ -89,7 +90,34 @@ def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_ac
     for row, result in zip(rows, results):
         row["act_ms"] = [round(float(x), 2) for x in result.act_ms]
         row["policy_seconds"] = round(float(result.policy_seconds), 3)
+        row["protective_stop"] = stops.get(result.episode_id)  # {limit, value, step} or None
     return rows
+
+
+def record_protective_stops(engine: Any) -> dict[str, dict[str, Any]]:
+    """Wrap the engine client's /step so the engine's `info.protective_stop` ({limit, value, step}; pack a4979fcf+)
+    is kept per episode id; the runner only keeps the end reason."""
+    stops: dict[str, dict[str, Any]] = {}
+    step = engine.step
+
+    def recording_step(episode_id: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        data = step(episode_id, *args, **kwargs)
+        stop = (data.get("info") or {}).get("protective_stop")
+        if isinstance(stop, dict):
+            stops[episode_id] = dict(stop)
+        return data
+
+    engine.step = recording_step
+    return stops
+
+
+def _end_label(row: dict[str, Any]) -> str | None:
+    """`protective_stop:<limit>` when the engine said which limit, else the runner's end reason."""
+    reason = row.get("end_reason")
+    stop = row.get("protective_stop")
+    if reason == "protective_stop" and isinstance(stop, dict) and stop.get("limit"):
+        return f"protective_stop:{stop['limit']}"
+    return reason
 
 
 def _percentile(values: list[float], pct: float) -> float | None:
@@ -125,7 +153,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             "failures": ", ".join(sorted({r["failure_code"] for r in reps if r.get("failure_code")})) or "–",
             # protective_stop (pack a4979fcf+: safety box, 0.6 m/s flange), act_budget_exceeded, step_limit, ...
             "ended_by": ", ".join(f"{k} ×{v}" for k, v in Counter(
-                r["end_reason"] for r in reps if r.get("end_reason") not in (None, "done")).most_common(2)) or "–",
+                _end_label(r) for r in reps if r.get("end_reason") not in (None, "done")).most_common(2)) or "–",
         }
     return out
 

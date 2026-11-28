@@ -1,0 +1,37 @@
+{
+ "at": "Sat 16:33",
+ "suite_version": 1,
+ "banked": {
+  "name": "banked-starter",
+  "sha": "04e137da6b60e81f67a71ea941dd4ef382fdadd6",
+  "weights_repo": "JobSeekers/rc-policy-weights",
+  "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab"
+ },
+ "candidate": "main-teampolicy",
+ "sha": "1368757644d39387dd0f64f459c3d824b63afb4c",
+ "weights_repo": "JobSeekers/rc-policy-weights",
+ "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab",
+ "ranked_points": 0.0,
+ "banked_points": 0.0,
+ "ci": {
+  "n": 170,
+  "tasks": 31,
+  "delta": 0.0,
+  "lo": 0.0,
+  "hi": 0.0
+ },
+ "on_origin": [
+  "origin/arch/goal-reader",
+  "origin/devin/b10-washer",
+  "origin/devin/b15-refine",
+  "origin/devin/b18-goal-diff-eval",
+  "origin/devin/b24-followup",
+  "origin/devin/b24-safe-survey",
+  "origin/devin/b28-flux-bench",
+  "origin/devin/b32-tune",
+  "origin/devin/memory-probe",
+  "origin/main"
+ ],
+ "action": "keep",
+ "reason": "main-teampolicy not better than banked beyond seed noise (\u0394 +0.00, CI [+0.00, +0.00])"
+}
