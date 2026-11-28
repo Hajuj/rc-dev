@@ -119,9 +119,10 @@ class ControllerParams:
     washer_close_steps: int = 8                # steps of the slow part of the closure (0: snap shut)
     washer_squeeze_m: float = 0.004            # the slow closure ends this far inside the rim
     washer_grip_settle_steps: int = 5          # fully closed and still before lifting
-    # A washer no thicker than this is held at the end of the slow closure instead of fully closed: the full
-    # grip force squeezes a thin washer out from between the fingertips. 0 = every washer is held fully closed.
-    washer_light_grip_max_thickness_m: float = 0.0
+    # A washer no thicker than this (the 2.5-3 mm M12-M20 ones; the M33 is 5 mm) is held at the end of the slow
+    # closure instead of fully closed: the full grip force squeezes a thin washer out from between the
+    # fingertips. 0 = every washer is held fully closed.
+    washer_light_grip_max_thickness_m: float = 0.004
     washer_release_steps: int = 6              # steps of the slow release over a bore or a standing bolt
     washer_release_wait_steps: int = 6         # open and still after it, before the retreat
     washer_cart_speed_mps: float = 0.12        # onto the washer, and the last stretch down to a bore or a bolt
