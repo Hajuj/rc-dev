@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Show what teammates pushed (commits + BOARD.md changes), then rebase onto origin/main.
-# Run every ~5 minutes and before every push. Set RC_PERSON=<YourName> to see messages addressed to you.
+# Run at least every 2 minutes and before every push. Set RC_PERSON=<YourName> to see messages addressed to you.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 

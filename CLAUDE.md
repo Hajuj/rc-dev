@@ -12,14 +12,14 @@
 3. Your ID is your first name: **Matteo** (lead), **Sean**, **Ricktho**, **Mohamad** (PLAN.md "Team"). Set `export RC_PERSON=<YourName>` in your shell; the tools use it for `@Name` messages and `[Name] ...` commit prefixes.
 
 ## 2. Working rhythm
-- Run `bash tools/sync.sh` about every 5 minutes and before every push, then read the messages addressed to you.
+- Run `bash tools/sync.sh` **at least every 2 minutes** (e.g. `/loop 2m RC_PERSON=<YourName> bash tools/sync.sh`) and before every push, then read the messages addressed to you. BOARD.md is how we talk, so stale checkouts mean missed messages.
 - Stay in your own folders (PLAN.md "Ownership"). Need a change elsewhere? Write `@Pn: ...` in your own BOARD.md section.
 - BOARD.md: edit only your own section plus backlog rows you own. Short, timestamped (`HH:MM`, London) entries. Never delete other people's text.
 - **Capacity differs per person; plan to it.**
   - **Mohamad (Claude Ultra):** the team's heavy lifter for agent work. Run several sub-sessions/subagents in parallel on backlog rows, and use **Fable** for research-heavy rows (model choice, licences, sim-to-real, papers). Take rows that other people hand over.
   - **Matteo, Sean, Ricktho (Claude Pro, usage-limited):** at most **one** subagent at a time; do focused work inline; keep context small (read only what the row needs). Hand research, broad searches and bulk/boilerplate rows to Mohamad (`@Mohamad: take Bxx`) or to Devin instead of burning your limit.
   - **Devin Teams (one shared workspace, everyone sees every session):** run Modal jobs, test suites, evals and long or bulk work from Devin cloud sessions rather than your laptop; launch as many parallel Devin sessions (and child sessions) as you have rows for, each on its own branch and row.
-  - **Talking to Devin:** write `@Devin: <row, task, done-when>` in your own BOARD.md section; the team orchestrator Devin (Modal outpost) syncs every ~10 min, acts on it and answers in the "Devin" section. Its results land as PRs or HF publishes.
+  - **Talking to Devin:** write `@Devin: <row, task, done-when>` in your own BOARD.md section; the team orchestrator Devin (Modal outpost) syncs at least every 2 min, acts on it and answers in the "Devin" section. Its results land as PRs or HF publishes.
   - **Claude + Devin in parallel (everyone):** alongside your Claude session, keep at least one Devin cloud session (team workspace) working on a *different* row you own: Devin works on a branch and opens a PR; you review and merge. Mark the row's Status `doing (Claude)` or `doing (Devin)`; never two agents on one row or the same files. Devin can also be launched from Claude Code via the Devin MCP.
   - Every session works only on BOARD.md backlog rows with a clear done-when. Never invent work outside the backlog; propose new rows in your section instead (Matteo adds them).
 - Small commits, prefixed with your name: `[Matteo] taskspec: size words`. `git pull --rebase` before pushing. **Never force-push main.**

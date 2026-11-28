@@ -108,6 +108,19 @@ is still useful in two ways (B37):
   perception and the insert correction survive real lighting and the grey PLA parts in the real-arm final.
 Check the NVIDIA bounty criteria.
 
+### Training and heavy runs on the Devin Modal outpost
+
+Devin Teams has a Modal GPU outpost (`rc-gpu-h100`): a Devin session runs directly in a Modal GPU sandbox with Modal
+credentials and persistent Volumes, so the same Devin writes the training code, trains, evaluates and ships
+(Devin docs: "Post-train custom models with Devin and Modal"). Our pattern for every trained component (FLUX 3 Action
+LoRA, perception, insert correction, E2E, RL residual):
+1. The owner writes `@Devin: <row, data, done-when>`; the orchestrator starts a session on the outpost.
+2. Data lives on a Modal Volume or in our HF datasets; the HF `huggingface` secret is attached.
+3. Progress every 15 min in the BOARD "Devin" section; validate **every checkpoint on `rc_engine` seeds** (completion,
+   Q, steps), not on training loss; pick the best checkpoint, not the last (overfitting).
+4. Ship = `tools/hf_push.py` to JobSeekers (pinned on BOARD) + a PR wiring it into `policy/`, with the eval table.
+5. Alternatives (LoRA vs full fine-tune, data mixes, RL settings) run as **child sessions** in parallel on the outpost.
+
 ### RL fine-tuning (decided at 19:00, B39)
 
 Where a scripted skill stays weak (likely regrasp or insert), train a **residual RL policy** on top of it in the judged
@@ -175,7 +188,7 @@ in your BOARD.md section at each milestone.
 | Hidden-task phrasing / goal shapes | Closed grammar over kit names + goal-image cross-check; tasks_extra paraphrase set; fall back to goal-image diff when parse is ambiguous |
 | Wrist-1 capsule hits table on default IK branch when tool is horizontal ~15 cm up (api.md) | Choose branch/heading; check capsule heights in a test |
 | Memory limit not final | Track peak in practice; bf16; load once |
-| Merge conflicts | Own folders only; small commits; `tools/sync.sh` every 5 min; `policy/common/` changes announced |
+| Merge conflicts | Own folders only; small commits; `tools/sync.sh` at least every 2 min; `policy/common/` changes announced |
 | Public repo exposes our strategy and code to other teams | Accepted by the one-public-repo decision; keep secrets out; reconsider (private dev + fresh public push per submission) if it matters |
 | Failed submissions burn the cooldown | `tools/prepare_submission.py` ALL PASS + practice run before every submission |
 
