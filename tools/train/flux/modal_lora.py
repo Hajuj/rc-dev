@@ -43,6 +43,10 @@ B23 = "JobSeekers/rc-act-demos"
 B23_COUNT = 2067
 MAX_ENCODERS = 16
 MAX_SEGMENT_SECONDS = 6000
+MAX_DETACHED_SECONDS = 8 * 3600
+DETACHED_USD_PER_HOUR = 20.
+DETACHED_STARTUP_SECONDS = 420
+PUBLISH_EVERY = 200
 NORMALIZATION_KEYS = ("state_normalization", "action_normalization")
 
 
@@ -90,7 +94,7 @@ def approved_sources(manifest: dict[str, Any]) -> list[tuple[str, str, list[int]
 
 
 def validate_run(manifest: dict[str, Any], run_id: str, updates: int, approval: str, resume: int = 0,
-                 warm_run: str = "", warm_step: int = 0, segment_seconds: int = 0):
+                 warm_run: str = "", warm_step: int = 0, segment_seconds: int = 0, *, detached: bool = False):
     sources = approved_sources(manifest)
     limit = GATE_UPDATES if "b23_revision" in manifest or len(sources) > 1 else PILOT_UPDATES
     start_step = resume or warm_step
@@ -100,7 +104,7 @@ def validate_run(manifest: dict[str, Any], run_id: str, updates: int, approval: 
     if (warm_run or warm_step) and (resume or not re.fullmatch(r"[\w-]+", warm_run)
             or run_id == warm_run or warm_step < GATE_UPDATES or limit != GATE_UPDATES):
         raise ValueError("warm start requires a different run at or beyond the gate and no exact resume")
-    if not 0 <= segment_seconds <= MAX_SEGMENT_SECONDS:
+    if not 0 <= segment_seconds <= (MAX_DETACHED_SECONDS if detached else MAX_SEGMENT_SECONDS):
         raise ValueError("invalid segment time limit")
     if updates > limit and not (limit == GATE_UPDATES and start_step >= GATE_UPDATES):
         raise ValueError(f"limited to {limit} updates until the training gate is complete")
@@ -494,6 +498,36 @@ def latest_checkpoint_step(run: Path) -> int:
     return max(steps)
 
 
+def fork_checkpoint(root: Path, source: str, run_id: str, step: int) -> None:
+    if (source == run_id or not all(re.fullmatch(r"[\w-]+", name) for name in (source, run_id)) or step < 1):
+        raise ValueError("an exact checkpoint fork needs two different run IDs and a positive step")
+    name = f"step-{step:04d}"
+    checkpoint = root / source / name
+    destination = root / run_id
+    if destination.exists():
+        raise FileExistsError(destination)
+    files = ("run.json", "adapter_and_head.safetensors", "optimizer.pt", "rng.pt")
+    if not all((checkpoint / file).is_file() for file in files):
+        raise ValueError(f"incomplete checkpoint: {checkpoint}")
+    if json.loads((checkpoint / "run.json").read_text())["step"] != step:
+        raise ValueError("fork checkpoint metadata does not match its step")
+    with TemporaryDirectory(dir=root) as tmp:
+        stage = Path(tmp) / run_id
+        (stage / name).mkdir(parents=True)
+        for file in files:
+            shutil.copyfile(checkpoint / file, stage / name / file)
+        stage.rename(destination)
+
+
+def detached_timing(budget, posted, committed, eval_reserve):
+    seconds = min(MAX_DETACHED_SECONDS,
+                  int((budget - posted - committed - eval_reserve) * 3600 / DETACHED_USD_PER_HOUR)
+                  - DETACHED_STARTUP_SECONDS)
+    if seconds < 60:
+        raise ValueError("phase headroom cannot cover a detached two-B200 run")
+    return seconds, (seconds + DETACHED_STARTUP_SECONDS) * DETACHED_USD_PER_HOUR / 3600
+
+
 def write_checkpoint(policy, optimizer, run: Path, step: int, spec: dict[str, Any], rng_states: list) -> None:
     import torch
     from safetensors.torch import save_file
@@ -557,7 +591,7 @@ def cache_windows_by_source(root: Path, cache_id: str, info: dict[str, Any], sou
 
 
 def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, rank, world_size,
-                 on_checkpoint, memory=None, warm_run="", warm_step=0, segment_seconds=0):
+                 on_checkpoint, memory=None, warm_run="", warm_step=0, segment_seconds=0, detached=False):
     import torch
     from torch import distributed as dist
     from torch.nn.parallel import DistributedDataParallel
@@ -567,7 +601,8 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
     except ImportError as exc:
         raise RuntimeError("training requires the pinned FLUX Action trainer") from exc
 
-    sources = validate_run(manifest, run_id, updates, approval, resume, warm_run, warm_step, segment_seconds)
+    sources = validate_run(manifest, run_id, updates, approval, resume, warm_run, warm_step, segment_seconds,
+                           detached=detached)
     source = LATENT_CACHE / cache_id
     info = json.loads((source / "cache.json").read_text())
     if info["manifest"] != manifest or info["seed"] != seed:
@@ -670,7 +705,7 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
             "seconds": perf_counter() - started}
 
 
-def distributed_train(args: dict[str, Any], gpus: int, commit) -> dict[str, Any]:
+def distributed_train(args: dict[str, Any], gpus: int, on_checkpoint) -> dict[str, Any]:
     with TemporaryDirectory() as temp:
         request = Path(temp) / "request.json"
         response = Path(temp) / "response.json"
@@ -682,7 +717,7 @@ def distributed_train(args: dict[str, Any], gpus: int, commit) -> dict[str, Any]
                 for line in process.stdout:
                     print(line, end="", flush=True)
                     if line.startswith("B28_CHECKPOINT "):
-                        commit()
+                        on_checkpoint(int(line.split()[1]))
                 if process.wait():
                     raise RuntimeError(f"torchrun failed with exit code {process.returncode}")
             finally:
@@ -1071,7 +1106,7 @@ if modal is not None:
                     "approval": approval, "cache_id": cache_id, "resume": resume,
                     "warm_run": warm_run, "warm_step": warm_step, "segment_seconds": segment_seconds}
             if gpus > 1:
-                result = distributed_train(args, gpus, checkpoints.commit)
+                result = distributed_train(args, gpus, lambda _: checkpoints.commit())
             else:
                 result = train_cached(**args, rank=0, world_size=1,
                                       on_checkpoint=lambda _: checkpoints.commit(), memory=memory)
@@ -1089,6 +1124,72 @@ if modal is not None:
         worker = train.with_options(gpu=f"B200:{gpus}", memory=65536 if gpus == 1 else 98304, timeout=timeout)
         print(json.dumps(worker.remote(data, run_id, updates, seed, approval, cache_id, gpus, resume,
                                        warm_run, warm_step, segment_seconds), indent=2))
+
+    @app.function(image=job_image.add_local_python_source("policy"),
+                  volumes={"/cache": cache.with_mount_options(read_only=True), "/out": checkpoints,
+                           "/data": latent_data.with_mount_options(read_only=True)},
+                  secrets=[modal.Secret.from_name("huggingface")], gpu="B200:2", cpu=8,
+                  memory=98304, timeout=7200, single_use_containers=True)
+    def train_detached(manifest: dict[str, Any], source: str, run_id: str, cache_id: str, resume: int,
+                       updates: int, segment_seconds: int, approval: str) -> dict[str, Any]:
+        fork_checkpoint(Path("/out"), source, run_id, resume)
+        checkpoints.commit()
+        published = resume
+
+        def publish_saved(step):
+            nonlocal published
+            try:
+                result = publish_adapter(Path("/out") / run_id / f"step-{step:04d}", "flux-droid-ur12e-lora")
+            except Exception as exc:
+                print(f"B28 publish step {step} failed ({type(exc).__name__}); checkpoint remains in the volume",
+                      flush=True)
+                return
+            published = step
+            print(json.dumps({"published_step": step, **result}), flush=True)
+
+        def saved(step):
+            checkpoints.commit()
+            if step - published >= PUBLISH_EVERY:
+                publish_saved(step)
+
+        result = distributed_train({"manifest": manifest, "run_id": run_id, "updates": updates, "seed": 42,
+                                    "approval": approval, "cache_id": cache_id, "resume": resume,
+                                    "segment_seconds": segment_seconds, "detached": True}, 2, saved)
+        if result["updates"] > published:
+            publish_saved(result["updates"])
+        return {key: result[key] for key in ("run", "updates", "world_size", "seconds")} | {"published": published}
+
+    @app.local_entrypoint()
+    def launch_detached(manifest: str, source: str, run_id: str, cache_id: str, resume: int, logs: str,
+                        billing_start: str, phase_start: str, baseline: float, budget: float,
+                        approval: str = ""):
+        from datetime import datetime
+
+        from tools.train.flux.contact_continuation import JOB_RESERVES, PHASE_CAP_USD, ROLLOUT_RESERVE_USD, phase_exposure
+        from tools.train.flux.continue_lora import active_task_budget, modal_json
+
+        if (not 0 < budget <= PHASE_CAP_USD or baseline < 0 or resume < GATE_UPDATES or source == run_id
+                or not all(re.fullmatch(r"[\w-]+", name) for name in (source, run_id, cache_id))):
+            raise ValueError("invalid detached phase budget, run IDs, cache or resume")
+        started = datetime.fromisoformat(phase_start)
+        if started.utcoffset() is None:
+            raise ValueError("phase start must include a timezone")
+        folder = Path(logs)
+        reserves = {path.stem: JOB_RESERVES[path.stem.split("-")[2]]
+                    for path in folder.glob("b28-contact-*.log") if path.stem.split("-")[2] in JOB_RESERVES}
+        posted, committed = phase_exposure(billing_start, baseline, folder, reserves, phase_start=started,
+                                            launching_app=app.app_id)
+        if active_task_budget(modal_json("app", "list", "--json", "--limit", "0")) + 2 > 30:
+            raise ValueError("workspace capacity cannot cover two more GPUs")
+        seconds, reserve = detached_timing(budget, posted, committed, ROLLOUT_RESERVE_USD)
+        data = json.loads(Path(manifest).read_text())
+        updates = resume + max(PUBLISH_EVERY, seconds * 10)
+        validate_run(data, run_id, updates, approval, resume, segment_seconds=seconds, detached=True)
+        print(json.dumps({"phase_posted": posted, "existing_commitments": committed, "train_reserve": reserve,
+                          "eval_reserve": ROLLOUT_RESERVE_USD, "phase_budget": budget, "train_seconds": seconds,
+                          "source": source, "resume": resume, "run": run_id}), flush=True)
+        worker = train_detached.with_options(timeout=seconds + DETACHED_STARTUP_SECONDS)
+        print(json.dumps(worker.remote(data, source, run_id, cache_id, resume, updates, seconds, approval)))
 
     @app.function(image=job_image, volumes={"/cache": cache.with_mount_options(read_only=True),
                                              "/out": checkpoints.with_mount_options(read_only=True),

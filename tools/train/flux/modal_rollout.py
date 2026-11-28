@@ -385,6 +385,7 @@ if modal is not None:
     PACK = ROOT / "pack"
     rollout_policy = Path(os.environ.get("RC_FLUX_ROLLOUT_POLICY_DIR", ROOT / "policy"))
     scene_weights = os.environ.get("RC_FLUX_SCENE_WEIGHTS_DIR")
+    adapter_dir = os.environ.get("RC_FLUX_ADAPTER_DIR")
     app = modal.App("rc-b28-flux-rollout", tags=app_tags("rc-b28-flux-rollout"))
     base_image = flux_image.env({"RC_WEIGHTS_DIR": "/weights"}) if scene_weights else flux_image
     image = (
@@ -404,18 +405,23 @@ if modal is not None:
     )
     if scene_weights:
         image = image.add_local_dir(scene_weights, "/weights", ignore=[".cache/**"])
+    if adapter_dir:
+        image = image.add_local_dir(adapter_dir, "/rollout-adapter", ignore=[".cache/**"])
 
     @app.function(image=image, gpu="RTX-PRO-6000", cpu=8, memory=65536, timeout=1200,
                   volumes={"/cache": cache.with_mount_options(read_only=True),
                            "/out": checkpoints.with_mount_options(read_only=True)},
                   block_network=True, single_use_containers=True, max_containers=1)
-    def rollout(run_id: str, step: int, seeds: list[int], denoising_steps: int, waypoint_trial: bool):
+    def rollout(run_id: str, step: int, seeds: list[int], denoising_steps: int, waypoint_trial: bool,
+                adapter_revision: str = ""):
         import torch
         from rc_sdk.server import PolicyServer
         from tools.eval.packs import build_task_packs
         from tools.eval.run_eval import EvalConfig, _runner, run_episodes
 
-        path = Path("/out") / run_id / f"step-{step:04d}"
+        path = Path("/rollout-adapter") if adapter_revision else Path("/out") / run_id / f"step-{step:04d}"
+        if json.loads((path / "run.json").read_text())["step"] != step:
+            raise ValueError("checkpoint metadata does not match requested step")
         packs = build_task_packs("/scratch/rc-packs")
         tasks = WAYPOINT_TASKS if waypoint_trial else TASKS
         http_times = {}
@@ -468,12 +474,13 @@ if modal is not None:
                 "act_errors": policy.errors, "renderer": renderer, "gpu": torch.cuda.get_device_name(),
                 "sampled_combined_gib": memory.combined_gib, "sampled_gpu_gib": memory.gpu_gib,
                 "denoising_steps": denoising_steps, "planned_flange_mps": FLUX_FLANGE_SPEED_MPS,
-                "force_mode": "enforce"}
+                "force_mode": "enforce", "adapter_revision": adapter_revision or None}
         return result, gzip.compress(json.dumps(traces, separators=(",", ":")).encode())
 
     @app.local_entrypoint()
     def main(run_id: str = "b23-gate400-v1", step: int = 400, seeds: str = "0,1",
-             denoising_steps: int = 2, artifact: str = "", waypoint_trial: bool = False):
+             denoising_steps: int = 2, artifact: str = "", waypoint_trial: bool = False,
+             adapter_revision: str = "", results_file: str = ""):
         indices = [int(seed) for seed in seeds.split(",")]
         if (not re.fullmatch(r"[\w-]+", run_id) or step < 1 or len(set(indices)) != len(indices)
                 or any(not 0 <= seed < 2**32 for seed in indices) or not 1 <= denoising_steps <= 4):
@@ -482,7 +489,16 @@ if modal is not None:
             raise ValueError("provide a new trajectory artifact path in an existing directory")
         if waypoint_trial and (len(indices) < 10 or not scene_weights or rollout_policy == ROOT / "policy"):
             raise ValueError("waypoint trial requires at least 10 seeds, pinned ScenePolicy source and weights")
-        result, payload = rollout.remote(run_id, step, indices, denoising_steps, waypoint_trial)
+        if adapter_revision and (not adapter_dir or not re.fullmatch(r"[0-9a-f]{40}", adapter_revision)):
+            raise ValueError("an adapter revision requires an exact HF SHA and a staged adapter")
+        if results_file and (not Path(results_file).parent.is_dir() or Path(results_file).exists()
+                             or Path(results_file).resolve() == Path(artifact).resolve()):
+            raise ValueError("provide a separate, new results file in an existing directory")
+        result, payload = rollout.remote(run_id, step, indices, denoising_steps, waypoint_trial, adapter_revision)
         with Path(artifact).open("xb") as out:
             out.write(payload)
-        print(json.dumps({**result, "trajectory_artifact": artifact}, indent=2))
+        report = json.dumps({**result, "trajectory_artifact": artifact}, indent=2)
+        if results_file:
+            with Path(results_file).open("x") as out:
+                out.write(report + "\n")
+        print(report)

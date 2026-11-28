@@ -22,7 +22,7 @@ from tools.train.flux.continue_lora import (
 )
 
 EVAL_SECONDS = 30 * 60
-PHASE_CAP_USD = 90.
+PHASE_CAP_USD = 150.
 ROLLOUT_RESERVE_USD = 3.
 BILLING_LAG = timedelta(minutes=2)
 SEGMENT_SECONDS = 660
@@ -34,7 +34,7 @@ APP_URL = re.compile(rf"https://modal\.com/apps/{WORKSPACE}/[^/\s]+/(ap-\w+)")
 
 
 def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(),
-                   phase_start=None, stopped_unlisted=None):
+                   phase_start=None, stopped_unlisted=None, launching_app=None):
     require_workspace()
     apps = {a["app_id"]: a for a in modal_json("app", "list", "--limit", "0", "--json")}
     now = datetime.now(timezone.utc)
@@ -73,11 +73,12 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
                 r"App completed\. View run at\s+" + re.escape(match[0]) + r"\s*$", log):
             stopped_at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
         unposted += remaining(app_id, reserve, stopped_at)
-    if any(app_id not in tracked and app["state"] != "stopped" and app["description"].startswith("rc-b28")
+    if any(app_id not in tracked and app_id != launching_app
+           and app["state"] != "stopped" and app["description"].startswith("rc-b28")
            for app_id, app in apps.items()):
         raise RuntimeError("untracked active B28 app; cannot verify phase spend")
     for app_id, app in apps.items():
-        if (app_id in tracked or not app["description"].startswith("rc-b28")
+        if (app_id in tracked or app_id == launching_app or not app["description"].startswith("rc-b28")
                 or phase_start is None or datetime.fromisoformat(app["created_at"]) < phase_start):
             continue
         if app.get("stopped_at"):

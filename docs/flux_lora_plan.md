@@ -452,6 +452,26 @@ pairs. On the RTX PRO 6000 in v13 require cumulative `/act` ≤60 s with legal
 headroom (64 GiB is a demonstrated lower bound, not a published limit). Check cold start plus warmup
 and a full offline repetition with the SafetyBox enabled before considering real-arm use.
 
+**Re-run the public waypoint trial.** From the repo root with the Modal training/eval
+environment authenticated to `matteo-marelli122`, pass any published FLUX adapter's full HF
+revision (the example is step 4900) and a new output directory:
+
+```sh
+python -m tools.train.flux.waypoint_eval 103abe0bd60d740c0f760bfcb3df09ddca4a8d08 --output runs/b28-waypoint-4900
+```
+
+The command stages `arch/scene-cand@da204bf` and reader weights from
+`JobSeekers/rc-policy-weights@c5bf134`, and compares waypoint-then-FLUX with the same
+ScenePolicy scripted-only controller on `bolt_to_tray` and `bolt_and_nut_to_fixture`.
+Both variants use seeds 0–9 and enforced safety, with the same 60 mm handoff and 250 mm
+learned-approach guards, two denoising steps, and 32-action plans in legal 16-action
+replies. The output includes raw per-repetition metrics and trajectories and a
+`gate.json` with paired point differences and seed-blocked 95% confidence interval.
+A public-simulation pass requires zero hybrid protective stops, zero hybrid reps
+at or above 150 N, and a positive lower confidence bound versus scripted-only.
+It is not a judged or real-arm readiness decision. Replace `--output ...` with
+`--stage-only` to check the exact inputs without launching Modal.
+
 **After separate export approval.** BFL Sam cleared a public ungated Reality Check
 judging re-upload at 15:23 via Ricktho. Build an offline-loadable snapshot by merging the
 approved adapter into the adapted BF16 trunk (or including the pinned base-of-adapter

@@ -290,6 +290,42 @@ def test_b23_resume_can_target_beyond_the_completed_gate():
         validate_run(manifest, "gate", 400, "mohamad-go", resume=400)
 
 
+def test_detached_resume_forks_exact_checkpoint_within_phase_budget(tmp_path):
+    source = tmp_path / "old" / "step-4900"
+    source.mkdir(parents=True)
+    (source / "run.json").write_text('{"step": 4900}')
+    for file in ("adapter_and_head.safetensors", "optimizer.pt", "rng.pt"):
+        (source / file).write_bytes(file.encode())
+    modal_lora.fork_checkpoint(tmp_path, "old", "new", 4900)
+    assert {p.name: p.read_bytes() for p in source.iterdir()} == {
+        p.name: p.read_bytes() for p in (tmp_path / "new" / "step-4900").iterdir()
+    }
+    with pytest.raises(FileExistsError):
+        modal_lora.fork_checkpoint(tmp_path, "old", "new", 4900)
+    seconds, reserve = modal_lora.detached_timing(150, 27, 21, 3)
+    assert seconds > modal_lora.MAX_SEGMENT_SECONDS
+    assert reserve <= 99
+    with pytest.raises(ValueError, match="headroom"):
+        modal_lora.detached_timing(150, 148, 0, 3)
+
+
+def test_waypoint_summary_pairs_seeds_and_rejects_unsafe_hybrid():
+    from tools.train.flux.waypoint_eval import summarize
+
+    tasks = ("bolt_to_tray", "bolt_and_nut_to_fixture")
+    scripted = [dict(task=task, seed=seed, success=True, score=80., end_reason=None,
+                     force_steps_ge_150_n=0, safety_peaks={"tcp_force_n": 60.})
+                for task in tasks for seed in range(10)]
+    hybrid = [dict(row, score=82., learned_actions_emitted=4) for row in reversed(scripted)]
+    result = summarize({"scripted": scripted, "hybrid": hybrid}, tasks)
+    assert result["ci95"] == [2., 2.]
+    assert result["public_sim_gate_pass"]
+    hybrid[0]["force_steps_ge_150_n"] = 1
+    assert not summarize({"scripted": scripted, "hybrid": hybrid}, tasks)["public_sim_gate_pass"]
+    with pytest.raises(ValueError, match="exactly one"):
+        summarize({"scripted": scripted, "hybrid": hybrid[:-1]}, tasks)
+
+
 def test_warm_start_checks_gate_provenance_without_optimizer_access(tmp_path):
     manifest = {"real_done": [0], "b23_pack_revision": PACK, "b23_revision": "d" * 40, "b23_episodes": 6}
     assert validate_run(manifest, "next", 403, "mohamad-go", warm_run="gate", warm_step=400)
