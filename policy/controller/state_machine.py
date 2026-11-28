@@ -31,6 +31,7 @@ from policy.safety import FLANGE_SPEED_PLAN_MPS, SAFETY_BOX_MARGIN_M, joint_delt
 
 OPEN, CLOSED = 1.0, 0.0
 MM = 1e-3
+GRASP_CLOSURE_SAMPLES = 8
 
 
 class Phase(str, Enum):
@@ -957,6 +958,8 @@ class Controller:
                               self.params.cart_speed_mps if speed is None else speed, self._joint_step())
         if clearance_scene is not None:
             self._check_bolt_path(clearance_scene, [target, *path], grip)
+            for opening in np.linspace(grip, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]:
+                self._check_bolt_path(clearance_scene, [path[-1]], opening)
         self._push(path + hold_for(path[-1], settle), grip)
         self.state.phase = then
 

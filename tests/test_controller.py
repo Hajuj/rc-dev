@@ -94,6 +94,31 @@ def test_regrasp_descent_checks_fixture_before_queueing(kin, monkeypatch) -> Non
     assert "descend: fixture contact" in controller.state.notes
 
 
+def test_regrasp_descent_rejects_fixture_contact_during_jaw_closure(kin, monkeypatch) -> None:
+    from policy.controller.grasp import GraspCandidate
+
+    controller = Controller(kin, visual_recovery=True)
+    target = np.asarray(HOME_Q)
+    end = target + 0.01
+    washer = PartEstimate("ring", "washer_m33", (0.62, 0.0, TABLE_Z_M + 0.1), (1, 0, 0, 0))
+    scene = SceneEstimate(FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0), (washer,))
+    controller.state.phase = Phase.DESCEND
+    controller.state.retries = 1
+    controller.state.grasp = GraspCandidate(np.array([*washer.position[:2], 0.14]), (0.0,), 0.14)
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [end])
+
+    def fixture_clearance(observed_scene, path, opening):
+        assert observed_scene is scene
+        if 0.25 < opening < 0.75:
+            np.testing.assert_allclose(path, [end])
+            raise PlanningError("jaw sweep hits fixture")
+
+    monkeypatch.setattr(controller, "_check_bolt_path", fixture_clearance)
+    actions = controller.plan(scene, TaskSpec((Placement("ring", "tray"),)), HOME_Q, 1.0)
+    assert all(not any(a["values"]) and a["gripper"] == 1.0 for a in actions)
+    assert "descend: jaw sweep hits fixture" in controller.state.notes
+
+
 def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
     start = kin.solve_ik(Pose(np.array([0.6, -0.3, -0.0]), down_rotation(0.3)), HOME_Q).q
     end = Pose(np.array([0.6, -0.3, -0.1]), down_rotation(0.3))
