@@ -56,7 +56,7 @@ class PeakMemory:
         self.thread.join()
 
 
-def _load_model(name: str, weights: Path):
+def _load_model(name: str, weights: Path, adapter: Path | None):
     import torch
     from lerobot.configs import FeatureType, PolicyFeature, PreTrainedConfig
 
@@ -65,19 +65,26 @@ def _load_model(name: str, weights: Path):
         from lerobot.policies.cosmos3.processor_cosmos3 import make_cosmos3_pre_post_processors
 
         keys = [f"observation.images.{cam}" for cam in CAMERAS]
-        config = PreTrainedConfig.from_pretrained(weights, local_files_only=True)
+        config = PreTrainedConfig.from_pretrained(adapter or weights, local_files_only=True)
         config.device = "cuda"
         config.dtype = torch.bfloat16
-        config.fps = 20.0
-        config.view_size = (HEIGHT, WIDTH)
-        config.action_feature_names = [*(f"joint_{i}" for i in range(6)), "gripper_0"]
-        config.input_features = {
-            "observation.state": PolicyFeature(FeatureType.STATE, (len(STATE),)),
-            **{key: PolicyFeature(FeatureType.VISUAL, (3, HEIGHT, WIDTH)) for key in keys},
-        }
-        config.output_features = {"action": PolicyFeature(FeatureType.ACTION, (len(STATE),))}
+        if adapter is None:
+            config.fps = 20.0
+            config.view_size = (HEIGHT, WIDTH)
+            config.action_feature_names = [*(f"joint_{i}" for i in range(6)), "gripper_0"]
+            config.input_features = {
+                "observation.state": PolicyFeature(FeatureType.STATE, (len(STATE),)),
+                **{key: PolicyFeature(FeatureType.VISUAL, (3, HEIGHT, WIDTH)) for key in keys},
+            }
+            config.output_features = {"action": PolicyFeature(FeatureType.ACTION, (len(STATE),))}
         config.tokenizer_name = str(weights / "tokenizer")
         model = Cosmos3EdgePolicy.from_pretrained(weights, config=config, local_files_only=True)
+        if adapter is not None:
+            try:
+                from peft import PeftModel
+            except ImportError as exc:
+                raise RuntimeError("The adapter probe requires PEFT from the v13 image") from exc
+            model = PeftModel.from_pretrained(model, adapter, local_files_only=True).merge_and_unload()
         pre, post = make_cosmos3_pre_post_processors(config)
     elif name == "smolvla":
         from lerobot.policies.factory import make_pre_post_processors
@@ -98,11 +105,14 @@ def _load_model(name: str, weights: Path):
     return model, pre, post, keys, len(STATE) if name == "cosmos3-edge" else config.input_features["observation.state"].shape[0]
 
 
-def run(name: str, weights: Path, images: tuple[bytes, ...], warmups: int, repeats: int) -> dict:
+def run(name: str, weights: Path, images: tuple[bytes, ...], warmups: int, repeats: int,
+        adapter: Path | None = None) -> dict:
     if os.environ.get("HF_HUB_OFFLINE") != "1" or not weights.is_dir():
         raise ValueError("Run with HF_HUB_OFFLINE=1 and a local weights directory")
     if len(images) != len(CAMERAS) or warmups < 1 or repeats < 1:
         raise ValueError("Require three JPEGs and positive warmup and measurement counts")
+    if adapter is not None and (name != "cosmos3-edge" or not adapter.is_dir()):
+        raise ValueError("Require a local Cosmos3-Edge adapter directory")
 
     import numpy as np
     import psutil
@@ -124,7 +134,7 @@ def run(name: str, weights: Path, images: tuple[bytes, ...], warmups: int, repea
             start = time.perf_counter()
             torch.manual_seed(42)
             torch.cuda.init()
-            model, pre, post, keys, state_dim = _load_model(name, weights)
+            model, pre, post, keys, state_dim = _load_model(name, weights, adapter)
             torch.cuda.synchronize()
             load_s = time.perf_counter() - start
             print(f"{name}: loaded in {load_s:.3f}s on {torch.cuda.get_device_name()}", flush=True)
@@ -140,7 +150,8 @@ def run(name: str, weights: Path, images: tuple[bytes, ...], warmups: int, repea
                 with torch.inference_mode():
                     chunk = model.predict_action_chunk(pre(obs))
                     action = post(chunk[:, :MAX_REPLY_ACTIONS])
-                if action.ndim != 3 or action.shape[0] != 1 or not torch.isfinite(action).all().item():
+                expected_steps = MAX_REPLY_ACTIONS if adapter else min(chunk.shape[1], MAX_REPLY_ACTIONS)
+                if action.shape != (1, expected_steps, state_dim) or not torch.isfinite(action).all().item():
                     raise ValueError(f"Invalid prediction: shape {tuple(action.shape)}")
                 torch.cuda.synchronize()
                 return chunk.shape[1], action.shape[1]
@@ -161,6 +172,7 @@ def run(name: str, weights: Path, images: tuple[bytes, ...], warmups: int, repea
     gib = 1024**3
     return {
         "model": name, "gpu": torch.cuda.get_device_name(), "load_s": load_s,
+        "adapter": str(adapter) if adapter else None,
         "camera_size": [WIDTH, HEIGHT], "cameras": list(CAMERAS), "predicted_chunk": predicted,
         "pinned_versions": {pkg: version(pkg) for pkg in ("lerobot", "torch", "transformers", "diffusers")},
         "peak_cpu_gib": peak.peak[0] / gib, "peak_gpu_gib": peak.peak[1] / gib,
