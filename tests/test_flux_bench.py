@@ -151,6 +151,7 @@ def test_b23_seed_partition_is_global_when_groups_have_different_eligible_seeds(
     holdout = select_b23_rows(rows, "holdout", 8)
     assert {row["seed"] for row in train} == {1, 2}
     assert {row["seed"] for row in holdout} == {0}
+    assert select_b23_rows(rows, "holdout", 8, exclude_seeds=[0]) == []
 
 
 def test_holdout_rejects_shared_b23_seeds_even_when_episode_files_differ():
@@ -239,6 +240,8 @@ def test_b23_manifest_pins_the_revision_and_never_trains_on_holdout():
                                           (DATASET, DATASET_REV, [0])]
     with pytest.raises(ValueError, match="pinned"):
         approved_sources({**manifest, "b23_revision": "main"})
+    with pytest.raises(ValueError, match="seed exclusions"):
+        approved_sources({**manifest, "b23_exclude_seeds": [1]})
     with pytest.raises(ValueError, match="approval"):
         validate_run({**manifest, "b23_only": True, "b23_split": "holdout"}, "test", 25, "mohamad-go")
 

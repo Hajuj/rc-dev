@@ -353,6 +353,40 @@ the pre-12:30 candidate available. Run a judged-style rollout only if the safety
 integration is ready. None of the overnight stages are authorized by this plan
 alone.
 
+**Completed B23 gate.** The one-B200, 400-update gate on the pinned B23
+dataset saved checkpoints at steps 25, 100, 200, 300 and 400. Average training
+loss over the first and final 25 updates was 1.24647 and 0.14780 respectively.
+Median steady throughput was 0.994 s/update, 4.026 windows/s, with sampled
+combined peak 28.44 GiB (15.92 GiB GPU). The pre-existing training cache
+predates the global seed partition. For holdout selection, additionally
+exclude the actual training cache's seeds with `b23_exclude_seeds`. The 64
+holdout episodes contain seeds 1000, 1030, 1040 and 1060, with no training
+overlap by seed or file. Mean holdout losses at the five checkpoints were
+1.22886, 0.45761, 0.23930, 0.17911 and 0.16805. The
+[step-400 adapter](https://huggingface.co/JobSeekers/flux-droid-ur12e-lora/tree/d6bd92e33d3ecda4644b1cbc95f5624e0e34cb8f)
+is public. No robot rollout or step-400 FP8r latency check was run.
+
+**Two-GPU organiser resume smoke.** Two B200s ran v13 torchrun DDP steps
+1–2 on the organiser cache, then a separate two-B200 app restored the
+Volume checkpoint and emitted only steps 3–4. Both checkpoints are on the
+Volume. Losses were 1.45783, 1.28595, 1.51138 and 1.26022; combined sampled
+peaks were 62.99 GiB and 67.12 GiB across the two apps. This proves
+same-width continuation, not a bitwise comparison to uninterrupted training.
+
+**$500 continuation option (not launched).** After the gate is posted on
+BOARD, budget up to 21 hours at two B200s (~$300 at $7.14/GPU-hour before
+overhead), plus $50 for setup, cache expansion and evaluation. Keep the
+held-out seeds out of any broadened training cache. The current launcher
+allows at most two GPUs, and exact resume requires the same world size and
+cache. Implement and validate an explicit adapter-only warm start from the
+one-GPU gate at any new width, then use exact Volume resume between segments
+of that same width. No 16-GPU continuous run fits the cap (about $2,400 for
+21 hours), and any larger burst also needs a launcher change and a registry
+capacity check. Publish and evaluate every 90–110 minutes through 15:00
+London; keep a published, evaluated candidate before 12:30. Before each
+segment, reserve its worst-case cost in addition to posted and in-flight
+charges and do not start if the total would exceed $500.
+
 **Run limits.** The pilot has a 1,400-second timeout (~$2.78 listed compute).
 The full run's two-hour training timeout caps listed training compute at ~$14.29,
 excluding cache generation, storage and image build. Before approving 400 updates,

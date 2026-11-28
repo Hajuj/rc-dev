@@ -71,9 +71,16 @@ def approved_sources(manifest: dict[str, Any]) -> list[tuple[str, str, list[int]
             raise ValueError("B23 requires the judged pack, a pinned dataset SHA, split and episode count")
         if split == "holdout" and not manifest.get("b23_only"):
             raise ValueError("B23 holdout must not include organiser training data")
+        exclude_seeds = manifest.get("b23_exclude_seeds")
+        if "b23_exclude_seeds" in manifest and (split != "holdout" or not isinstance(exclude_seeds, list)
+                or any(type(seed) is not int for seed in exclude_seeds)):
+            raise ValueError("B23 seed exclusions require a holdout split and a list of integer seeds")
         if any(repo != DATASET for repo, _, _ in sources):
             raise ValueError("mix B23 only with the organiser demonstrations")
-        sources.insert(0, (B23, rev, {"split": split, "limit": limit}))
+        selection = {"split": split, "limit": limit}
+        if exclude_seeds:
+            selection["exclude_seeds"] = exclude_seeds
+        sources.insert(0, (B23, rev, selection))
     elif not sources:
         raise ValueError("B23-only requires a pinned B23 source")
     return sources
@@ -126,7 +133,8 @@ def load_source(repo: str, revision: str, episodes: list[int]):
     return dataset, starts, arrays
 
 
-def select_b23_rows(rows: list[dict[str, Any]], split: str, limit: int) -> list[dict[str, Any]]:
+def select_b23_rows(rows: list[dict[str, Any]], split: str, limit: int,
+                    exclude_seeds: list[int] | None = None) -> list[dict[str, Any]]:
     groups = defaultdict(list)
     for row in rows:
         if (row["success"] is not True or row["protective_stop"] or
@@ -136,10 +144,11 @@ def select_b23_rows(rows: list[dict[str, Any]], split: str, limit: int) -> list[
             groups[row["task"], row["profile"]].append(row)
     seeds = sorted({row["seed"] for group in groups.values() for row in group})
     heldout = set(seeds[::10]) if len(seeds) >= 2 else set()
+    excluded = set(exclude_seeds or ())
     buckets = []
     for key, group in sorted(groups.items()):
         selected = [row for row in sorted(group, key=lambda row: row["seed"])
-                    if (row["seed"] in heldout) == (split == "holdout")]
+                    if row["seed"] not in excluded and (row["seed"] in heldout) == (split == "holdout")]
         buckets.append(iter(selected))
     ordered = (row for batch in zip_longest(*buckets) for row in batch if row is not None)
     return list(islice(ordered, limit))
