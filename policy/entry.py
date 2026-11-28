@@ -497,12 +497,17 @@ class TeamPolicy(Policy):
 
         instruction = obs.get("instruction")
         spec = parse(instruction if isinstance(instruction, str) else "", ep.scene)
+        parsed_count = len(spec.placements)
         self._check_act_deadline()
         goal = decode_jpeg(_view(obs, "goal", "wrist"))
         if goal is not None and self.goal_camera is not None:
             self._check_act_deadline()
             try:
                 spec = reconcile(spec, goal_occupancy(goal, self.goal_camera, ep.scene.fixture), ep.scene)
+                if parsed_count == 0 and spec.placements:
+                    _log(f"{ep.episode_id} step {step}: parse gave 0 placements; "
+                         f"built {len(spec.placements)} from goal_occupancy "
+                         f"[{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in spec.placements)}]")
             except Exception as exc:  # noqa: BLE001
                 _log(f"goal cross-check failed: {exc!r}")
         ep.spec = spec
