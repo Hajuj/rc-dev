@@ -12,7 +12,9 @@ import numpy as np
 from PIL import Image
 from rc_sdk.policy import Policy
 
-from policy.common.config import HOME_Q, MAX_CHUNK, MAX_STEPS
+from policy.common.config import ELBOW_INDEX, HOME_Q, MAX_CHUNK, MAX_STEPS
+from policy.config import FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD
+from policy.controller.motion import limit_flange_speed
 from policy.episode import INITIAL_GRIPPER, EpisodeState, TargetTracker
 from policy.kinematics import Kinematics
 from policy.safety import chunk, hold
@@ -53,6 +55,18 @@ def _model(weights: Path):
 def _decode(encoded: str) -> np.ndarray:
     with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True)), formats=["JPEG"]) as image:
         return np.array(image.convert("RGB").resize(VIEW_SIZE, Image.Resampling.BILINEAR))
+
+
+def _guarded_delta(plan: TargetTracker, values: np.ndarray) -> np.ndarray:
+    start = plan.target
+    target = start + plan.applied_delta(values)
+    target = limit_flange_speed(plan.kin, start, [target], FLANGE_SPEED_PLAN_MPS)[0]
+    margin = SAFETY_JOINT_MARGIN_RAD
+    if (J1_RANGE[0] + margin <= target[0] <= J1_RANGE[1] - margin
+            and J3_RANGE[0] + margin <= target[ELBOW_INDEX] <= J3_RANGE[1] - margin
+            and plan.kin.safety_box_margin(target) >= SAFETY_BOX_MARGIN_M):
+        return plan.apply(target - start)
+    return np.zeros_like(start)
 
 
 class Cosmos3Policy(Policy):
@@ -114,8 +128,7 @@ class Cosmos3Policy(Policy):
                 plan = TargetTracker(state.kinematics, state.target)
                 steps = []
                 for row in prediction:
-                    delta = tuple(plan.applied_delta(row[:-1]).tolist())
-                    plan.apply(delta)
+                    delta = tuple(_guarded_delta(plan, row[:-1]).tolist())
                     steps.append((delta, float(row[-1])))
                 return state.commit(episode_id, step, chunk(steps))
             except Exception as exc:

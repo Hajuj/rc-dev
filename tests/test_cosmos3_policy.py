@@ -4,10 +4,11 @@ import os
 import numpy as np
 import pytest
 
-from policy.common.config import HOME_Q, MAX_CHUNK
-from policy.episode import EpisodeState
+from policy.common.config import CONTROL_HZ, HOME_Q, MAX_CHUNK
+from policy.config import FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD
+from policy.episode import EpisodeState, TargetTracker
 from policy.kinematics import Kinematics
-from policy.learned.cosmos3_policy import Cosmos3Policy
+from policy.learned.cosmos3_policy import Cosmos3Policy, _guarded_delta
 from policy.safety import hold, validate_action
 from scripts.selftest import sample_observation
 
@@ -50,3 +51,42 @@ def test_cosmos3_local_snapshot():
     action = policy.act(sample_observation())
     assert action["type"] == "action_chunk"
     assert len(validate_action(action)) == MAX_CHUNK
+
+
+def test_cosmos3_limits_flange_speed_at_each_commanded_target(monkeypatch):
+    policy = Cosmos3Policy()
+    kin = Kinematics()
+    policy._state = EpisodeState(kin)
+    request = np.array([0.05, 0.05, 0.05, 0.05, 0.05, 0.05])
+    monkeypatch.setattr(policy, "_predict", lambda *_: np.tile([*request, 0.25], (MAX_CHUNK, 1)))
+    steps = validate_action(policy.act(sample_observation()))
+    target = np.array(HOME_Q)
+    assert len(steps) == MAX_CHUNK
+    assert 0 < np.linalg.norm(steps[0][0]) < np.linalg.norm(request)
+    for delta, grip in steps:
+        next_target = target + delta
+        speed = np.linalg.norm(kin.flange_position(next_target) - kin.flange_position(target)) * CONTROL_HZ
+        assert speed <= FLANGE_SPEED_PLAN_MPS + 1e-9
+        assert kin.safety_box_margin(next_target) >= SAFETY_BOX_MARGIN_M
+        assert grip == 0.25
+        target = next_target
+
+
+@pytest.mark.parametrize(("joint", "limits", "sign"), [(0, J1_RANGE, -1), (2, J3_RANGE, 1)])
+def test_cosmos3_holds_a_step_past_joint_safety_margin(joint, limits, sign):
+    start = np.array(HOME_Q)
+    start[joint] = limits[0 if sign < 0 else 1] - sign * (SAFETY_JOINT_MARGIN_RAD + 0.001)
+    tracker = TargetTracker(Kinematics(), start)
+    delta = np.zeros(6)
+    delta[joint] = sign * 0.02
+    np.testing.assert_array_equal(_guarded_delta(tracker, delta), np.zeros(6))
+    np.testing.assert_array_equal(tracker.target, start)
+
+
+def test_cosmos3_holds_a_step_past_box_margin(monkeypatch):
+    kin = Kinematics()
+    start = np.array(HOME_Q)
+    tracker = TargetTracker(kin, start)
+    monkeypatch.setattr(kin, "safety_box_margin", lambda _: SAFETY_BOX_MARGIN_M - 0.001)
+    np.testing.assert_array_equal(_guarded_delta(tracker, np.full(6, 0.01)), np.zeros(6))
+    np.testing.assert_array_equal(tracker.target, start)
