@@ -44,13 +44,14 @@ _FIXTURE_LOCAL_VERTS: np.ndarray = np.array(
 @dataclass(frozen=True)
 class _Blob:
     view: str
-    xy: np.ndarray          # (2,) on nominal part plane
+    xy: np.ndarray          # (2,) on back-projection plane z
     uv: np.ndarray          # (2,) pixel centre
     origin: np.ndarray      # (3,) camera centre
     direction: np.ndarray   # (3,) unit ray in base frame
     area: float
     clipped: bool
     elongated: bool = False
+    z: float = TABLE_Z_M + config.PART_ASSUMED_HEIGHT_M
 
 
 def side_camera(name: str) -> Camera:
@@ -452,7 +453,7 @@ def _extract_blobs(
         ):
             continue
         ray = camera.rays(uv[None, :])[0]
-        raw_blobs.append(_Blob(view, pt[:2], uv, camera.position, ray, area, clipped, elongated))
+        raw_blobs.append(_Blob(view, pt[:2], uv, camera.position, ray, area, clipped, elongated, blob_z))
 
     return _merge_view_blobs(raw_blobs, camera, plane_z), fmask
 
@@ -480,7 +481,7 @@ def _merge_view_blobs(blobs: list[_Blob], camera: Camera, plane_z: float) -> lis
         xy = camera.backproject_to_plane(uv[None, :], plane_z)[0, :2]
         ray = camera.rays(uv[None, :])[0]
         clipped = any(blobs[k].clipped for k in idxs)
-        merged.append(_Blob(blobs[i].view, xy, uv, camera.position, ray, float(w.sum()), clipped))
+        merged.append(_Blob(blobs[i].view, xy, uv, camera.position, ray, float(w.sum()), clipped, False, plane_z))
     return merged
 
 
@@ -586,24 +587,24 @@ def _fuse_views(
                         ):
                             out.append(np.array([xy_at_z[0], xy_at_z[1], z_clamped]))
                             continue
-            out.append(np.array([wb.xy[0], wb.xy[1], plane_z]))
+            out.append(np.array([wb.xy[0], wb.xy[1], wb.z]))
         elif rb is not None and not rb.clipped:
             # Seen in calibrated right (outside wrist FOV or wrist clipped it).
             if wb is None and lb is None and _visible_and_unmasked_in_view(rb.xy, wrist_cam, wrist_exclude):
                 continue
-            out.append(np.array([rb.xy[0], rb.xy[1], plane_z]))
+            out.append(np.array([rb.xy[0], rb.xy[1], rb.z]))
         elif wb is not None:
-            out.append(np.array([wb.xy[0], wb.xy[1], plane_z]))
+            out.append(np.array([wb.xy[0], wb.xy[1], wb.z]))
         elif lb is not None:
             # Left-only: keep only when outside wrist and right FOV (e.g. far-corner clutter).
             if _visible_and_unmasked_in_view(lb.xy, wrist_cam, wrist_exclude):
                 continue
             if right_cam is not None and right_exclude is not None and _visible_and_unmasked_in_view(lb.xy, right_cam, right_exclude):
                 continue
-            out.append(np.array([lb.xy[0], lb.xy[1], plane_z]))
+            out.append(np.array([lb.xy[0], lb.xy[1], lb.z]))
         elif rb is not None:
             if not _visible_and_unmasked_in_view(rb.xy, wrist_cam, wrist_exclude):
-                out.append(np.array([rb.xy[0], rb.xy[1], plane_z]))
+                out.append(np.array([rb.xy[0], rb.xy[1], rb.z]))
     return out
 
 
@@ -628,12 +629,11 @@ def detect_parts(
     wrist_exclude = cv2.bitwise_or(wrist_fmask, gripper_mask(wrist_hsv[..., 2], wrist_hsv[..., 1]))
 
     if left_bgr is None and right_bgr is None:
-        plane_z = TABLE_Z_M + config.PART_ASSUMED_HEIGHT_M
         return [
             PartEstimate(
                 track_id=f"p{i}",
                 part_id="",
-                position=(float(b.xy[0]), float(b.xy[1]), plane_z),
+                position=(float(b.xy[0]), float(b.xy[1]), float(b.z)),
                 orientation=(1.0, 0.0, 0.0, 0.0),
                 start_state=StartState.UNKNOWN,
                 confidence=config.PART_STEP0_CONFIDENCE,
