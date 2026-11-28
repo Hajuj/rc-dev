@@ -50,6 +50,9 @@ class Episode:
     doneness: float = 0.0
     speed_scaled_steps: int = 0
     protective_stop: str | None = None   # the limit that ended the rep (pack a4979fcf: always enforced)
+    peak_force_n: float = 0.0            # engine safety peaks (control-step means): measured, not enforced in sim;
+    peak_momentum: float = 0.0           # the arena gate fails a rep at 150 N / 25 kg m/s / 300 W
+    peak_power_w: float = 0.0
     notes: list[str] = field(default_factory=list)
     error: str | None = None
     seconds: float = 0.0
@@ -132,11 +135,28 @@ def _drive(episode: Episode) -> None:
             if result.done or step >= max_steps:
                 break
     episode.steps = step
+    record_peaks(episode, result)
     episode.notes = list(_controller.state.notes)[:4]
     if result is not None:
         episode.success, episode.points = bool(result.success), float(result.score)
         episode.quality, episode.limited_by = float(result.quality or 0.0), result.quality_limit
         episode.doneness = float(result.doneness)
+
+
+FORCE_LIMIT_N, MOMENTUM_LIMIT, POWER_LIMIT_W = 150.0, 25.0, 300.0   # engine arm_limits.SAFETY_LIMITS
+
+
+def record_peaks(episode: Episode, result: Any) -> None:
+    """The episode's force / momentum / power peaks from its last step result."""
+    peaks = ((getattr(result, "limits", None) or {}).get("safety_peaks") or {}) if result is not None else {}
+    episode.peak_force_n = round(float(peaks.get("tcp_force_n", 0.0)), 1)
+    episode.peak_momentum = round(float(peaks.get("momentum_kg_m_s", 0.0)), 2)
+    episode.peak_power_w = round(float(peaks.get("power_w", 0.0)), 1)
+
+
+def over_limits(episode: Episode) -> bool:
+    return (episode.peak_force_n >= FORCE_LIMIT_N or episode.peak_momentum >= MOMENTUM_LIMIT
+            or episode.peak_power_w >= POWER_LIMIT_W)
 
 
 def summarise(rows: list[Episode]) -> dict[str, float | int | str]:
@@ -155,17 +175,22 @@ def summarise(rows: list[Episode]) -> dict[str, float | int | str]:
         "protective_stops": ", ".join(f"{k}×{v}" for k, v in Counter(
             r.protective_stop for r in rows if r.protective_stop).most_common(3)),
         "errors": sum(1 for r in rows if r.error),
+        "over_force": sum(1 for r in rows if r.peak_force_n >= FORCE_LIMIT_N),
+        "over_limits": sum(1 for r in rows if over_limits(r)),
+        "max_force": max((r.peak_force_n for r in rows), default=0.0),
     }
 
 
 def table(groups: dict[str, list[Episode]], first: str) -> str:
-    head = f"| {first} | N | completed | mean pts | mean Q | median steps | limited by | speed-scaled reps | protective stops | errors |"
-    lines = [head, "|---|---|---|---|---|---|---|---|---|---|"]
+    head = (f"| {first} | N | completed | mean pts | mean Q | median steps | limited by | speed-scaled reps | "
+            f"protective stops | reps ≥150 N (max N) | reps over force/momentum/power | errors |")
+    lines = [head, "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, rows in groups.items():
         s = summarise(rows)
         lines.append(f"| {name} | {s['n']} | {s['completed']} ({s['completion']:.0%}) | {s['mean_points']:.1f} | "
                      f"{s['mean_q']:.2f} | {s['median_steps'] or '–'} | {s['limited_by'] or '–'} | "
-                     f"{s['speed_scaled_reps']} | {s['protective_stops'] or '–'} | {s['errors']} |")
+                     f"{s['speed_scaled_reps']} | {s['protective_stops'] or '–'} | "
+                     f"{s['over_force']} ({s['max_force']:.0f}) | {s['over_limits']} | {s['errors']} |")
     return "\n".join(lines)
 
 

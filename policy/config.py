@@ -10,6 +10,12 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 
+ACT_BUDGET_S = 60.0  # EngineExchange dashboard, “Run rules · v7”, per repetition.
+ACT_BUDGET_RESERVE_S = 15.0
+ACT_CALL_LIMIT_S = 1.5
+ACT_STEP0_LIMIT_S = 1.0
+
+
 @dataclass(frozen=True)
 class ControllerParams:
     # Motion
