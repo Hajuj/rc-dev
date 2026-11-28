@@ -254,9 +254,8 @@ def _fit(foreground: _Foreground, camera: Camera,
     return best
 
 
-def _fit_known(foregrounds: Iterable[_Foreground], camera: Camera, origin_mm: np.ndarray,
-               best: PartEstimate, part_id: str, projections: tuple[_Projection, ...]) -> PartEstimate:
-    """Rank coarse fits across masks before paying for nonlinear refinement."""
+def _rank_known(foregrounds: Iterable[_Foreground], camera: Camera, origin_mm: np.ndarray,
+                projections: tuple[_Projection, ...]) -> list[tuple]:
     candidates = []
     for target, contour in foregrounds:
         filled = target.copy()
@@ -272,6 +271,11 @@ def _fit_known(foregrounds: Iterable[_Foreground], camera: Camera, origin_mm: np
                 penalty += _TIP_BALANCE_PENALTY
             score = _silhouette(shape, camera, pos, rotation[0], target, filled) - penalty
             candidates.append((score, shape, vertices, angles, offset, observed, target, filled, penalty))
+    return candidates
+
+
+def _fit_known(candidates: list[tuple], camera: Camera, origin_mm: np.ndarray,
+               best: PartEstimate, part_id: str) -> PartEstimate:
     for _, shape, vertices, angles, offset, observed, target, filled, penalty in sorted(
             candidates, key=lambda row: row[0], reverse=True)[:REFINE_PART_SHORTLIST]:
         pos, rot = _refine(shape, vertices, angles, offset, camera, origin_mm, observed)
@@ -324,12 +328,12 @@ def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.
     if part_id:
         origin_mm = prior * 1000
         projections = tuple(_project_bank(camera, origin_mm, part_id))
-        best = _fit_known(_foregrounds(masks, pixel), camera, origin_mm, best, part_id, projections)
-        if best.confidence >= REFINE_PART_METAL_CONFIDENCE:
-            return best
+        candidates = _rank_known(_foregrounds(masks, pixel), camera, origin_mm, projections)
         # The known silhouette rejects other regions admitted by wider masks for a shaded shank.
-        metal = (bright | ((sat <= s) & (value >= v)) for s, v in REFINE_PART_METAL_MASKS)
-        return _fit_known(_foregrounds(metal, pixel), camera, origin_mm, best, part_id, projections)
+        if max((row[0] for row in candidates), default=0.0) < REFINE_PART_METAL_CONFIDENCE:
+            metal = (bright | ((sat <= s) & (value >= v)) for s, v in REFINE_PART_METAL_MASKS)
+            candidates.extend(_rank_known(_foregrounds(metal, pixel), camera, origin_mm, projections))
+        return _fit_known(candidates, camera, origin_mm, best, part_id)
     for foreground in _foregrounds(masks, pixel):
         best = _fit(foreground, camera, prior, best)
         if best.confidence >= _STRONG_IOU:

@@ -1,9 +1,9 @@
-"""Evaluate B15 on venue-engine wrist images captured after driving the arm to look poses."""
+"""Evaluate B15 on contestant-engine wrist images captured after driving the arm to look poses."""
 from __future__ import annotations
 
 import argparse
 import base64
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict
 import importlib
 import itertools
@@ -26,7 +26,8 @@ from tools.train.perception.record_gt import get_render_pose
 
 PUBLIC_TASKS = ("bolt_to_tray", "bolt_and_nut_to_fixture")
 LOOK_HEIGHT_M = 0.25
-STEP_RAD = 0.040
+# A conservative increment for the 0.6 m/s flange limit during the engine's 5 ms substeps.
+STEP_RAD = 0.014
 JOINT_TOL_RAD = 0.004
 FIXTURE_XY_ERROR_M = 0.005
 FIXTURE_YAW_ERROR_DEG = 3.0
@@ -49,9 +50,13 @@ def _clear_path(env, path: list[np.ndarray]) -> bool:
     trial.qpos[:] = env.data.qpos
     trial.mocap_pos[:], trial.mocap_quat[:] = env.data.mocap_pos, env.data.mocap_quat
     robot = env._robot_geom
+    box = getattr(env, "_box", None)
+    arm_limits = importlib.import_module("rc_engine.arm_limits")
     for q in path:
         trial.qpos[:6] = q
         mj.mj_kinematics(env.model, trial)
+        if box is not None and (arm_limits.joint_violation(q) or arm_limits.plane_violation(box.points(trial))):
+            return False
         mj.mj_comPos(env.model, trial)
         mj.mj_collision(env.model, trial)
         contacts = trial.contact
@@ -61,17 +66,15 @@ def _clear_path(env, path: list[np.ndarray]) -> bool:
 
 
 def _look_path(env, kin: Kinematics, start: np.ndarray, xy: np.ndarray, height_m: float) -> list[np.ndarray]:
-    look = kin.look_pose(xy, height_m, start)
-    if look.ok:
-        direct = joint_move(start, look.q, STEP_RAD)
-        if _clear_path(env, direct):
-            return direct
     # Approach from above when the fingers would sweep through the block or another part.
-    headings = [()] + [(yaw,) for yaw in np.linspace(-np.pi, np.pi, 8, endpoint=False)]
+    headings = [None] + [(yaw,) for yaw in np.linspace(-np.pi, np.pi, 8, endpoint=False)]
     for yaws in headings:
-        goal = kin.look_pose(xy, height_m, start, yaws=yaws) if yaws else look
+        goal = kin.look_pose(xy, height_m, start) if yaws is None else kin.look_pose(xy, height_m, start, yaws=yaws)
         if not goal.ok:
             continue
+        direct = joint_move(start, goal.q, STEP_RAD)
+        if _clear_path(env, direct):
+            return direct
         pose = kin.wrist_camera(goal.q)
         hover = kin.solve_ik(Pose(pose.position + [0, 0, 0.10], pose.rotation), goal.q,
                              frame="wrist_camera", local=True)
@@ -86,7 +89,7 @@ def _drive(env, kin: Kinematics, tracker: TargetTracker, xy: np.ndarray, surface
     # look_pose takes height above the table. Seating views keep the standoff above the raised block.
     path = _look_path(env, kin, tracker.target, xy, LOOK_HEIGHT_M + surface_m)
     if not path:
-        return None, 0, "no clear look path"
+        return None, 0, "no clear look path", None
     goal = path[-1]
     clamps = 0
     for q in [*path, *([goal] * 12)]:
@@ -94,11 +97,12 @@ def _drive(env, kin: Kinematics, tracker: TargetTracker, xy: np.ndarray, surface
         tracker.apply(dq)
         step = env.step(joint_delta(tuple(dq), 1.0))
         clamps += sum(step.limits["speed_scaled"].values())
-        if "protective_stop" in step.limits:
-            return None, clamps, "protective stop"
+        stop = step.limits.get("protective_stop")
+        if stop is not None:
+            return None, clamps, "protective stop", stop
     if np.max(np.abs(step.obs.joint_pos - goal)) > JOINT_TOL_RAD:
-        return None, clamps, "arm did not settle"
-    return step.obs.joint_pos, clamps, None
+        return None, clamps, "arm did not settle", None
+    return step.obs.joint_pos, clamps, None, None
 
 
 def _capture(env, kin: Kinematics, q: np.ndarray, schema):
@@ -159,9 +163,11 @@ def _episode(env, kin: Kinematics, task: str, seed: int, profile: str, room: str
             # Each first look starts from the same untouched scene and the actual arm HOME pose.
             env.reset(seed, options)
         surface_m = FIXTURE_TOP_Z * 0.001 if kind == "seat" else 0.0
-        q, clamps, failure = _drive(env, kin, TargetTracker(kin), xy, surface_m, schema.JointDelta)
+        q, clamps, failure, stop = _drive(env, kin, TargetTracker(kin), xy, surface_m, schema.JointDelta)
         row = dict(task=task, seed=seed, profile=profile, room=initial["room"], family=_family(env),
                    kind=kind, name=name, prior=asdict(prior), clamps=clamps, steps=env.step_count, failure=failure)
+        if stop is not None:
+            row["protective_stop"] = stop
         if q is not None:
             camera, jpeg, captured = _capture(env, kin, q, schema)
             truth = (_seat_xy(_fixture(captured, base_z), name) if kind == "seat"
@@ -220,9 +226,12 @@ def _stats(rows: list[dict]) -> dict:
     measured = [r["latency_ms"] for r in rows if "latency_ms" in r]
     rank95 = int(np.ceil(0.95 * len(rows))) - 1
     median = float(np.median(errors))
+    stops = Counter(r.get("protective_stop", {}).get("limit", "unknown") for r in rows
+                    if r.get("failure") == "protective stop")
     return {
         "n": len(rows), "found": sum(np.isfinite(errors)).item(),
         "arm_failures": sum(bool(r.get("failure")) for r in rows),
+        "protective_stops": dict(sorted(stops.items())),
         "clamps": sum(r["clamps"] for r in rows),
         "median_mm": median if np.isfinite(median) else None,
         "p95_mm": errors[rank95] if np.isfinite(errors[rank95]) else None,

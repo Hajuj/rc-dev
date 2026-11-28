@@ -1,4 +1,4 @@
-"""Run the complete venue B15 evaluation on Modal: modal run -m tools.train.perception.modal_refine."""
+"""Run the complete B15 evaluation on Modal: modal run -m tools.train.perception.modal_refine."""
 from __future__ import annotations
 
 import itertools
@@ -62,6 +62,9 @@ def main(out: str = "runs/b15-modal", shard_size: int = 10) -> None:
     batches = [cases[i:i + shard_size] for i in range(0, len(cases), shard_size)]
     output = Path(out)
     output.mkdir(parents=True, exist_ok=True)
+    revision = (ENGINE_SRC.parents[1] / "PUBLISHED_FROM").read_text().strip()
+    (output / "run.json").write_text(json.dumps({"pack_revision": revision, "episodes": len(cases)}, indent=2))
+    print(f"Contestant pack {revision}: {len(cases)} episodes", flush=True)
     rows, timings = [], []
     with (output / "rows.jsonl").open("w") as stream:
         for result in evaluate.map(batches, order_outputs=False):
