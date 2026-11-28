@@ -588,3 +588,27 @@ def test_lay_down_counts_its_retry_when_it_completes(kin: Kinematics) -> None:
     cancelled.state.bolt_laid_xy = (0.6, -0.2)
     cancelled.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.02)             # lost before it was laid down
     assert cancelled.state.retries == 1 and cancelled.state.bolt_laid_xy is None and cancelled.state.lay_exit == ()
+
+
+def test_empty_bolt_grasp_is_retried_before_the_bolt_is_given_up(kin: Kinematics) -> None:
+    """With visual recovery a bolt for a hole that the gripper closed on nothing is picked again (twice at
+    most); without it the controller skips to the next independent placement at once, as on main."""
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller.state_machine import Controller, Phase
+
+    fixture = FixtureEstimate((0.6, -0.05, -0.187), 0.0)
+    bolt = PartEstimate("bolt", "bolt_m16x50", (0.6, -0.35, -0.157), (0.707107, 0.0, 0.707107, 0.0))
+    nut = PartEstimate("nut", "nut_m30", (0.7, -0.35, -0.174), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (bolt, nut))
+    spec = TaskSpec((Placement("bolt", "bore_m16"), Placement("nut", "hex_m30")))
+    for visual, expected in ((True, [(0, 1), (0, 2), (1, 0)]), (False, [(1, 0)])):
+        controller = Controller(kin, visual_recovery=visual)
+        seen = []
+        for _ in expected:
+            controller._queue.clear()                                           # noqa: SLF001
+            controller.state.phase, controller.state.bolt_hole = Phase.LAY_DOWN, True
+            controller._missed_grasp(scene, spec, np.asarray(HOME_Q, float), 0.0)   # noqa: SLF001
+            seen.append((controller.state.placement_index, controller.state.empty_bolt_grasps))
+            if controller.state.placement_index:
+                break
+        assert seen == expected, (visual, seen)
