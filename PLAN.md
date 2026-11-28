@@ -108,7 +108,14 @@ is still useful in two ways (B37):
   perception and the insert correction survive real lighting and the grey PLA parts in the real-arm final.
 Check the NVIDIA bounty criteria.
 
-### FLUX 3 Action track (side bet, Mohamad)
+### RL fine-tuning (decided at 19:00, B39)
+
+Where a scripted skill stays weak (likely regrasp or insert), train a **residual RL policy** on top of it in the judged
+MuJoCo engine: privileged state, rendering off, many parallel CPU workers on Modal; then make it robust to perception
+noise. Accepted only if it beats the scripted skill on `rc_engine` seeds without hurting the others. RL on a FLUX/E2E
+policy is possible later if those tracks go ahead.
+
+### FLUX 3 Action track (Mohamad; promoted to a real track)
 
 FLUX 3 Action is the organisers' suggested baseline. Plan: LoRA fine-tune on expert rollouts + the real dataset (DROID
 checkpoint, 3 cameras like ours) on Modal H100s overnight; enforce our action limits in the wrapper; use it as the
