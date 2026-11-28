@@ -38,7 +38,7 @@ def cartesian_line(kin: Kinematics, start_q: Sequence[float], end: Pose, speed: 
     q = start_q
     for i in range(1, n + 1):
         position = begin.position + (end.position - begin.position) * (i / n)
-        result = kin.solve_ik(Pose(position, end.rotation), q, local=True)
+        result = kin.solve_ik(Pose(position, end.rotation), q, local=True, preserve_wrist_branch=True)
         if not result.ok:
             raise PlanningError(f"line waypoint {i}/{n} unreachable (clearance {result.clearance_m:.3f} m, "
                                 f"pos err {result.pos_err_m:.4f} m)")
