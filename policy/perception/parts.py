@@ -304,8 +304,13 @@ def gripper_mask(value: np.ndarray, sat: np.ndarray | None = None) -> np.ndarray
         s_s = cv2.resize(sat, (sw, sh), interpolation=cv2.INTER_AREA)
         halo_r = max(1, int(round(config.GRIPPER_PAD_HALO_PX / scale)))
         halo = cv2.dilate(keep, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * halo_r + 1, 2 * halo_r + 1)))
-        pads = ((v_s <= config.GRIPPER_PAD_VAL_MAX) & (s_s <= config.GRIPPER_PAD_SAT_MAX) & (halo > 0)).astype(np.uint8) * 255
-        keep = cv2.bitwise_or(keep, pads)
+        pad_union = (
+            (keep > 0)
+            | ((v_s <= config.GRIPPER_PAD_VAL_MAX) & (s_s <= config.GRIPPER_PAD_SAT_MAX) & (halo > 0))
+        ).astype(np.uint8)
+        _, p_labels = cv2.connectedComponents(pad_union, connectivity=8)
+        attached = set(np.unique(p_labels[keep > 0]).tolist()) - {0}
+        keep = np.isin(p_labels, list(attached)).astype(np.uint8) * 255
     r = max(1, int(round(config.GRIPPER_MARGIN_PX / scale)))
     dil = cv2.dilate(keep, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
     return cv2.resize(dil, (w, h), interpolation=cv2.INTER_NEAREST)
