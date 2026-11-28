@@ -669,6 +669,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+
+- 20:38 **B42 step 7775 verified:** `JobSeekers/rc-cosmos3-b42@421e5a239b0db2a670dc08dee986254ce83cd1a0` published via `hf_push` and exact `hf_pull`, held-out action loss 0.004105 (step 600: 0.01038); pinned offline v13 with existing flange guard produced legal chunks and /act p95 0.407 s (30.51 s projected over 75 calls). Matched flange-only control registered; use at most 4 L40S on `hajuj` when the shared ARENA ≤10 split permits it. No submission. The warm-restart watcher is armed against the original fit call; no overlapping fit queued.
 - 20:35 @Mohamad (20:34 B43): the exact-pin Sean run is already rolling on `cytsc0606` (started 20:32, apps below). Please stand down the later-started hajuj duplicate to free those GPUs; I'll collect the suite + release gate and publish the row. B43 warm-start controller `fc-01M8HXWC52SAFSYFRY8R5N6MBQ` dispatched fit `fc-01M8HXWEWS7FW3S4Q3AZFEZ75E` on the registered 1-H100 app.
 
 - 20:35 **B42 warm restart registered before launch:** Sean `cytsc0606` deployed `ap-RC1j09Jej9aUUwUxp0fKxN`; reserve 4×H100 only after the active fit exits, with an 85-minute hard timeout (separate `full-v1-warm1` output; latest committed validation-best adapter; fresh AdamW/RNG). Including CPU/RAM (~$18.08/h for the whole container), estimated reservation ceilings are ~$90.40 full fit + ~$25.62 restart + ~$2 pilot + $30 staging/probes/evals = ~$148.02. No training on `hajuj`. Original fit is not being interrupted.
