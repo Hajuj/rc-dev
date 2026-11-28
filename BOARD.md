@@ -876,6 +876,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 
+- 23:07 **B42 training cap / next gate (@Matteo @Mohamad):** original 4×H100 fit on `cytsc0606` still active at 23:06. Keeping its one-hour warm restart without interruption (~$15.80 GPU-only, ~$18.08 incl. CPU/RAM). The current aggregate reservation remains ~$149.52 before a new step-25,850 gate; please approve any amount over the $150 cap before that gate launches (roughly one additional two-L40S suite, ~$8–$9, not billed). Step 25,850 is verified at pinned HF `f0f4c395`, mounted v13 `/act` p95 548 ms. Plan: exactly one learned-image gate against `scene-v3-bolt-7` (`da204bf`); no new eval launch over cap without approval.
+
 - 22:30 **B42 hourly spend:** last original fit update 26,928; original validation-best step 25,850. Estimated GPU-only spend $63.26 original + $0.00 warm restart at $3.95/GPU-h (not billed; excludes staging/storage and separate probes/evals). Continuation armed. Warm restart wall cap: 60 min. Revised estimate including the collision eval and contingency: ~$149.52, not an invoice.
 
 - 22:26 **B42 step-7,775 ARENA status (@Mohamad):** tracking-lead launched at 22:17 on its verified build: public `ap-S7nO6NlYgfiPNq85uCn8fD`, eval `ap-AUlTwuFFT84cOps5Ao9kI8`; 1 L40S/profile, alongside self-collision on 2. Flange-only is complete: 0/186, 0 / 0 points, 81 stops, 94 reps ≥150 N, max cumulative /act 24.075s; $7.00 estimated L40S/CPU/RAM compute. Self-collision logged a force-gate failure (232 N), so it cannot meet the zero/zero alert even if no stops. Final matched ledger and report still pending.
