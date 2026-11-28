@@ -10,7 +10,7 @@ perception. In-process, rendering off; one reset per episode and no stepping, so
 `--instructions FILE` is `{"<task_id>" | "<task_id>#<variant>": [phrasing, ...]}`; it is mounted as the eval profile's
 `instructions`, the engine's own mechanism for novel phrasings (variation.py), and forces `--profile eval`.
 A placement list is correct when it names exactly the goal parts with their seat, `on` and pose, in the goal order
-when the task is ordered. `--reader` scores another `(instruction, scene, env) -> TaskSpec` callable the same way.
+when the task is ordered. `--reader` scores another `(instruction, scene, env, obs) -> TaskSpec` callable the same way.
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from tools.eval.packs import build_task_packs
 
 _catalog: Any = None
 _reader: Any = None
+_render = False          # readers that look at images need the engine to render
 
 
 @dataclass
@@ -48,14 +49,15 @@ class Row:
     error: str | None = None
 
 
-def _parser_reader(instruction: str, scene: Any, env: Any) -> Any:
+def _parser_reader(instruction: str, scene: Any, env: Any, obs: Any) -> Any:
     from policy.taskspec import parse
 
     return parse(instruction, scene)
 
 
 def _init_worker(packs_dir: str, reader: str | None) -> None:
-    global _catalog, _reader
+    global _catalog, _reader, _render
+    _render = bool(reader)
     _catalog = importlib.import_module("rc_engine.tasks").builtin_catalog()  # dev-only: pack/engine on PYTHONPATH
     importlib.import_module("rc_engine.packs").load_packs(packs_dir, _catalog)
     if reader:
@@ -84,8 +86,8 @@ def _run(job: tuple[str, int, str]) -> Row:
 
     task_id, seed, profile = job
     env = _catalog.make(task_id)
-    env.render = False
-    env.reset(seed=seed, options={"profile": profile} if profile != "public" else None)
+    env.render = _render
+    obs = env.reset(seed=seed, options={"profile": profile} if profile != "public" else None)
     kinds = {name: part.part.shape for name, part in env._parts.items()}  # noqa: SLF001 - no public part table
     goals = env.task.goals
     expected = [(g.part, g.seat, g.on, g.pose) for g in goals]
@@ -93,7 +95,7 @@ def _run(job: tuple[str, int, str]) -> Row:
               [goal_shape(kinds.get(g.part, "?"), g.seat, g.on, g.pose) for g in goals], bool(env.task.ordered),
               False, "error", [list(e) for e in expected], [])
     try:
-        spec = _reader(env.spec.instruction, scene_from_engine(env), env)
+        spec = _reader(env.spec.instruction, scene_from_engine(env), env, obs)
         got = [(p.part_track_id, p.seat, p.on, p.pose) for p in spec.placements]
         row.got, row.confidence = [list(g) for g in got], float(getattr(spec, "confidence", 0.0))
         row.verdict = judge(expected, got, row.ordered)
@@ -163,7 +165,7 @@ def main() -> int:
     ap.add_argument("--seeds", default="0-39")
     ap.add_argument("--profile", choices=("public", "eval"), default="public")
     ap.add_argument("--instructions", type=Path, default=None, help="JSON pools mounted as the eval profile's instructions")
-    ap.add_argument("--reader", default=None, help="module:callable(instruction, scene, env) -> TaskSpec (default: the parser)")
+    ap.add_argument("--reader", default=None, help="module:callable(instruction, scene, env, obs) -> TaskSpec (default: the parser)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--label", default="parser")

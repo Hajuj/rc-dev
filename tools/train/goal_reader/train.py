@@ -1,4 +1,4 @@
-"""Train and score the goal-image reader (`policy/learned/goal_net.py`) on goal-scene shards.
+"""Train and score the goal-image reader (`policy/learned/goal_net.py`) on goal-scene shards (goal + live pairs).
 
     python -m tools.train.goal_reader.train --data runs/<dir>/goal-data --out runs/<dir>/goal-reader-v1 --epochs 12
 
@@ -50,26 +50,35 @@ class GoalShards(Dataset):
         frames = []
         with path.open("rb") as handle:
             for view in VIEWS:
-                offset, length = label["views"][f"goal_{view}"]
-                handle.seek(offset)
-                bgr = cv2.imdecode(np.frombuffer(handle.read(length), np.uint8), cv2.IMREAD_COLOR)
-                if bgr.shape[:2] != IMAGE_SIZE:
-                    bgr = cv2.resize(bgr, (IMAGE_SIZE[1], IMAGE_SIZE[0]), interpolation=cv2.INTER_AREA)
-                frames.append(bgr[:, :, ::-1])
+                pair = []
+                for kind in ("goal", "live"):
+                    offset, length = label["views"][f"{kind}_{view}"]
+                    handle.seek(offset)
+                    bgr = cv2.imdecode(np.frombuffer(handle.read(length), np.uint8), cv2.IMREAD_COLOR)
+                    if bgr.shape[:2] != IMAGE_SIZE:
+                        bgr = cv2.resize(bgr, (IMAGE_SIZE[1], IMAGE_SIZE[0]), interpolation=cv2.INTER_AREA)
+                    pair.append(bgr[:, :, ::-1])
+                frames.append(np.concatenate(pair, axis=2))
         targets = {k: torch.tensor(v, dtype=torch.long) for k, v in encode(state_from_goals(label["goals"])).items()}
         return torch.from_numpy(np.ascontiguousarray(np.stack(frames))), targets
 
 
 def augment(images: torch.Tensor) -> torch.Tensor:
-    """Photometric + small geometric jitter on normalised (B, V, 3, H, W) images, per view.
-    Sim renders have no exposure change, noise or blur; the real cell and the eval profile do."""
+    """Photometric + small geometric jitter on normalised (B, V, 6, H, W) goal+live pairs, per view.
+    Sim renders have no exposure change, noise or blur, and goal and live are aligned to the pixel; a real goal
+    photo and a real first frame are not, so the pair also gets independent exposure, noise and a 0-2 px offset."""
     b, v = images.shape[:2]
     shape = (b, v, 1, 1, 1)
-    gain = torch.empty(shape, device=images.device).uniform_(0.7, 1.35)
-    bias = torch.empty(shape, device=images.device).uniform_(-0.35, 0.35)
-    tint = torch.empty((b, v, 3, 1, 1), device=images.device).uniform_(0.92, 1.08)
-    out = images * gain * tint + bias
-    out = out + torch.randn_like(out) * torch.empty(shape, device=images.device).uniform_(0.0, 0.08)
+    device = images.device
+    gain = torch.empty(shape, device=device).uniform_(0.7, 1.35)
+    bias = torch.empty(shape, device=device).uniform_(-0.35, 0.35)
+    tint = torch.empty((b, v, 3, 1, 1), device=device).uniform_(0.92, 1.08).repeat(1, 1, 2, 1, 1)
+    pair_gain = torch.empty((b, v, 2, 1, 1), device=device).uniform_(0.93, 1.07).repeat_interleave(3, dim=2)
+    out = images * gain * tint * pair_gain + bias
+    out = out + torch.randn_like(out) * torch.empty(shape, device=device).uniform_(0.0, 0.08)
+    if random.random() < 0.5:  # the live frame slightly off the goal frame
+        offset = torch.randint(-2, 3, (2,))
+        out[:, :, 3:] = torch.roll(out[:, :, 3:], shifts=(int(offset[0]), int(offset[1])), dims=(-2, -1))
     flat = out.flatten(0, 1)
     shift = torch.randint(-10, 11, (2,))
     flat = torch.roll(flat, shifts=(int(shift[0]), int(shift[1])), dims=(-2, -1))
@@ -164,7 +173,7 @@ def save(net: Any, out: Path, extra: dict) -> None:
     from policy.learned import goal_state
 
     save_file({k: v.detach().cpu().contiguous() for k, v in net.state_dict().items()}, str(out / WEIGHTS_NAME))
-    config = {"model": "goal_reader", "architecture": "resnet18-3view", "weights": WEIGHTS_NAME,
+    config = {"model": "goal_reader", "architecture": "resnet18-3view-goal+live", "weights": WEIGHTS_NAME,
               "views": list(VIEWS), "image_size": list(IMAGE_SIZE), "seats": list(goal_state.SEATS),
               "kit_ids": list(goal_state.KIT_IDS), "occupants": list(goal_state.OCCUPANTS), **extra}
     (out / "config.json").write_text(json.dumps(config, indent=1))

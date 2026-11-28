@@ -1,4 +1,4 @@
-"""Goal-image reader: the three goal views -> GoalState -> placements, as a second opinion on the instruction parser.
+"""Goal-image reader: goal + first live views -> GoalState -> placements, a second opinion on the instruction parser.
 
 The parser reads *what the sentence says*; the goal images show *what the scene must look like*. On unseen
 phrasings the parser sometimes moves a decoy or picks the wrong seat while fully confident, and a decoy in a seat
@@ -43,23 +43,26 @@ class GoalReader:
             print(f"[goal_reader] not loaded: {exc!r}", flush=True)
             return None
 
-    def read(self, goal_images: Mapping[str, Any]) -> GoalState | None:
-        """`goal_images`: view name -> (H, W, 3) uint8 RGB array for wrist, left and right. None on any problem."""
+    def read(self, goal_images: Mapping[str, Any], live_images: Mapping[str, Any]) -> GoalState | None:
+        """Both: view name -> (H, W, 3) uint8 RGB array for wrist, left and right; `live_images` from step 0, when
+        the arm is at HOME like in the goal views. None on any problem."""
         try:
             import numpy as np
             import torch
 
-            frames = []
+            pairs = []
             for view in VIEWS:
-                frame = np.asarray(goal_images[view])
-                if frame.ndim != 3 or frame.shape[2] != 3:
-                    return None
-                if frame.shape[:2] != IMAGE_SIZE:
-                    import cv2
+                pair = []
+                for frame in (np.asarray(goal_images[view]), np.asarray(live_images[view])):
+                    if frame.ndim != 3 or frame.shape[2] != 3:
+                        return None
+                    if frame.shape[:2] != IMAGE_SIZE:
+                        import cv2
 
-                    frame = cv2.resize(frame, (IMAGE_SIZE[1], IMAGE_SIZE[0]), interpolation=cv2.INTER_AREA)
-                frames.append(np.ascontiguousarray(frame))
-            batch = normalise(torch.from_numpy(np.stack(frames)).to(self.device)).unsqueeze(0)
+                        frame = cv2.resize(frame, (IMAGE_SIZE[1], IMAGE_SIZE[0]), interpolation=cv2.INTER_AREA)
+                    pair.append(frame)
+                pairs.append(np.concatenate(pair, axis=2))
+            batch = normalise(torch.from_numpy(np.ascontiguousarray(np.stack(pairs))).to(self.device)).unsqueeze(0)
             with torch.inference_mode():
                 outputs = {name: logits[0].float() for name, logits in self.net(batch).items()}
             return state_from_outputs(outputs)

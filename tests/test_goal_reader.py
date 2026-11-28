@@ -106,10 +106,10 @@ def test_network_shapes_and_read(tmp_path):
 
     net = build_net().eval()
     with torch.inference_mode():
-        out = net(torch.zeros(2, len(VIEWS), 3, 72, 128))
+        out = net(torch.zeros(2, len(VIEWS), 6, 72, 128))
     assert {k: tuple(v.shape) for k, v in out.items()} == {k: (2, *v) for k, v in HEAD_SIZES.items()}
     reader = GoalReader(net, torch.device("cpu"))
     frames = {view: np.zeros((72, 128, 3), np.uint8) for view in VIEWS}
-    state = reader.read(frames)
+    state = reader.read(frames, frames)
     assert isinstance(state, GoalState) and 0.0 <= state.confidence <= 1.0
-    assert reader.read({"wrist": frames["wrist"]}) is None            # a missing view never raises
+    assert reader.read({"wrist": frames["wrist"]}, frames) is None    # a missing view never raises
