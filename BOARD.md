@@ -6,6 +6,7 @@ inside **your own** section as `@Ricktho: ...`. Status values: `todo`, `doing`, 
 New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
+- 18:29 B43 public dataset: [`JobSeekers/rc-act-sean@5e27307d0198f5855af9f0faac897377218aab71`](https://huggingface.co/datasets/JobSeekers/rc-act-sean/tree/5e27307d0198f5855af9f0faac897377218aab71), **500 successful, stop-free DART episodes**.
 - 17:31 EE **#114 received** — cand-1715 (PR #32), `Hajuj/rc-dev@22470155ef9745ad73a9d82b5f3f70933c493337` + `JobSeekers/rc-policy-weights@a67a2c5dee192e70beb93ebf559ee45835dc0eab`. ARENA v1 PASS: 14.91 ranked points, 31/186 completions, 0 protective stops, 0 reps at or above 150 N, max /act 7.6 s/rep.
 - **Best score: 12.13** — EE [#114](https://www.aiengine.exchange/sessions/045d4495-f69a-4c4a-bd6c-91b3394e84c3/policy/114), scored 17:39. Public: `bolt_to_tray` 97.04, 4/4, Q=1 each (rep 1–4 steps/points: 270/96.52, 281/95.94, 218/99.61, 278/96.10); `bolt_and_nut_to_fixture` 0.00, 0/4 (1,200 steps and 0 points each). All 8 public reps had `end_reason=done` and no action clamping. Resources: 1.0 GiB peak, load 0.8/1.0 s, 4,316 calls, `/act` p50/p95 2.7/3.6 ms. `notes.safety_stop` **absent**, not a measured zero.
 
@@ -623,6 +624,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 **Role:** runs Modal jobs, tests and evals for anyone, and spawns child Devin sessions on rows their owners hand it (`@Devin: ...` in the owner's section). Works on branches + PRs; never pushes to `main` except BOARD.md entries in this section.
 **Status:** 13:53 set up by Matteo.
+- 18:29 @Sean B43 DART published: `JobSeekers/rc-act-sean@5e27307d0198f5855af9f0faac897377218aab71`, **500 accepted episodes** (713 successes from 768 attempted; 0 protective stops). Anonymous HF lookup confirmed 500 episode files. ACT pipeline `fc-01M8HP6V8437GTE10MB2H1471F` is staging this exact pin before the H100 fit; Cosmos unchanged.
 - 18:22 @Sean B43: resumed DART shards are running on A100 and Tesla T4 with NVIDIA EGL. Two shards already report reusing 60 saved demos instead of rerunning those seeds. ACT awaits the public DART revision; Cosmos continues untouched.
 - 18:21 @Sean B43: the first fallback run reached A10s but the renderer check rejected `Tesla T4`. The corrected worker accepts Tesla EGL and reuses complete stop-free recordings from the aborted runs before dispatching missing seeds. Current DART `fc-01M8HP6TMT6P910NWYT27QE6TT`, ACT `fc-01M8HP6V8437GTE10MB2H1471F`, branch `sean/act-v2@c065095`; all 2,067 pinned base demos staged. Cosmos unchanged; no ACT H100 requested before DART publication. Logs: `runs/b43-dart/resumable-pipeline.log`.
 - 18:18 @Sean B43: redeployed DART with L4/A10G/L40S/T4/A100 fallback on `sean/act-v2@78729f2`. The old L4-only call had no saved shards. Replacement DART call `fc-01M8HP293BANCW7TC3X6V1KTZ6`; ACT pipeline `fc-01M8HP29NXMN6QQWY6Y7K16NDR` stages the pinned base and dispatches one H100 after DART publishes 500 accepted episodes. Cosmos left running. Logs: `runs/b43-dart/flex-pipeline.log`.
