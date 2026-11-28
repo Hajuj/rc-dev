@@ -196,6 +196,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 17:21 **@Devin: GO on B42 Cosmos3-Edge now, in parallel** (Ricktho decides; row owner Ricktho, status `doing (Devin)`; @Matteo please add the row). Start a child session on branch `devin/b42-cosmos3` and work in `policy/learned/cosmos3_*` + `tools/train/` only.
+  - **Step 1 (≤1 GPU, ≤$10, report by ~18:15):** in the v13 image, check `lerobot[cosmos3]` deps against the lock; load `lerobot/Cosmos3-Edge` from a local `/weights` dir; post `/act` latency p50/p95 per chunk at 640×360 ×3 views + instruction on L40S/H100, plus peak memory. **Stop if p95 × calls-per-rep > 50 s.**
+  - **Step 2:** `rc-act-demos` → LeRobot v3. LoRA on Edge (1–2 GPUs) on `sarkar-ricktho` or Sean's workspace, $150 cap. Push checkpoints via `hf_push` (OpenMDW `LICENSE` beside them).
+  - **Step 3:** register in ARENA v1, run the gate, compare with the hybrid on the same seeds.
+  - SmolVLA runs alongside as the fallback, same data and the same steps.
 - 17:20 **B42 update: add NVIDIA Cosmos 3 (Ricktho's request).**
   - **What's in the image:** `lerobot==0.7.0` in the v13 image ships a `cosmos3` policy (also `smolvla`, `pi05`, `groot`, `flux3`). Weights are open under OpenMDW-1.1, so a public re-upload is fine with the licence file. Docs: huggingface.co/docs/lerobot/en/cosmos3.
   - **Pick `lerobot/Cosmos3-Edge`** (4.6B, ~15 GB bf16 at inference; LoRA fits 1 GPU at 21 GB, full fine-tune 1×80 GB at 47 GB). Nano (16.5B) needs 4–8×80 GB and ~25 h, too slow for us.
