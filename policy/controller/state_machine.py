@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from policy.common.config import MAX_CHUNK, TABLE_Z_M
+from policy.common.config import HOME_Q, MAX_CHUNK, TABLE_Z_M
 from policy.common.kit import FIXTURE_TOP_Z, SEATS, PartKind, SeatKind
 from policy.common.types import StartState
 
@@ -23,9 +23,9 @@ from policy.config import DEFAULT_PARAMS, ControllerParams
 from policy.controller.grasp import (
     GraspCandidate, classify_nut, grasp_candidate, nut_grasp, pocket_release, quat_to_matrix, tcp_rotation,
     topple_push, tray_release)
-from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move
+from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.kinematics import Kinematics, Pose
-from policy.safety import joint_delta
+from policy.safety import FLANGE_SPEED_PLAN_MPS, joint_delta
 
 OPEN, CLOSED = 1.0, 0.0
 
@@ -69,6 +69,7 @@ class Controller:
         self.params = params
         self.state = ControllerState()
         self._queue: deque[tuple[np.ndarray, float]] = deque()
+        self._plan_start = np.array(HOME_Q, dtype=float)
 
     def reset(self) -> None:
         self.state = ControllerState()
@@ -82,6 +83,7 @@ class Controller:
              observed_gripper: float | None = None) -> list[dict[str, Any]]:
         """Return 1-16 joint_delta actions (within the action boundary)."""
         target = np.asarray(target_q, float)
+        self._plan_start = target
         guard = 0
         while not self._queue and guard < len(Phase) + 2:
             guard += 1
@@ -284,4 +286,7 @@ class Controller:
         st.phase = Phase.PREGRASP
 
     def _push(self, path: list[np.ndarray], grip: float) -> None:
-        self._queue.extend((np.asarray(q, float), grip) for q in path)
+        """Queue a path, subdivided so the flange never exceeds the planning speed (safety box)."""
+        start = self._queue[-1][0] if self._queue else self._plan_start
+        safe = limit_flange_speed(self.kin, start, list(path), FLANGE_SPEED_PLAN_MPS)
+        self._queue.extend((np.asarray(q, float), grip) for q in safe)

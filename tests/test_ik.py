@@ -12,7 +12,8 @@ pytest.importorskip("mujoco")
 from policy.common.config import ELBOW_INDEX, ELBOW_LIMIT_RAD, HOME_Q, TABLE_Z_M  # noqa: E402
 from policy.common.kit import FIXTURE_TOP_Z, SEATS, TRAY_FLOOR_Z, TRAY_INNER_X, TRAY_INNER_Y  # noqa: E402
 from policy.kinematics import (  # noqa: E402
-    CLEARANCE_MARGIN_M, Kinematics, Pose, down_rotation, nearest_equivalent)
+    CLEARANCE_MARGIN_M, Kinematics, Pose, down_rotation, joints_in_safety_ranges, nearest_equivalent)
+from policy.safety import SAFETY_BOX_MARGIN_M  # noqa: E402
 
 # Fixture nominal pose in the base frame (pack engine/rc_engine/assets/cell/cell.json `fixture.nominal`)
 # and the public variation (assets/variation/public.json `fixture_pose`).
@@ -64,9 +65,11 @@ def test_clearance_checks_every_arm_primitive(kin: Kinematics) -> None:
 
 
 def test_nearest_equivalent_wraps_toward_reference() -> None:
-    q = np.array([3.0, 0.0, 0.0, 0.0, 0.0, -3.0])
-    ref = np.array([3.0 - 2 * math.pi, 0.0, 0.0, 0.0, 0.0, -3.0 + 2 * math.pi])
+    q = np.array([0.0, 0.0, 0.0, 3.0, 0.0, -3.0])
+    ref = np.array([0.0, 0.0, 0.0, 3.0 - 2 * math.pi, 0.0, -3.0 + 2 * math.pi])
     np.testing.assert_allclose(nearest_equivalent(q, ref), ref)
+    # J1 (HOME ± 90°) never wraps: no 2π equivalent lies inside its safety range.
+    assert nearest_equivalent(np.array([3.0, 0, 0, 0, 0, 0]), np.array([3.0 - 2 * math.pi, 0, 0, 0, 0, 0]))[0] == 3.0
 
 
 def test_ik_round_trip_under_1mm(kin: Kinematics) -> None:
@@ -75,7 +78,8 @@ def test_ik_round_trip_under_1mm(kin: Kinematics) -> None:
     checked, failures = 0, []
     while checked < 100:
         q = np.array(HOME_Q) + rng.uniform(-1.0, 1.0, 6)
-        if abs(q[ELBOW_INDEX]) > ELBOW_LIMIT_RAD - 0.05 or kin.table_clearance(q)[0] < CLEARANCE_MARGIN_M + 0.02:
+        if (abs(q[ELBOW_INDEX]) > ELBOW_LIMIT_RAD - 0.05 or kin.table_clearance(q)[0] < CLEARANCE_MARGIN_M + 0.02
+                or not joints_in_safety_ranges(q) or kin.safety_box_margin(q) < SAFETY_BOX_MARGIN_M + 0.02):
             continue
         checked += 1
         target = kin.tcp(q)
