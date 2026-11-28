@@ -88,6 +88,8 @@ def normalise(text: str) -> str:
     t = re.sub(r"\bm\s*(\d+)\s*(?:x|by)\s*(\d+)\b", r"m\1x\2", t)
     t = re.sub(r"\bm\s+(\d+)\b", r"m\1", t)
     t = re.sub(r"(\d+(?:\.\d+)?)\s*-?\s*(?:mm|millimet(?:re|er)s?)\b", r"\1mm", t)
+    t = re.sub(r"\bwith (?:a |the )?(greater|larger|shorter|smaller|lesser) distance\b",
+               lambda m: "farther" if m[1] in C.MAX_WORDS else "nearer", t)
     t = _POSSESSIVE_SEAT.sub(lambda m: f"{_POSS}{m.group(1)} its ", t)
     t = re.sub(r"\b(\w+)'s\b", r"\1", t)
     t = t.replace("'", "")
@@ -145,6 +147,8 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             ordered = True
             if tok in ("after", "until") and current:
                 swaps.append(len(clauses))         # "A after B" / "don't A until B": B runs first
+                if tok == "until" and current[0] == "dont" and len(current) > 1:
+                    current = current[1:]
             if tok == "before" and not current and not clauses:
                 swaps.append(0)                    # "Before A, B": B runs first
             close()
@@ -183,8 +187,14 @@ def _is_negative(clause: list[str]) -> bool:
         return True
     if any(t in C.NEGATION_WORDS for t in clause):
         return True
-    return bool(clause) and clause[0] in C.LEAVE_VERBS and not any(
-        t in C.TRAY_WORDS or t in C.HOLE_WORDS or t in C.POCKET_WORDS for t in clause)
+    if not clause or clause[0] not in C.LEAVE_VERBS:
+        return False
+    if clause[-3:] in (["where", "it", "is"], ["where", "they", "are"]):
+        return True
+    rest, _, _ = _strip_position(clause)
+    _, standing = _strip_standing(rest)
+    return not (clause[0] == "leave" and standing) and not any(
+        t in C.TRAY_WORDS or t in C.HOLE_WORDS or t in C.POCKET_WORDS for t in rest)
 
 
 def _kind_in(clause: list[str]) -> str | None:
@@ -197,8 +207,10 @@ def _complete_ellipsis(clauses: list[list[str]]) -> list[list[str]]:
     out = [list(c) for c in clauses]
     for i, clause in enumerate(out):
         dangling = [j for j, t in enumerate(clause)
-                    if _is_size_word(t) and not any(_noun(n) for n in clause[j + 1:j + 3])]
-        if _mentions_part(clause) or not dangling:
+                    if (_is_size_word(t) or (t in C.OTHER_WORDS and j == len(clause) - 1
+                                             and j > 0 and clause[j - 1] == "the"))
+                    and not any(_noun(n) for n in clause[j + 1:j + 3])]
+        if _mentions_part([t for t in clause if t not in C.PRONOUNS]) or not dangling:
             continue
         noun = next((k for c in out[i + 1:] if (k := _kind_in(c))), None) or \
             next((k for c in reversed(out[:i]) if (k := _kind_in(c))), None)
@@ -260,12 +272,19 @@ def _strip_position(clause: list[str]) -> tuple[list[str], str, bool]:
         if not (near or far):
             continue
         j = i + 1
+        head = []
+        if j + 1 < len(clause) and clause[j] in C.KIND_WORDS and clause[j + 1] in ("to", "from"):
+            head = [clause[j]]
+            j += 1
         while j < len(clause) and clause[j] in ("to", "from", "the", "of", "a"):
             j += 1
         if j < len(clause) and clause[j] in C.REFERENCE_WORDS:
             if tok == "next" and (i + 1 >= len(clause) or clause[i + 1] != "to"):
                 continue
-            return clause[:i] + clause[j + 1:], C.REFERENCE_WORDS[clause[j]], far
+            end = j + 1
+            if clause[end:end + 3] == ["point", "of", "view"]:
+                end += 3
+            return clause[:i] + head + clause[end:], C.REFERENCE_WORDS[clause[j]], far
     return clause, "", False
 
 
@@ -289,7 +308,19 @@ def _mentions(clause: list[str]) -> list[_Mention]:
     out: list[_Mention] = []
     pending = _Mods()
     relative = False
+    features = C.HEX_WORDS | {"width", "length", "diameter", "thickness", "height"}
+    skip_through = -1
     for i, tok in enumerate(clause):
+        if i <= skip_through or (tok == "one" and clause[i + 1:i + 3] == ["for", "each"]):
+            continue
+        if tok == "with" and out and out[-1].noun in C.KIND_WORDS:
+            j = i + 1
+            if j < len(clause) and clause[j] in ("the", "a", "an"):
+                j += 1
+            if j + 1 < len(clause) and clause[j + 1] in features and _is_size_word(clause[j]):
+                out[-1].mods.take(clause[j])
+                skip_through = j + 1
+                continue
         is_seat = (tok in C.TRAY_WORDS or tok in C.HOLE_WORDS or tok in C.POCKET_WORDS
                    or tok in C.GENERIC_SEAT_WORDS or (tok == "seat" and i > 0))
         is_part = tok in C.KIND_WORDS or tok in C.GENERIC_PART_WORDS or tok in C.PRONOUNS
@@ -361,13 +392,15 @@ def _on_marker_before(clause: list[str], index: int) -> str:
 
 def _parse_clause(clause: list[str]) -> Step | None:
     possessor = next((C.KIND_WORDS.get(t[len(_POSS):]) for t in clause if t.startswith(_POSS)), None)
+    bare = clause[1:] if clause[:1] == ["the"] else clause
+    fronted_possessive = bool(bare and bare[0].startswith(_POSS))
     clause = [t for t in clause if not t.startswith("_")]
     clause, near, far = _strip_position(clause)
     clause, standing = _strip_standing(clause)
     mentions = _mentions(clause)
     parts = [m for m in mentions if _is_part_mention(m)]
     seats = [m for m in mentions if not _is_part_mention(m)]
-    if not parts:
+    if not parts or (fronted_possessive and all(m.noun in C.PRONOUNS for m in parts)):
         if possessor is None:
             return None
         parts = [_Mention({PartKind.BOLT: "bolt", PartKind.NUT: "nut", PartKind.WASHER: "washer"}[possessor], -1, _Mods())]
@@ -376,6 +409,11 @@ def _parse_clause(clause: list[str]) -> Step | None:
     named = [m for m in parts if m.noun not in C.PRONOUNS] or parts
     unmarked = [m for m in named if m.index < 0 or not _on_marker_before(clause, m.index)]
     subject = unmarked[0] if unmarked else named[0]
+    verb = clause[0] if clause else ""
+    encircling = verb in {"collar", "encircle", "surround"} or verb in C.ON_MARKERS_WASHER_ON
+    if encircling:
+        subject = next((m for m in named if C.KIND_WORDS.get(m.noun) is PartKind.WASHER
+                        and _on_marker_before(clause, m.index) == "with"), subject)
     others = [m for m in parts if m is not subject]
     on_ref: PartRef | None = None
     subject_kind = C.KIND_WORDS.get(subject.noun)
@@ -384,7 +422,7 @@ def _parse_clause(clause: list[str]) -> Step | None:
         kind = C.KIND_WORDS.get(m.noun)
         washer_under_bolt = subject_kind is PartKind.BOLT and kind is PartKind.WASHER
         washer_onto_bolt = subject_kind is PartKind.WASHER and kind is PartKind.BOLT
-        if marker and (washer_under_bolt or washer_onto_bolt):
+        if (marker and (washer_under_bolt or washer_onto_bolt)) or (encircling and washer_onto_bolt):
             on_ref = _part_ref(m, "", False)
             break
         if marker and m.noun in C.PRONOUNS and subject_kind is PartKind.WASHER:
@@ -406,7 +444,6 @@ def _parse_clause(clause: list[str]) -> Step | None:
         pose = POSE_STANDING                     # standing is a tray pose; "stand it in its hole" is an insert
         if not seat.kind and not seat.match:
             seat = SeatRef(kind=SEAT_TRAY)
-    verb = clause[0] if clause else ""
     if not seat.kind and on_ref is None and verb.startswith(_SEATING_VERBS):
         seat = SeatRef(kind="", match=True)
     if not seat.kind and subject_kind is PartKind.BOLT and on_ref is not None:
@@ -454,8 +491,14 @@ def _merge_fragments(clauses: list[list[str]]) -> list[list[str]]:
     any other one ("..., standing on its head") the previous clause."""
     merged: list[list[str]] = []
     lead: list[str] = []
-    for clause in clauses:
-        if _mentions_part(clause):
+    for i, clause in enumerate(clauses):
+        if (clause[0] in C.ON_MARKERS_WASHER_ON | {"with"} and
+                i + 1 < len(clauses) and _kind_in(clause) in ("bolt", "screw") and
+                not any(C.KIND_WORDS.get(t) is PartKind.WASHER for t in clause) and
+                any(C.KIND_WORDS.get(t) is PartKind.WASHER for t in clauses[i + 1]) and
+                (clause[0] != "with" or _strip_standing(clause)[1])):
+            lead = lead + clause
+        elif _mentions_part(clause):
             merged.append(lead + clause)
             lead = []
         elif not merged:
