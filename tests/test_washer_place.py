@@ -163,3 +163,12 @@ def test_washer_on_the_block_and_far_from_it_keep_their_grasp(kin: Kinematics) -
     x, y, z = fixture_point(FIXTURE, 50.0, 40.0, FIXTURE_TOP_Z + 2.5)   # lying on the top face, off its bore
     on_block = PartEstimate("washer", "washer_m33", (float(x), float(y), float(z)), (1.0, 0.0, 0.0, 0.0))
     assert _pregrasp_heading(kin, on_block) is not None
+
+
+def test_shipped_washer_parameters_keep_the_measured_recipe() -> None:
+    """Slow closure, carry faster than the set-down, release a few millimetres above the face (runs/2110-washer)."""
+    p = DEFAULT_PARAMS
+    assert p.washer_close_steps >= 6 and p.washer_preclose_margin_m >= 0.004
+    assert p.washer_carry_speed_mps > p.washer_cart_speed_mps
+    assert 0.002 <= p.washer_bore_clearance_m <= 0.004
+    assert p.washer_release_steps > 0
