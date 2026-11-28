@@ -742,3 +742,54 @@ def test_refuses_when_local_head_trails_origin_main(tmp_path: Path, mock_ee: Moc
     assert "does not match target commit" in str(exc_info.value)
     assert len(mock_ee.requests) == 0
 
+
+def test_live_commit_results_keeps_checkout_clean(tmp_path: Path, mock_ee: MockEngineExchange) -> None:
+    import subprocess
+
+    remote_repo = tmp_path / "remote.git"
+    local_repo = tmp_path / "local"
+    subprocess.run(["git", "init", "--bare", str(remote_repo)], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-b", "main", str(local_repo)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "remote", "add", "origin", str(remote_repo)], check=True)
+    board, results = _make_workspace(local_repo)
+    subprocess.run(["git", "-C", str(local_repo), "add", "BOARD.md", "docs/results.md"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+    mock_ee.submissions_list = []
+    mock_ee.post_responses = [(201, {"id": 201, "state": "scored"})]
+    mock_ee.get_sub_responses["201"] = [(200, _scored_submission(201))]
+
+    outcome = mod.run_auto_submit(
+        live=True,
+        commit_results=True,
+        repo_root=local_repo,
+        board_path=board,
+        results_path=results,
+        env={"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": TEST_COOKIE},
+        poll_interval_s=0.0,
+        fetch_git=True,
+        pytest_runner=_pass_pytest,
+        prepare_runner=_pass_prepare,
+        sleep_fn=lambda _s: None,
+        log_fn=lambda _m: None,
+    )
+    assert outcome.action == "submitted"
+    # Working tree must be completely clean and pushed to origin/main.
+    status_out = subprocess.run(
+        ["git", "-C", str(local_repo), "status", "--porcelain"],
+        check=True,
+        text=True,
+        capture_output=True,
+    ).stdout.strip()
+    assert status_out == ""
+    head_sha = subprocess.run(
+        ["git", "-C", str(local_repo), "rev-parse", "HEAD"], check=True, text=True, capture_output=True
+    ).stdout.strip()
+    remote_sha = subprocess.run(
+        ["git", "-C", str(local_repo), "rev-parse", "origin/main"], check=True, text=True, capture_output=True
+    ).stdout.strip()
+    assert head_sha == remote_sha
+

@@ -56,10 +56,10 @@ Store `EE_BASE_URL` and `EE_SESSION_COOKIE` in a user-only file outside the repo
 
 ```cron
 CRON_TZ=Europe/London
-45 * * * * umask 077 && . "$HOME/.config/rc-dev/ee.env" && cd /path/to/rc-dev && git pull --rebase --autostash origin main && python3 tools/submit/auto_submit.py --dry-run >> "$HOME/.config/rc-dev/auto-submit.log" 2>&1
+45 * * * * umask 077 && . "$HOME/.config/rc-dev/ee.env" && cd /path/to/rc-dev && git pull --ff-only origin main && python3 tools/submit/auto_submit.py --dry-run >> "$HOME/.config/rc-dev/auto-submit.log" 2>&1
 ```
 
-Once organisers approve scripted submissions, swap `--dry-run` for `--live` (and optionally push the `docs/results.md` + `BOARD.md` update after verifying).
+Once organisers approve scripted submissions, swap `--dry-run` for `--live --commit-results` so each completed run commits and pushes `BOARD.md` + `docs/results.md` and leaves a clean checkout for the next hour's `prepare_submission.py` gate.
 
 ### Option B: Devin Scheduled Automation
 

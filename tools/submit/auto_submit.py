@@ -297,9 +297,13 @@ def repo_slug_from_url(repo_url: str) -> str:
     return path or repo_url
 
 
+def _git_bin() -> str:
+    return "/usr/bin/git" if Path("/usr/bin/git").is_file() else "git"
+
+
 def _git(repo_root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", *args],
+        [_git_bin(), *args],
         cwd=repo_root,
         check=check,
         text=True,
@@ -986,11 +990,34 @@ def update_board_last_submission(board_path: Path, line: str) -> None:
     board_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def commit_and_push_results(
+    repo_root: Path,
+    board_file: Path,
+    results_file: Path,
+    submission_id: str,
+    person: str | None = None,
+    push: bool = True,
+) -> None:
+    """Commit only BOARD.md + docs/results.md and push so the checkout stays clean for the next run."""
+    who = person or os.environ.get("RC_PERSON") or "Submit"
+    rel_paths = [
+        str(p.resolve().relative_to(repo_root.resolve()))
+        for p in (board_file, results_file)
+    ]
+    _git(repo_root, "add", "--", *rel_paths)
+    _git(repo_root, "commit", "-m", f"[{who}] submit: record submission #{submission_id}", "--", *rel_paths)
+    if push:
+        if _git(repo_root, "push", "origin", "HEAD:main", check=False).returncode != 0:
+            _git(repo_root, "pull", "--rebase", "--autostash", "origin", "main")
+            _git(repo_root, "push", "origin", "HEAD:main")
+
+
 # ----------------------------------------------------------- Orchestration
 
 def run_auto_submit(
     *,
     live: bool = False,
+    commit_results: bool = False,
     repo_root: Path = REPO_ROOT,
     board_path: Path | None = None,
     results_path: Path | None = None,
@@ -1153,6 +1180,11 @@ def run_auto_submit(
     update_board_last_submission(board_file, board_line)
     log_fn(format_status_report(final_sub, rank_info=rank_info))
     log_fn(f"Recorded row in {results_file} and updated {board_file} Pinned.")
+    if commit_results:
+        commit_and_push_results(repo_root, board_file, results_file, submission_id=sub_id)
+        log_fn("Committed and pushed BOARD.md + docs/results.md so the checkout stays clean.")
+    else:
+        log_fn("Note: commit/push BOARD.md and docs/results.md before the next hourly run (or pass --commit-results).")
 
     return RunOutcome(
         action="submitted",
@@ -1210,6 +1242,11 @@ def _add_submit_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--max-retries", type=int, default=DEFAULT_MAX_RETRIES, help="Retries on 503 retryable.")
     parser.add_argument("--retry-backoff", type=float, default=DEFAULT_RETRY_BACKOFF_S, help="Initial 503 backoff s.")
     parser.add_argument("--no-fetch", action="store_true", help="Skip `git fetch origin` before reading origin/main.")
+    parser.add_argument(
+        "--commit-results",
+        action="store_true",
+        help="With --live, commit and push BOARD.md + docs/results.md so the next hourly run sees a clean tree.",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1245,6 +1282,7 @@ def main(argv: list[str] | None = None) -> int:
 
         run_auto_submit(
             live=bool(args.live),
+            commit_results=bool(args.commit_results),
             repo_url_override=args.repo_url,
             commit_override=args.commit,
             model_repo_override=args.model,
