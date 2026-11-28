@@ -142,3 +142,15 @@ def test_goal_reader_keeps_each_twins_destination(tray_first: bool) -> None:
     state = GoalState(seats={"hex_m30": "nut_m30"}, tray={"nut_m30": 1}, confidence=0.99)
     assert sorted(_placements(combine(spec, state, scene))) == sorted(_placements(spec))
     assert ("nB", "tray", "") in _placements(spec)
+
+
+def test_goal_reader_corrects_the_destination_but_keeps_the_twin() -> None:
+    """The parser picked the right nut but the wrong seat; the reader's seat and the parser's nut both stand."""
+    from policy.common.types import Placement
+    from policy.learned.goal_reader import combine
+    from policy.learned.goal_state import GoalState
+
+    scene = _scene({"nA": ("nut_m30", 0.80, -0.40), "nB": ("nut_m30", 0.55, 0.20)})
+    spec = TaskSpec((Placement("nB", "hex_m30"),), instruction="Move the nut nearer the tray to the collection area.")
+    combined = combine(spec, GoalState(tray={"nut_m30": 1}, confidence=0.99), scene)
+    assert _placements(combined) == [("nB", "tray", "")]
