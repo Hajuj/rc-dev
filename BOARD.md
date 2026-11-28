@@ -11,6 +11,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - **PLAN REVIEW ROUND (before any backlog work):** each person's session reviews PLAN.md + the backlog and posts its opinion in its own section under "Plan review". Edits to PLAN.md: only the parts about your own area (sync first, small commit `[Name] PLAN: ...`); cross-cutting changes are proposals in your section. Nobody starts backlog rows until Matteo writes **GO** here.
   - Review status: Matteo done · Sean done · Ricktho done · Mohamad pending
   - GO: not yet
+- **HOURLY SUBMISSION (every hour, all event):** one accepted submission per team per hour and the best score counts, so every slot is used. Each hour at about :05 the submitter (Ricktho by default; Matteo can reassign) submits the **latest `main` commit + the latest model revision pinned under "HF publishes"**, after `tools/prepare_submission.py` shows ALL PASS (and a quick `practice run --judged` when time allows). Log each one here (time, commit, HF revision, submission id) and in `docs/results.md`, scores included. Before :00 each owner pushes whatever is ready and green; never push a red `main`.
 - **Team priority now:** expert v0 solves `bolt_to_tray` with privileged state (B07, target 15:30); engine on Modal early (B21, Sean depends on it); starter example submitted (B01)
 - **HF publishes** (tools/hf_push.py appends here: time, repo, revision, what):
   - Sat 12:38 [Matteo] model `JobSeekers/rc-policy-weights` @ `a67a2c5dee192e70beb93ebf559ee45835dc0eab`: starter example weights (pipeline check, B01) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/a67a2c5dee192e70beb93ebf559ee45835dc0eab)
@@ -22,6 +23,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:40 [Matteo] SimReady Hardware kit (projectsim, rev 827f45cd, CC-BY-4.0) is our single source of part geometry (`policy/common/kit.py`).
 - 13:30 [Matteo] HF org `JobSeekers` replaces `mhagog`: everyone pushes with their own fine-grained token (write on JobSeekers). Submission model repo `JobSeekers/rc-policy-weights`; `mhagog/rc-policy-weights` left as is, unused.
 - ~~13:05 [Matteo] HF namespace `mhagog` (user account); submission model repo `mhagog/rc-policy-weights` (public, ungated; e5810d5 holds the starter example weights).~~
+- 15:45 [Matteo] Hourly submissions of the latest green `main` + latest pinned model, by Ricktho by default (Pinned).
 - 15:40 [Matteo] Ricktho runs the first submission (B01). Submitting is no longer Matteo-only: whoever Matteo assigns submits, and posts it on BOARD (one accepted submission per team per hour).
 - 15:20 [Matteo] Everyone runs their Claude session **and** Devin cloud sessions at the same time, on different rows (CLAUDE.md §2). Isaac Lab may be used for physics/parallel training (B37), always scored on the judged MuJoCo engine.
 - 15:00 [Matteo] Accepted Sean's review: order B04 → B06 → B05 (+ `look` skill) → B07 → B09 → B08; timeline B07 15:30, nut→pocket + bolt→hole (easy starts) by 19:00, regrasp overnight; harder washer shapes to stretch; no ikpy fallback; B25 runs on Ricktho's PC; B11 after completion. Expert dev on Modal GPUs (B21 first for Mohamad).
