@@ -1,7 +1,14 @@
 import numpy as np
 import pytest
 
-from tools.train.flux.modal_bench import CAMERAS, RGB_SHAPE, droid_observation
+from tools.train.flux.modal_bench import (
+    CAMERAS,
+    RGB_SHAPE,
+    decode_jpegs,
+    droid_observation,
+    encode_jpegs,
+    estimate_act_seconds,
+)
 
 
 @pytest.fixture
@@ -27,3 +34,24 @@ def test_droid_observation_rejects_non_model_frame_shape(sample):
     sample["observation.images.wrist"] = np.zeros((360, 640, 3), dtype=np.float32)
     with pytest.raises(ValueError, match="wrist"):
         droid_observation(sample)
+
+
+def test_jpeg_round_trip_preserves_three_rgb_inputs(sample):
+    batch = droid_observation(sample)
+    decoded = decode_jpegs(encode_jpegs(batch))
+    assert set(decoded) == {f"images.{view}" for view in CAMERAS}
+    for key, image in decoded.items():
+        assert image.shape == (1, *RGB_SHAPE)
+        np.testing.assert_allclose(image, batch[key], atol=1 / 255)
+
+
+def test_act_estimate_distinguishes_open_loop_and_legal_chunks():
+    latency = {"p50_ms": 750.0, "p95_ms": 1000.0}
+    stats = estimate_act_seconds({16: latency, 32: latency}, {"p50_ms": 5.0, "p95_ms": 10.0})
+    assert stats[16]["calls_per_rep"] == 75
+    assert stats[16]["runner_chunk_legal"]
+    assert stats[16]["p95_s"] == pytest.approx(75.75)
+    assert stats[16]["p95_within_pack_budget"] and not stats[16]["p95_within_team_target"]
+    assert stats[32]["calls_per_rep"] == 38
+    assert not stats[32]["runner_chunk_legal"]
+    assert stats[32]["p50_s"] == pytest.approx(28.69)

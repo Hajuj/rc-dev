@@ -9,11 +9,13 @@ modal run tools/train/flux/modal_bench.py::dataset_main --episode 0 --frames 4
 ```
 
 Once the account behind the Modal `huggingface` secret is authorized for the [official DROID
-repo](https://huggingface.co/black-forest-labs/flux-3-action-droid), run:
+repo](https://huggingface.co/black-forest-labs/flux-3-action-droid) and the [headless base
+repo](https://huggingface.co/black-forest-labs/flux-3-action-base), run:
 
 ```bash
-modal run tools/train/flux/modal_bench.py::main --gpu L40S --variant both
-# If testing the Hopper alternative instead: --gpu H100
+modal run tools/train/flux/modal_bench.py::stage_main
+modal run tools/train/flux/modal_bench.py::main --gpu RTX-PRO-6000 --variant all
+# Other supported Modal SKUs: L40S, B200, H100
 ```
 
 Both packages come from the pinned official repo, BF16 at the root and FP8r at `variants/fp8r/`.
@@ -25,23 +27,28 @@ dataset shards are cached only on the Modal volume; no weights are re-uploaded. 
 referenced encoders must be accessible through the official sources. Neither the native loader with
 v13's package versions nor FP8r on L40S has been verified by this CPU check.
 
-Allow approximately $6.30 for one two-variant run using a conservative planning rate of $0.0015/s
-for the GPU, $0.0000131/core/s and $0.00000222/GiB/s. Each variant is capped at 30 minutes at 8
-CPUs / 64 GiB; the estimate excludes image build, storage and transfer. Run one GPU type first;
-check current rates and remaining budget before a second run. **No training spend until Mohamad
+CPU staging downloads each variant and the shared encoders into the private volume before
+allocating GPUs. Each GPU variant has a fresh, single-use container and is capped at 20 minutes
+at 8 CPUs / 64 GiB. At Modal's November 28 rates, all three variants on L40S, RTX PRO 6000
+and B200 plus CPU staging cost at most $14.03 at the compute timeouts, excluding startup,
+image build and storage. Check current rates before launching; use `--offload-text` to
+measure a separate diagnostic with the text encoder offloaded to CPU. **No training spend until Mohamad
 has accepted the HF terms and obtained a licence answer.** This benchmark is not evidence of
 redistribution rights or of suitability for submission.
 
-The report separates cache-dependent model load from warmup and measures both a 16-target
+The report separates staging, first load from the volume, warm reload from those same local paths,
+and first inference warmup. It measures both a 16-target
 return and a 32-target return. Both run full native 32-target inference; the 16-target case
 slices the output rather than shortening the checkpoint horizon (the native FP8r backend
 requires 32). It times host-to-device input, native prediction and a synchronized copy of
-the selected targets to the host; varied decoded frames are
-preloaded and task text can be cached after warmup. This is model latency, not end-to-end
-`/act` latency (no JPEG decode, 20 Hz resampling, safety checks or HTTP). Record actual GPU,
-VRAM allocation and sampled GPU use, CPU RSS and sampled combined memory; the sample is not
-the judge's memory watchdog. L40S and H100 are proxies, not the RTX PRO 6000. Treat a warm
-p95 above about 1 s per 16 returned targets as a no-go for this serving cadence.
+the selected targets to the host; varied decoded frames are preloaded and task text can be cached
+after warmup. Measure base64/JPEG decode and RGB resize separately on three re-encoded demo views.
+Project `/act` time over 38 hypothetical open-loop 32-target calls or 75 legal 16-action chunks,
+excluding HTTP, safety logic and rate conversion. The practice pack budgets 90 s of cumulative
+`/act`; compare against the team's 60 s target too. The pack does not state a combined memory
+limit; pass the dashboard's limit with `--memory-limit-gib` when known. Sampled process RSS plus
+GPU use is not the judge's memory watchdog. The headless BF16 base times the video/text encoders
+and one video-only DiT step, not robot actions or a complete denoising loop.
 
 ## Observation and action adapter
 
@@ -75,6 +82,15 @@ p95 above about 1 s per 16 returned targets as a no-go for this serving cadence.
   applied increments through episode tracking. Reject non-finite or implausible plans and
   hold/fall back to the scripted controller. Compare target tracking with engine snapshots
   and validate collision clearance before real-arm trials.
+- For Sean's controller: check each proposed chunk against the always-on SafetyBox
+  (`pack/contestants/SAFETY.md`, practice pack `a4979fcf`). Keep the shoulder-through-tool0
+  joint origins (not the gripper) in the base-frame box: x ∈ [−0.50, 0.95] m,
+  y ∈ [−0.60, 0.45] m, z ≥ −0.20 m. Keep J1 within HOME ±90° and J3 within
+  [−160°, −30°]. Cap flange (tool0) linear speed below 0.6 m/s with margin;
+  the runner's 1.5 m/s cap is not sufficient. A breach ends the repetition
+  unsuccessfully rather than scaling the move. Check the path, not just its endpoint,
+  before executing FLUX deltas. The latency benchmark does not execute actions, so
+  protective-stop counts are not applicable.
 - **Pending gated config:** verify the actual packages' camera keys, widths, normalization,
   gripper flip settings, action parameterization, time horizon, sampler and encoder revisions.
   Derive training windows, loss masks and statistics from those settings, not guessed config
