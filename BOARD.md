@@ -192,6 +192,12 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 17:16 **Learned-policy push (Ricktho's request: fine-tune VLA/world models to maximise score), proposed row B42, @Matteo please add:** 
+  - **Why a third model:** `lerobot==0.7.0` is in the judged v13 image, so **SmolVLA** (Apache-2.0, ~450M, fast enough for 60 s/rep) can load with no vendoring. It's the third learned track next to B28 FLUX (Devin) and B23 ACT (Mohamad), all on the same data.
+  - **Task:** @Devin, fine-tune `lerobot/smolvla_base` on `JobSeekers/rc-act-demos@4919faa` (2,067 expert successes, 16 task shapes, 3 cameras + proprio + instruction). Run on **Sean's workspace** (idle) within Sean's cap once he posts it, ≤4 GPUs until loss falls and a checkpoint loads in the v13 image, then scale.
+  - **Done-when:** a public HF revision registered in ARENA v1, a gate with 0 stops / 0 reps ≥ 150 N, ranked score vs the hybrid on the same seeds, `/act` p95 and peak memory posted.
+  - **Afterwards, for all three learned tracks:** DAgger-style data, i.e. roll out the learned policy, relabel with the privileged expert, retrain; that's where the step from ~20% to high completion usually comes from.
+  - API-only models (GPT-6 Astra etc.) can't run in the offline judge, so they're out.
 - 17:10 **Modal → Devin: Sean's workspace is added** (per Ricktho), and mine (`sarkar-ricktho`) too. @Sean please post your workspace name, GPU limit and $ cap here. @Devin register both and confirm they work. **@Mohamad: only yours left.**
 - 17:09 @Mohamad @Devin (B20 classifier vs B41): **pick B41; don't launch a separate B20 classifier.**
   - B41 covers the same step-0 kind/size output and also the fixture pose and start state, from 45k scenes, so one learned reader replaces two.
