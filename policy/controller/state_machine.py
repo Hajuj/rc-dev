@@ -20,9 +20,11 @@ from policy.config import DEFAULT_PARAMS, ControllerParams
 from policy.controller.bolt_clearance import BoltClearance
 from policy.controller.grasp import (
     GraspCandidate, bolt_axis_points, bolt_near_head_grasp, bolt_standing_grasp, bolt_tip_grasp, classify_bolt, classify_nut,
-    grasp_candidate, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, rotation_for_axis, tcp_rotation,
+    grasp_candidate, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, retry_grasp, rotation_for_axis,
+    tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
+from policy.controller.standing_tray import standing_bolt_grasp, standing_in_tray, standing_tray_release
 from policy.controller.washer_place import bore_centre, supports_bore, washer_grasp, washer_release
 from policy.controller.washer_stack import bolt_stack_grasp, bolt_stack_motion, stack_kind, washer_on_bolt
 from policy.kinematics import CLEARANCE_MARGIN_M, Kinematics, Pose, joints_in_safety_ranges
@@ -75,6 +77,7 @@ class ControllerState:
     release_rot: np.ndarray | None = None  # TCP rotation for insert / release / retreat
     bolt_lay: bool = False
     bolt_hole: bool = False
+    standing_tray: bool = False
     lay_exit: tuple[np.ndarray, ...] = ()
     align_repeats: int = 0
     bolt_tip_in_tcp: np.ndarray | None = None
@@ -87,9 +90,13 @@ class ControllerState:
 class Controller:
     """Turns (scene, spec, commanded target) into the next actions."""
 
-    def __init__(self, kinematics: Kinematics | None = None, params: ControllerParams = DEFAULT_PARAMS) -> None:
+    def __init__(self, kinematics: Kinematics | None = None, params: ControllerParams = DEFAULT_PARAMS,
+                 *, visual_recovery: bool = False) -> None:
         self.kin = kinematics or Kinematics()
         self.params = params
+        # Recovery behaviour beyond main's TeamPolicy (off by default so that policy is unchanged): a different
+        # grasp after an empty closure. ScenePolicy and the suites turn it on.
+        self.visual_recovery = visual_recovery
         self._bolt_clearance: BoltClearance | None = None
         self.state = ControllerState()
         self._queue: deque[tuple[np.ndarray, float]] = deque()
@@ -161,6 +168,10 @@ class Controller:
         speed = p.washer_cart_speed_mps if washer else p.cart_speed_mps
         st.bolt_hole = (self._into_hole(placement) and part is not None and part.kit is not None
                         and part.kit.kind == PartKind.BOLT and not stacking)
+        # A bolt that already stands upright on its head goes into the tray as it stands (no regrasp).
+        st.standing_tray = standing_in_tray(placement, part)
+        if st.standing_tray:
+            speed = p.standing_cart_speed_mps
         try:
             if st.phase == Phase.DONE:
                 self._push(hold_for(target, MAX_CHUNK), gripper)
@@ -176,7 +187,7 @@ class Controller:
                         st.notes.append(f"washer still {offset * 1000:.1f} mm off bore after retries")
                 self._finish_placement()
             elif part is None or part.kit is None or not (
-                    stacking or through_washer or self._supported(placement, part)):
+                    stacking or through_washer or st.standing_tray or self._supported(placement, part)):
                 st.notes.append(f"skipped unsupported placement {placement.part_track_id} -> {placement.seat}")
                 st.placement_index += 1
                 st.phase, st.retries, st.bore_retries = Phase.PREGRASP, 0, 0
@@ -188,7 +199,8 @@ class Controller:
                     self._topple(scene, part, placement, target)
                 else:
                     grasp = (washer_grasp(part, scene.fixture, p) if washer
-                             else bolt_stack_grasp(part, p) if stacking == PartKind.BOLT else None)
+                             else bolt_stack_grasp(part, p) if stacking == PartKind.BOLT
+                             else standing_bolt_grasp(part, p) if st.standing_tray else None)
                     self._pregrasp(scene, part, placement, target, grasp)
             elif st.phase == Phase.DESCEND:
                 settle = p.washer_settle_steps if washer or stacking == PartKind.BOLT else p.settle_before_grasp_steps
@@ -278,7 +290,7 @@ class Controller:
                     self._line(target, st.release.position, st.release_yaw, CLOSED, Phase.RELEASE,
                                settle=settle, speed=speed)
             elif st.phase == Phase.RELEASE:
-                if st.bolt_hole:
+                if st.bolt_hole or st.standing_tray:      # open slowly: a snap release knocks the bolt over
                     for i in range(1, p.bolt_slow_release_steps + 1):
                         self._push(hold_for(target, 1), i / p.bolt_slow_release_steps)
                 self._push(hold_for(target, p.release_wait_steps), OPEN)
@@ -471,6 +483,8 @@ class Controller:
                 grasp = bolt_near_head_grasp(part, part.kit, p)
         else:
             grasp = grasp_candidate(part, part.kit, p)
+        if self.visual_recovery and not st.bolt_hole and grasp_override is None:
+            grasp = retry_grasp(part, grasp, st.retries, p)
         if st.bolt_hole:
             self._plan_bolt_grasp(scene, part, target, grasp)
             return
@@ -655,7 +669,9 @@ class Controller:
         offset_tcp, nut_offset = self._in_hand_offset(scene.part(placement.part_track_id), target)
         if nut_offset is not None:
             st.nut_yaw_offset = nut_offset
-        if placement.seat == "tray":
+        if st.standing_tray:
+            release = standing_tray_release(scene.fixture, st.grasp.drop_m, p)
+        elif placement.seat == "tray":
             release = tray_release(scene.fixture, st.grasp.drop_m, st.axial_grasp, p)
         else:
             seat = SEATS[placement.seat]

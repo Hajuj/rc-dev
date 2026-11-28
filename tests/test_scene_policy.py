@@ -177,3 +177,25 @@ def test_washer_over_bore_gets_a_block_look(policy: ScenePolicy, monkeypatch: py
     ep.spec = TaskSpec((Placement("part0", "tray"),))                           # a tray placement is never verified
     controller.state.bore_retries += 1
     assert not policy._needs_verify(ep)                                         # noqa: SLF001
+
+
+def test_no_relook_after_a_planning_failure(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A retry that the controller noted (no reachable grasp) leaves the part where it was: no look."""
+    from policy.controller.state_machine import Phase
+
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    step = 0
+    while policy.episode is None or policy.episode.episode_id != "noted" or policy.episode.spec is None:
+        action = policy.act(sample_obs(step, "noted"))
+        step += len(action["actions"]) if action["type"] == "action_chunk" else 1
+    ep = policy.episode
+    controller = ep.controller
+    assert controller.visual_recovery
+    controller._queue.clear()                                                   # noqa: SLF001
+    controller.state.phase = Phase.PREGRASP
+    assert not policy._needs_relook(ep)                                         # noqa: SLF001 - settles the keys
+    controller.state.retries += 1
+    controller.state.notes.append("pregrasp: no reachable grasp for part0")
+    assert not policy._needs_relook(ep)                                         # noqa: SLF001
+    controller.state.retries += 1                                               # an empty closure: no note
+    assert policy._needs_relook(ep)                                             # noqa: SLF001

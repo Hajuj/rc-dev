@@ -244,6 +244,23 @@ def test_bolt_rotation_aligns_axis_and_preserves_handedness() -> None:
     assert np.linalg.det(rotation) == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize(("kit_id", "length_mm", "expected_gap_m"), [
+    ("bolt_m16x50", 50, 0.011),
+    ("bolt_m16x50", 45, 0.011),
+    ("bolt_m24x70", 70, 0.0301),
+])
+def test_bolt_grasp_preserves_tip_span_for_upright_clearance(kit_id, length_mm, expected_gap_m) -> None:
+    from dataclasses import replace
+
+    from policy.controller.grasp import bolt_axis_points, bolt_near_head_grasp
+
+    part = PartEstimate("bolt", kit_id, (0.62, 0.10, -0.17), (0.0, 0.0, 0.0, 1.0))
+    kit = replace(part.kit, length=length_mm)
+    grasp = bolt_near_head_grasp(part, kit, DEFAULT_PARAMS)
+    grasp_along_axis = part.position[0] - grasp.position[0]
+    assert bolt_axis_points(kit)["under_head"] - grasp_along_axis == pytest.approx(expected_gap_m)
+
+
 def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
     from policy.common.config import TABLE_Z_M
     from policy.common.types import FixtureEstimate
@@ -472,3 +489,22 @@ def test_controller_actions_are_valid(kin: Kinematics, engine_path) -> None:
     for action in actions:
         (values, _gripper), = validate_action(action)
         assert max(abs(v) for v in values) <= MAX_JOINT_STEP_RAD
+
+
+def test_retry_grasp_lifts_a_lying_bolt_off_the_table_only_on_retries() -> None:
+    from policy.common.config import TABLE_Z_M
+    from policy.common.types import PartEstimate
+    from policy.controller.grasp import grasp_candidate, retry_grasp
+
+    p = DEFAULT_PARAMS
+    bolt = PartEstimate("bolt", "bolt_m16x50", (0.6, -0.3, TABLE_Z_M + 0.010), (1.0, 0.0, 0.0, 0.0))
+    first = grasp_candidate(bolt, bolt.kit, p)
+    assert retry_grasp(bolt, first, 0, p) is first
+    second = retry_grasp(bolt, first, 1, p)
+    assert second.position[2] == pytest.approx(TABLE_Z_M + p.fingertip_clear_tcp_m) and second.position[2] > first.position[2]
+    np.testing.assert_allclose(second.position[:2], first.position[:2])
+    third = retry_grasp(bolt, first, 2, p)
+    assert np.linalg.norm(third.position[:2] - first.position[:2]) > 0.004
+    nut = PartEstimate("nut", "nut_m24", (0.6, -0.3, TABLE_Z_M + 0.011), (1.0, 0.0, 0.0, 0.0))
+    grasp = grasp_candidate(nut, nut.kit, p)
+    np.testing.assert_allclose(retry_grasp(nut, grasp, 2, p).position, grasp.position)

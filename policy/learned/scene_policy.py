@@ -89,6 +89,7 @@ class Episode:
     return_path: Any = None                   # joint targets leading back to where the current look started
     lag_since: int = -1
     pick_key: tuple[int, int, int] | None = None
+    notes_seen: int = 0                       # controller notes already accounted for
     verify_key: tuple[int, int] | None = None
     look_purpose: str = ""                    # what the look in progress is for (PART_LOOK, BLOCK_LOOK, VERIFY_LOOK)
     relook_track: str = ""
@@ -180,7 +181,7 @@ class ScenePolicy(Policy):
         controller = None
         if self.controller_cls is not None:
             try:
-                controller = self.controller_cls(self.kin, self.controller_params)
+                controller = self.controller_cls(self.kin, self.controller_params, visual_recovery=True)
             except Exception as exc:  # noqa: BLE001
                 _log(f"controller init failed ({exc!r}); holding")
         self.episode = Episode(episode_id, controller)
@@ -473,6 +474,8 @@ class ScenePolicy(Policy):
             return False
         key = self._pick_key(controller)
         previous, ep.pick_key = ep.pick_key, key
+        notes = len(controller.state.notes)
+        planning_failure, ep.notes_seen = notes > ep.notes_seen, notes
         if ep.relooks >= MAX_RELOOKS or key[0] >= len(ep.spec.placements):
             return False
         hint = self._refresh_hint(controller)
@@ -482,7 +485,9 @@ class ScenePolicy(Policy):
             return tries < MAX_HINT_LOOKS
         if previous is None or controller.state.phase != Phase.PREGRASP or key == previous:
             return False
-        return key[0] == previous[0]
+        # A retry the controller noted is a plan that failed (no reachable grasp, no clearance): the part has not
+        # moved, and a look from that spot, often right beside the fixture, only adds risk.
+        return key[0] == previous[0] and not planning_failure
 
     @staticmethod
     def _refresh_hint(controller: Any) -> Any:
