@@ -37,10 +37,10 @@ New backlog rows: propose them in your section; Matteo adds them.
 | B05 | mink IK with branch choice + wrist-1 capsule clearance check | Sean | todo | Test: IK round-trip < 1 mm; capsule above table for holes/pockets/tray poses across fixture ±4 cm/±15° |
 | B06 | `policy/episode.py` + `policy/safety.py`: commanded-target tracking and action validation | Sean | todo | Test: reconstructs engine `target` over a recorded 300-step episode exactly; fuzzed actions always well-formed |
 | B07 | Expert v0: `bolt_to_tray` (bolt + washer variants) with privileged state | Sean | todo | ≥ 8/10 public seeds complete in local engine; log in `runs/` |
-| B08 | Expert: bolt into its hole head-up (incl. regrasp from lying/leaning/on-head) | Sean | todo | ≥ 80% on bolt→hole over 20 seeds of `tools/tasks_extra` covering all 3 bolts and all start states |
+| B08 | Expert: bolt into its hole head-up. Part 1 (by 19:00): standing/lying-flat starts. Part 2 (overnight): regrasp from leaning/on-head. Do after B09 | Sean | todo | Part 1: ≥ 80% over 20 seeds, all 3 bolts, those starts. Part 2: ≥ 80% over 20 seeds incl. leaning/on-head |
 | B09 | Expert: nut into hex pocket with flats aligned (flat and on-edge starts) | Sean | todo | ≥ 80% on nut→pocket over 20 seeds, all 3 nuts |
-| B10 | Expert: washer shapes (tray, over Ø35 hole, around a standing bolt) and bolt-through-washer | Sean | todo | ≥ 70% on each shape in tasks_extra |
-| B11 | Controller speed pass: 16-step chunks, no clamps, TCP < 1.5 m/s | Sean | todo | Median steps on public tasks reported; 0 speed/step clamps in `practice` output |
+| B10 | Expert: washer → tray and washer over the Ø35 hole. Stretch: bolt-through-washer, washer around a standing bolt | Sean | todo | ≥ 70% on each of the two core shapes in tasks_extra |
+| B11 | (after completion works) Controller speed pass: fewer phases, shorter paths, 16-step chunks, no clamps, TCP < 1.5 m/s | Sean | todo | Median steps on public tasks reported; 0 speed/step clamps in `practice` output |
 | B12 | Perception v0: fixture pose from cyan segmentation + PnP in both side views | Ricktho | todo | Fixture xy error < 5 mm, yaw < 1° on 50 rendered seeds (ground truth from engine) |
 | B13 | Perception v0: grey part detection, kind + size (kit dims), start state | Ricktho | todo | Correct kind/size on ≥ 95% of parts over 50 seeds; position error < 1 cm |
 | B14 | Side-camera extrinsic refinement per episode (fixture as calibration target) | Ricktho | todo | Triangulated part error < 5 mm under ±1.5 cm/±1.5° jitter |
@@ -54,10 +54,10 @@ New backlog rows: propose them in your section; Matteo adds them.
 | B22 | `tools/eval/`: engine + policy on Modal; public + tasks_extra seeds; per-task table | Mohamad | todo | One command prints the AGENTS.md report table and appends to `docs/results.md` |
 | B23 | E2E baseline (ACT or SmolVLA) on expert data + `w3joe/reality-check-dataset` v3.0 | Mohamad | todo | Trained checkpoint pushed via hf_push; eval numbers on public tasks in `docs/results.md` |
 | B24 | `policy/entry.py` TeamPolicy integrating perception + taskspec + controller | Matteo | todo | selftest ALL PASS; `act()` never raises under fuzz tests; p95 measured |
-| B25 | Practice run in the judged image (Docker) on public tasks, real model | Sean | todo | `VERDICT:` line + resource summary pasted in your section |
+| B25 | Practice run in the judged image (Docker) on public tasks, real model (on Ricktho's PC; Sean posts commit + HF revision) | Ricktho | todo | `VERDICT:` line + resource summary pasted in your section |
 | B26 | Latency test: `act()` p95 with real-size JPEGs; load time | Ricktho | todo | `tests/test_latency.py`; p95 and load time on BOARD |
 | B27 | `real_cell` room + wider-variation robustness sweep | Mohamad | todo | Completion on `--room real_cell` within 10 pts of default rooms, or failures listed |
-| B28 | Optional FLUX 3 Action LoRA side bet (NATTEN flex-fna, KSI-030) | Mohamad | todo | Loads and acts in the v13 image within memory; go/no-go note on BOARD |
+| B28 | FLUX 3 Action track: licence gate (written yes from BFL/organisers for a public ungated re-upload), then LoRA on expert rollouts + real dataset on Modal H100s; wrapper enforces action limits (PLAN.md "FLUX track") | Mohamad | todo | Licence answer recorded; loads and acts in the v13 image within memory and the /act budget; scored vs hybrid on tasks_extra; go/no-go on BOARD |
 | B29 | Ask organisers: scripted controller on learned perception OK? | Matteo | todo | Answer recorded under Decisions |
 | B30 | 3-minute judging explanation (Sun 13:00) | Matteo | todo | Script + 3 slides/visuals ready by Sun 12:00 |
 | B31 | Learned insert correction: wrist-image net → residual xy/yaw near the seat (`policy/learned/`), trained on expert rollouts with injected perception error | Ricktho | todo | On 50 held-out seeds with ±5 mm/±5° injected error, insert success ≥ +15 pts vs no correction; weights pushed via hf_push; p95 < 30 ms |

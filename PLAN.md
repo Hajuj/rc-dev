@@ -65,7 +65,7 @@ Runtime code lives in `policy/` (this repo's root is the submission; `policy/` i
 | Folder | What | Interface |
 |---|---|---|
 | `policy/common/` | Shared dataclasses `SceneEstimate`, `PartEstimate`, `FixtureEstimate`, `TaskSpec`, `Placement`; `kit.py` (SimReady dims, fixture seats); `config.py` (HF_ORG, HOME_Q, limits) | imported by everything |
-| `policy/controller/` | State machine per placement: pregrasp → align → descend → grasp → lift → reorient → over seat → insert → release → retreat. IK via mink (ikpy fallback) on the engine's MuJoCo model; ≤ 0.05 rad deltas in 16-step chunks; commanded-target tracking from HOME_Q; verify step after grasp/insert | `Controller.plan(scene, spec, state) -> list[action]` |
+| `policy/controller/` | State machine per placement: pregrasp → align → descend → grasp → lift → reorient → over seat → insert → release → retreat. IK via mink (in the image with daqp; no ikpy fallback) on the engine's MuJoCo model; a `look(xy, height)` skill puts the wrist camera over a point for FK-exact measurements; ≤ 0.05 rad deltas in 16-step chunks; commanded-target tracking from HOME_Q; verify step after grasp/insert | `Controller.plan(scene, spec, state) -> list[action]` |
 | `policy/perception/` | **Side views coarse, wrist camera metric.** Side views (1.5–2.2 mm/px, ±1.5°/±1.5 cm jitter) find the fixture and parts to ~±2 cm and choose wrist look poses; the wrist camera (pose exact from FK, 0.5–0.8 mm/px close up) measures the fixture (planar fit at the known 115 mm top), each part before grasp (kind/size/start state) and each seat before insert. v0 classical (adaptive colour segmentation + kit dims); v1 learned keypoints only if v0 misses on `real_cell`/eval ranges | `Perception.estimate(obs) -> SceneEstimate` |
 | `policy/taskspec/` | Closed-grammar instruction parser: kind; smaller/shorter/larger/M-size; "nearer the tray"; seat = tray / matching hole / matching hex pocket / over a hole / on a bolt / standing; "then" = order; cross-checked against goal images | `parse(instruction, scene, goal_obs) -> TaskSpec` |
 | `policy/learned/` | (a) **Learned insert correction**: a small net on the wrist image (+ proprio) near the seat that outputs a residual xy/yaw correction for the final centimetres of insert/seat; trained on expert rollouts with injected perception error (labels = true offset), gated by confidence, bounded by safety. (b) Optional end-to-end model wrapper (ACT/SmolVLA/FLUX 3 Action) | `InsertCorrector.correct(obs, phase) -> (dx, dy, dyaw, confidence)` |
@@ -85,6 +85,24 @@ Dev-only code lives in `tools/` (never imported by `policy/`):
 **Submission:** this repo is public and is the submission (teammate decision `508f27f`). Matteo submits
 `<this repo URL> @ <commit SHA>` + `<HF_ORG>/<model> @ <revision SHA>` after `tools/prepare_submission.py`
 prints ALL PASS. To publish only the submitted commit, push it to a fresh repo (`git push <fresh> <sha>:main`).
+
+### Data: what we gather and generate
+
+| Source | What | Used by | Row |
+|---|---|---|---|
+| **Expert rollouts in sim** (main source) | The privileged expert runs over engine HTTP on Modal GPUs and Ricktho's PC across seeds × 4 rooms × public + `tools/tasks_extra` tasks × public and wider variation; LeRobot v3 episodes (3 cameras, joints, actions), successes and failures labelled | E2E baseline, FLUX LoRA, parameter tuning, eval | B20, B21, B32, B33 |
+| **Ground-truth harness** | Engine `/reset`/`/step` with `render_pose: true`: JPEGs + every body's pose, incl. wrist look poses; one label format shared with datagen | Perception v0/v1 metrics and training, insert correction | B35 |
+| **Perturbed inserts** | Expert inserts with injected perception error (±5 mm/±5°) and the true offset as label | Learned insert correction | B31 |
+| **Organisers' real data** | `w3joe/reality-check-dataset` v3.0: 93 real UR12e episodes (absolute joint actions) | Real-image checks for perception, E2E/FLUX co-training | B16, B23, B28 |
+| **Human paraphrases** | Prolific study ($100 credit, ~30 people, ~1 h) + OpenAI ($50) for extra paraphrases of the instruction grammar; hidden pools are human-written | Parser tests (B17), FLUX/E2E language augmentation | B36 |
+
+### FLUX 3 Action track (side bet, Mohamad)
+
+FLUX 3 Action is the organisers' suggested baseline. Plan: LoRA fine-tune on expert rollouts + the real dataset (DROID
+checkpoint, 3 cameras like ours) on Modal H100s overnight; enforce our action limits in the wrapper; use it as the
+comparison baseline and as a fallback when the structured pipeline has low confidence. **Gate first (B28):** the base
+model is gated under the FLUX licence, and judging only accepts public, ungated weights that may be redistributed;
+get a written yes from BFL/organisers, and check memory (~32 GB BF16) and latency in the v13 image (NATTEN flex-fna).
 
 ## 4. Team and ownership
 
@@ -106,8 +124,9 @@ time, focused work, and hand research/bulk rows to Mohamad or Devin. Devin (Cogn
 | When | Milestone |
 |---|---|
 | Sat 13:30 | Repo ready; everyone on Modal + HF org with `HF_TOKEN`; engine running for Sean/Ricktho/Mohamad; **submit the starter example** to prove the pipeline |
-| 15:00 | Expert v0 solves `bolt_to_tray` with privileged state; parser v0; classical perception v0 |
-| 17:00 | Expert ≥ 80% on both public tasks; datagen running; hybrid v0 (classical perception + controller) submitted |
+| 15:30 | Expert v0 solves `bolt_to_tray` with privileged state (B07); parser v0; classical perception v0 |
+| 17:00 | Datagen running on `bolt_to_tray`; hybrid v0 (classical perception + controller) on `bolt_to_tray` submitted |
+| 19:00 (target) | Expert: nut → pocket (B09) and bolt → hole from standing/lying-flat starts (B08 part 1). Regrasp from leaning/on-head starts goes overnight |
 | 19:00 | Venue closes. Overnight jobs launched on Modal **and on ≥ 2 team PCs** (Sean/Ricktho GPU machines run local engines): datagen incl. tasks_extra, perception training, insert-correction training, controller parameter tuning, E2E, optional FLUX; Devin has overnight rows; ≥ 2 people continue remotely |
 | Overnight | Integrate learned perception, insert correction and tuned parameters; eval; submit hourly |
 | Sun 09:00–11:30 | Robustness (`real_cell` room, wider variation) and speed; **last submission by 11:30** (hourly cooldown) |
