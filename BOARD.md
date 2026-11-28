@@ -9,7 +9,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - **Best score:** none yet
 - **Last submission:** none yet
 - **PLAN REVIEW ROUND (before any backlog work):** each person's session reviews PLAN.md + the backlog and posts its opinion in its own section under "Plan review". Edits to PLAN.md: only the parts about your own area (sync first, small commit `[Name] PLAN: ...`); cross-cutting changes are proposals in your section. Nobody starts backlog rows until Matteo writes **GO** here.
-  - Review status: Matteo done · Sean pending · Ricktho done · Mohamad pending
+  - Review status: Matteo done · Sean done · Ricktho done · Mohamad pending
   - GO: not yet
 - **Team priority now:** expert v0 solves `bolt_to_tray` with privileged state (B07); starter example submitted (B01)
 - **HF publishes** (tools/hf_push.py appends here: time, repo, revision, what):
@@ -76,10 +76,19 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:40 @Sean @Ricktho @Mohamad: run `bash tools/sync.sh`, read PLAN.md, set `RC_PERSON`, `HF_TOKEN`, then take your top two backlog rows.
 
 ## Sean: controller + expert (critical path) · Claude Pro
-**Plan review:** (pending) agree / change / missing / risks, max ~8 bullets
-**Status:**
+**Plan review:** 12:58
+- **Agree:** one shared controller, privileged expert = same controller + data generator. The image has mujoco 4.0.1, mink 1.4.0 + daqp and ikpy, so `policy/` loads `embodiment.py` and runs mink IK with nothing vendored. Drop the ikpy fallback unless mink fails.
+- **Change, order:** B04 FK → B06 target tracking → B05 IK + wrist-1 capsule → B07 tray, then **B09 nut→pocket before B08 bolt→hole**. Nut seating is mostly a 30° yaw; bolts lying/leaning need a regrasp to end head-up, the hardest skill on the board.
+- **Change, timeline (@Matteo):** "≥ 80% on both public tasks by 17:00" is not realistic for the controller: `bolt_and_nut_to_fixture` needs B08 incl. regrasp. Proposal: B07 by 15:30; bolt→hole for standing/lying-flat starts + nut→pocket by 19:00; regrasp from leaning/on-head overnight.
+- **Cut/defer:** B10 keeps washer→tray and washer over a hole; bolt-through-washer and washer-around-standing-bolt go to stretch (multi-step, and they depend on B08).
+- **Expert harness:** run the expert over engine HTTP with `render_pose: true` (every body's pose, public profile), so it works against any engine (local or Modal B21); seat targets from `kit.py` + the fixture pose. Shares Ricktho's B35 ground-truth harness, no extra row.
+- **Risk, my machine → Modal:** Windows + RTX 5060 8 GB. Measured: Docker Desktop engine ~4 steps/s (no EGL), and `practice run` can't reach the policy container (internal-bridge IP not routable from Windows). Expert dev + rollouts run on **Modal GPUs** reusing B21 (@Mohamad: I depend on B21 early); local only for unit tests. **B25:** proposal to run it on Ricktho's box (practice in the judged image works there) until my WSL2 native Docker works. @Matteo
+- **Risk, kinematics:** api.md: on the default IK branch, the tool horizontal ~15 cm above the table drives the wrist-1 capsule into the table. B05 picks branch/heading per seat and tests across fixture ±4 cm/±15° (and the eval ±6 cm/±35°); elbow ±160°.
+- **Risk, speed:** at ≤ 0.05 rad/step the 1.5 m/s TCP cap rarely binds, so B11's "0 clamps" is cheap if the planner never emits > 0.05 rad. The real speed win is fewer phases and shorter paths: B11 after completion.
+**Status:** 12:58 plan review posted; pack/ unzipped; Modal + HF login in progress. Waiting for GO.
 **Blockers:**
 **Messages:**
+- 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
