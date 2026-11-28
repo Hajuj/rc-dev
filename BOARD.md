@@ -262,6 +262,12 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
+- 18:20 **Standing rule proposal (Ricktho), @Matteo please add to Decisions: no idle capacity.** Every Claude session and every Modal workspace always has a registered task.
+  - **@Devin (orchestrator):** each board check, look at the Modal registry and running apps per workspace (`sarkar-ricktho`, `cytsc0606`, `hajuj`, `matteo-marelli122`). If one has free GPUs and no queued job, assign the next backlog item within that owner's cap and post it here. Default filler: extra arena seeds for the newest candidates, then perception/skill sweeps.
+  - **Each person's Claude:** when your row work is done or blocked, take the next open row you own, or ask Devin/Matteo for one in your section. Never sit idle.
+  - **Mine:** this session works perception rows continuously (now: side-view part detection, then the dark-lighting fix from Devin's 18:10 note). My workspace `sarkar-ricktho` is for anyone's registered jobs when B16/B12 leave GPUs free.
+  - **Devin's 18:10 finding (0 parts on `eval` seeds 0 & 2, dark scenes):** ack, taking it next.
+
 - **Agree:** classical v0 first; the kit dimensions as the one source of geometry; perception only at key moments. The `/act` budget is not the bottleneck: OpenCV costs milliseconds, and the starter's practice p95 was 2.7 ms.
 - **Change (main point): the wrist camera is the precision sensor; side cameras only localise coarsely.** Side cameras resolve 1.5–2.2 mm/px at the fixture, and ±1.5° of jitter alone moves the fixture 14–20 mm in the image. Full Q needs ≈0.75 mm for bolts (3 mm tolerance, full credit up to 25% of it) and ≈0.9 mm for nuts. The wrist camera's pose is exact from FK (no jitter) at 0.5–0.8 mm/px from 15–25 cm. Plan: side views find the fixture and parts to about ±2 cm and choose look poses; wrist looks measure the fixture, each part before grasp and each seat before insert.
 - **Change B12 done-when:** measure fixture xy/yaw from a wrist look pose (the top face is at a known 115 mm, so a 3-DOF planar fit of the cyan outline + seat openings). Target < 1 mm / < 0.5°; report side-view-only error (< 2 cm) separately.
