@@ -32,8 +32,8 @@ _LEAN_TILT_GRID_DEG = (17, 24, 31, 38, 45, 52, 59, 66, 73)
 _LEAN_TILT_BOUNDS_DEG = (12, 78)
 _RING_SAMPLES = 24
 _NUT_BORE_FRACTION = 0.88
-_POLYGON_EPSILON = 0.018
-_ROUND_HEX_PENALTY = 0.065
+_HEX_SUPPORT_RANGE = (0.010, 0.020)
+_ROUND_HEX_PENALTY = 0.10
 _IDENTITY_QUAT = (1.0, 0.0, 0.0, 0.0)
 
 
@@ -222,17 +222,17 @@ def _fit(foreground: tuple[np.ndarray, np.ndarray], camera: Camera,
     cv2.fillPoly(filled, [np.rint(contour - 0.5).astype(np.int32)], 1)
     observed = _support(contour)
     origin_mm = prior * 1000
-    hull = cv2.convexHull(contour.astype(np.float32))
-    corners = len(cv2.approxPolyDP(hull, _POLYGON_EPSILON * cv2.arcLength(hull, True), True))
+    # Sixfold support survives chamfers and shadows that change the apparent corner count.
+    spectrum = np.abs(np.fft.rfft(observed))
+    hex_strength = np.interp(spectrum[6] / spectrum[0], _HEX_SUPPORT_RANGE, (0.0, 1.0))
     extent = np.linalg.norm(np.ptp(contour, axis=0))
     for error, shape, vertices, angles, offset in _screen(camera, origin_mm, observed):
         pos, rot = _refine(shape, vertices, angles, offset, camera, origin_mm, observed)
         score = _silhouette(shape, camera, pos, rot, target, filled)
         score -= 0.5 * np.sqrt(error) / extent
         score -= 0.003 * max(0.0, np.linalg.norm(pos[:2] * 1000 - origin_mm) - 15)
-        if shape.part.kind == PartKind.WASHER and corners == 6:
-            # Matched areas alone cannot distinguish a round washer from a small hex nut.
-            score -= _ROUND_HEX_PENALTY
+        if shape.part.kind == PartKind.WASHER:
+            score -= _ROUND_HEX_PENALTY * hex_strength
         if shape.state == StartState.HEAD_UP:
             # A top view can hide the shaft completely; prefer the more stable support when tied.
             score -= _TIP_BALANCE_PENALTY

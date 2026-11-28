@@ -104,11 +104,11 @@ class EngineProcesses:
 
     def __init__(self, count: int = 1, host: str = "127.0.0.1", base_port: int = BASE_PORT,
                  gl: str | None = None, extra_args: tuple[str, ...] = (), log_dir: Path | None = None,
-                 health_timeout_s: float = HEALTH_TIMEOUT_S) -> None:
+                 health_timeout_s: float = HEALTH_TIMEOUT_S, restarts: int = 0) -> None:
         self.count, self.host, self.base_port = count, host, base_port
         self.gl = gl or gl_backend()
         self.extra_args = extra_args
-        self.log_dir, self.health_timeout_s = log_dir, health_timeout_s
+        self.log_dir, self.health_timeout_s, self.restarts = log_dir, health_timeout_s, restarts
         self.procs: list[subprocess.Popen[bytes]] = []
         self._logs: list[Any] = []
 
@@ -122,28 +122,35 @@ class EngineProcesses:
         path = self.log_dir / f"engine-{self.base_port + index}.log"
         return "\n".join(path.read_text(errors="replace").splitlines()[-lines:]) if path.is_file() else "(no log)"
 
+    def _start(self, i: int) -> subprocess.Popen[bytes]:
+        cmd = ["python", "-m", "rc_engine", "--host", self.host, "--port", str(self.base_port + i), *self.extra_args]
+        log = (self.log_dir / f"engine-{self.base_port + i}.log").open("ab") if self.log_dir else None
+        self._logs.append(log)
+        return subprocess.Popen(cmd, cwd=ENGINE_DIR, env={**os.environ, "MUJOCO_GL": self.gl}, stdout=log,
+                                stderr=subprocess.STDOUT if log else None)
+
     def __enter__(self) -> EngineProcesses:
-        env = {**os.environ, "MUJOCO_GL": self.gl}
-        for i in range(self.count):
-            cmd = ["python", "-m", "rc_engine", "--host", self.host, "--port", str(self.base_port + i), *self.extra_args]
-            log = (self.log_dir / f"engine-{self.base_port + i}.log").open("wb") if self.log_dir else None
-            self._logs.append(log)
-            self.procs.append(subprocess.Popen(cmd, cwd=ENGINE_DIR, env=env, stdout=log,
-                                               stderr=subprocess.STDOUT if log else None))
+        started = time.monotonic()
+        self.procs = [self._start(i) for i in range(self.count)]
         try:
-            self._wait_ready()
+            for i in range(self.count):
+                self._wait_ready(i)
         except BaseException:
             self.__exit__(None, None, None)  # __exit__ does not run when __enter__ raises
             raise
-        print(f"[modal_engine] {self.count} engine(s) up, MUJOCO_GL={self.gl}: {', '.join(self.urls)}", flush=True)
+        print(f"[modal_engine] {self.count} engine(s) up in {time.monotonic() - started:.0f} s, MUJOCO_GL={self.gl}: "
+              f"{', '.join(self.urls)}", flush=True)
         return self
 
-    def _wait_ready(self) -> None:
-        deadline = time.monotonic() + self.health_timeout_s
-        for i, (url, proc) in enumerate(zip(self.urls, self.procs)):
-            while True:
-                if proc.poll() is not None:
-                    raise RuntimeError(f"engine on {url} exited with {proc.returncode}:\n{self.log_tail(i)}")
+    def _wait_ready(self, i: int) -> None:
+        """Wait for engine i; one that never answers /readyz (its warm-up can hang) is restarted up to `restarts`
+        times before giving up, which is cheaper than losing the container."""
+        url = self.urls[i]
+        for attempt in range(1 + self.restarts):
+            deadline, ready = time.monotonic() + self.health_timeout_s, {}
+            while time.monotonic() < deadline:
+                if self.procs[i].poll() is not None:
+                    raise RuntimeError(f"engine on {url} exited with {self.procs[i].returncode}:\n{self.log_tail(i)}")
                 try:
                     ready = _get_json(f"{url}/readyz")
                 except (urllib.error.URLError, ConnectionError, TimeoutError):
@@ -151,12 +158,16 @@ class EngineProcesses:
                 if ready.get("error"):
                     raise RuntimeError(f"engine on {url} failed to load: {ready['error']}")
                 if ready.get("ready"):
-                    break
-                if time.monotonic() > deadline:
-                    raise TimeoutError(f"engine on {url} not ready after {self.health_timeout_s:.0f} s "
-                                       f"(GPU {_nvidia_name()}, MUJOCO_GL={self.gl}, last /readyz {ready}):\n"
-                                       f"{self.log_tail(i)}")
+                    return
                 time.sleep(0.5)
+            if attempt < self.restarts:
+                print(f"[modal_engine] engine on {url} not ready after {self.health_timeout_s:.0f} s; restarting",
+                      flush=True)
+                self.procs[i].kill()
+                self.procs[i].wait(timeout=10)
+                self.procs[i] = self._start(i)
+        raise TimeoutError(f"engine on {url} not ready after {1 + self.restarts} x {self.health_timeout_s:.0f} s "
+                           f"(GPU {_nvidia_name()}, MUJOCO_GL={self.gl}, last /readyz {ready}):\n{self.log_tail(i)}")
 
     def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None,
                  tb: TracebackType | None) -> None:

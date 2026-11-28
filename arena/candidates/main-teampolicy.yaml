@@ -1,0 +1,8 @@
+name: main-teampolicy
+owner: Matteo
+branch: main
+sha: 1368757644d39387dd0f64f459c3d824b63afb4c
+weights_repo: JobSeekers/rc-policy-weights
+revision: a67a2c5dee192e70beb93ebf559ee45835dc0eab
+entrypoint: policy.entry:TeamPolicy
+notes: TeamPolicy (B24) on main, starter weights

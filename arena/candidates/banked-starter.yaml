@@ -1,0 +1,9 @@
+# The only scored submission so far (Sat 13:59, B01): the starter example. Official 0.00.
+name: banked-starter
+owner: Ricktho
+branch: main
+sha: 04e137da6b60e81f67a71ea941dd4ef382fdadd6
+weights_repo: JobSeekers/rc-policy-weights
+revision: a67a2c5dee192e70beb93ebf559ee45835dc0eab
+entrypoint: example
+notes: starter example, submitted 13:59, official 0.00
