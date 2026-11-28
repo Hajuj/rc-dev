@@ -1,3 +1,8 @@
+import runpy
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import numpy as np
 import pytest
 
@@ -105,6 +110,71 @@ def test_protective_stop_breakdown_counts_only_terminal_limits():
             "washer": {"eval": {"joint:J3": 1}, "public": {}},
         },
     }
+
+
+@pytest.mark.parametrize("has_run_meta", [False, True])
+def test_modal_apps_run_with_or_without_run_meta(monkeypatch, tmp_path, has_run_meta):
+    class LocalApp:
+        app_id = "ap-test"
+
+        def __init__(self, name, *, tags):
+            self.tags = tags
+            self.initial_tags = tags
+
+        def function(self, **options):
+            self.options = options
+
+            def decorate(function):
+                function.map = Mock()
+                return function
+
+            return decorate
+
+        def local_entrypoint(self):
+            return lambda function: function
+
+        def set_tags(self, tags):
+            self.tags = tags
+
+    record = Mock()
+    helpers = SimpleNamespace(
+        app_tags=lambda name: {"run": name, "workspace": "hajuj"},
+        max_gpus=lambda default: 40,
+        record_run=record,
+    )
+    monkeypatch.setitem(sys.modules, "modal", SimpleNamespace(App=LocalApp, Image=Mock()))
+    monkeypatch.setitem(sys.modules, "tools.run_meta", helpers if has_run_meta else None)
+
+    tune_app = runpy.run_module("tools.tune.modal_app")
+    tune_app["tune"] = Mock()
+    monkeypatch.setitem(sys.modules, "tools.tune.modal_app", SimpleNamespace(**tune_app))
+    diagnose_app = runpy.run_module("tools.tune.diagnose_app")
+    diagnose_app["pack_revision"] = lambda: "a4979fcf"
+    diagnose_app["write_diagnosis"] = Mock()
+
+    tune_app["run"](str(tmp_path / "tune"), tasks="ex_bolt_m16_to_tray")
+    diagnose_app["diagnose"](str(tmp_path / "diagnose"))
+    tune_app["tune"].assert_called_once()
+    diagnose_app["write_diagnosis"].assert_called_once()
+
+    for module in (tune_app, diagnose_app):
+        app = module["app"]
+        tags = helpers.app_tags(module["APP"]) if has_run_meta else {}
+        assert app.initial_tags == tags
+        assert app.tags == {**tags, "b32_run": app.app_id}
+        assert app.options["max_containers"] == (40 if has_run_meta else 64)
+        assert "gpu" not in app.options
+
+    if not has_run_meta:
+        record.assert_not_called()
+        return
+    assert len(record.call_args_list) == 2
+    for call, app, containers in zip(record.call_args_list, (tune_app, diagnose_app), (4, 40), strict=True):
+        assert call.args == (app["APP"], "ap-test")
+        assert call.kwargs["gpus"] == containers
+        assert call.kwargs["wall_s"] >= 0
+        assert call.kwargs["est_usd"] > 0
+        assert call.kwargs["extra"]["resource"] == "CPU"
 
 
 @pytest.mark.parametrize(("wins", "losses", "q", "steps", "allowed"), [

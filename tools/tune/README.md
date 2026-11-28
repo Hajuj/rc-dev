@@ -24,6 +24,24 @@ Use a new output directory for each run.
 
 ## Run
 
+Launch PR #10's Modal jobs in **`hajuj`**, using `MODAL_TOKEN_ID` and
+`MODAL_TOKEN_SECRET` for the workspace's `devin` service user. Tokens override
+Modal profiles. Run `modal token info` before launching and stop if the
+workspace is not `hajuj`; setting a workspace label does not change billing.
+Set `RC_MODAL_WORKSPACE=hajuj`, `RC_MODAL_MAX_GPUS=40` and `RC_PERSON=Devin`
+for the workspace registry and run metadata. See `docs/modal-mohamad.md`
+(PR #34).
+
+The shared workspace cap is **40 concurrent GPUs**, and Devin's total
+budget there is **$250**. Get Mohamad's approval before any single job
+estimated above **$40**. Both B32 apps are CPU-only, so register them as
+**0 GPUs** in the BOARD Modal registry before launch. They still honour
+the shared container override; the fallback default is 64 CPU containers.
+Have the orchestrator post each app ID and billed total in BOARD's Devin
+section. With PR #34's helper present, runs also record their planned CPU
+container counts, wall seconds, and cost ceilings in `runs/SPEND.md` and
+per-run metadata. Before #34 lands, record these manually.
+
 From the repo root, use the current practice pack (revision starts with
 `a4979fcf`). Keep the archive outside the checkout:
 
@@ -51,8 +69,9 @@ modal run -m tools.tune.modal_app \
 
 The pilot uses training seeds 0–1, held-out seeds 10000–10002, and two
 iterations of four candidates. It is a plumbing check, not evidence to ship.
-Use `modal billing report --for today --tag-names b32_run --show-resources`
-and match the `modal_app_id` in `report.json` for billed cloud usage. For
+Use `modal billing report --for today --tag-names person,run --show-resources`
+and match the `modal_app_id` in `report.json` for billed cloud usage
+(`--tag-names b32_run` also works before PR #34 merges). For
 throughput use the recorded search wall time, which includes dispatch/waits
 but not the initial image build.
 
@@ -70,11 +89,12 @@ landed for tuning to improve them. The runtime must load
 ```sh
 # Set SAFETY_FIX_MAIN_SHA to the verified main commit carrying the fix.
 git merge-base --is-ancestor "${SAFETY_FIX_MAIN_SHA:?wait for Sean's fix}" HEAD &&
-RC_PACK_DIR="$PWD/pack" modal run -m tools.tune.modal_app --tasks all \
+RC_PACK_DIR="$PWD/pack" RC_MODAL_WORKSPACE=hajuj RC_MODAL_MAX_GPUS=40 RC_PERSON=Devin \
+modal run -m tools.tune.modal_app --tasks all \
   --iterations 4 --population 4 --elite 2 --optimizer-seed 32 \
   --train-start 0 --train-count 8 \
   --held-out-start 20000 --held-out-count 200 \
-  --budget-usd 200 --out runs/b32-overnight
+  --budget-usd 40 --out runs/b32-overnight
 ```
 
 This is all 29 extra tasks × the wider profile, with a new fixed split of
@@ -82,7 +102,7 @@ This is all 29 extra tasks × the wider profile, with a new fixed split of
 episodes total. Planning ceiling: **$10.72** at $0.10 per worker-hour,
 1,943 batches at 120 s plus 60 s overhead each, and $1 image allowance.
 This is a conservative preflight estimate, not a Modal billing hard limit;
-it is under the $200 eval cap without drawing the reserve. The 48-episode
+it is under the $40 per-job approval threshold. The 48-episode
 tray pilot ran at 0.99 episodes/s and was billed about $0.00524
 ($0.109/1,000 episodes, or about $1.70 if extrapolated directly). Do not use
 the tray-only rate as a guarantee for the broader task mix.
