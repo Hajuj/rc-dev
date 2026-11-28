@@ -177,6 +177,51 @@ def test_flux_hybrid_truncates_learned_chunk_at_timeout(kin, monkeypatch):
     assert policy.handoffs[ep.episode_id]["reason"] == "approach_timeout"
 
 
+def test_waypoint_hybrid_waits_for_clear_pose_and_bounds_learned_window(monkeypatch):
+    from types import SimpleNamespace
+
+    from tools.train.flux import modal_rollout as rollout
+
+    class WaypointHybrid(rollout.HybridRolloutPolicy):
+        waypoint_trial = True
+
+    policy = WaypointHybrid(None)
+    scripted = object()
+    monkeypatch.setattr(rollout.TeamPolicy, "_plan", lambda *_: scripted)
+    monkeypatch.setattr(rollout, "grasp_candidate", lambda *_: SimpleNamespace(position=np.zeros(3)))
+    monkeypatch.setattr(rollout, "approach_clear", lambda tcp, *_: tcp[2] > .1)
+    monkeypatch.setattr(policy, "_waypoint_actions", lambda grasp, clear: [rollout.hold(1.)])
+    policy.kin = SimpleNamespace(tcp=lambda q: SimpleNamespace(position=q[:3]), table_clearance=lambda _: (.2, ""))
+    target = np.zeros(6)
+    policy.state = SimpleNamespace(target=target, gripper=1.)
+    learned = []
+
+    def actions(*args, chunk_len):
+        learned.append(chunk_len)
+        return [([0.] * 6, 1.)] * chunk_len
+
+    monkeypatch.setattr(policy.split, "actions", actions)
+    part = SimpleNamespace(kit=object())
+    ep = SimpleNamespace(episode_id="episode", scene=SimpleNamespace(part=lambda _: part),
+                         spec=SimpleNamespace(placements=[SimpleNamespace(part_track_id=1)]))
+    obs = {"step": 80, "proprio": {"joint_pos": target.copy()}}
+    policy._live_obs = obs
+    assert policy._plan(ep, 1.) == [rollout.hold(1.)]
+    assert policy.waypoint_steps == {"episode": 1}
+    target[2] = .2
+    obs["step"] += 1
+    assert policy._plan(ep, 1.) == [rollout.hold(1.)]
+    assert learned == []
+    obs["proprio"]["joint_pos"][2] = .2
+    obs["step"] += 1
+    for _ in range(2):
+        assert len(policy._plan(ep, 1.)) == rollout.CHUNK_SIZE
+        obs["step"] += rollout.CHUNK_SIZE
+    assert policy._plan(ep, 1.) is scripted
+    assert learned == [16, 16]
+    assert policy.handoffs["episode"]["reason"] == "learned_window"
+
+
 def test_flux_hybrid_handoff_envelope_covers_fixture_other_parts_and_table():
     from dataclasses import replace
 

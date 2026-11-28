@@ -80,7 +80,7 @@ def require_workspace() -> None:
 
 
 def run_job(name: str, entry: str, gpus: int, reserve: float, logs: Path, *args: str,
-            module: str = LORA) -> dict:
+            module: str = LORA, env=None, detach: bool = False) -> dict:
     require_workspace()
     active = active_task_budget(modal_json("app", "list", "--json", "--limit", "0"))
     if active + gpus > 30:
@@ -88,8 +88,9 @@ def run_job(name: str, entry: str, gpus: int, reserve: float, logs: Path, *args:
     started = monotonic()
     path = logs / f"{name}.log"
     with path.open("x") as out:
-        process = subprocess.run([*MODAL, "run", "-m", f"{module}::{entry}", *args],
-                                 stdout=out, stderr=subprocess.STDOUT, check=False)
+        options = ("--detach",) if detach else ()
+        process = subprocess.run([*MODAL, "run", *options, "-m", f"{module}::{entry}", *args],
+                                 stdout=out, stderr=subprocess.STDOUT, check=False, env=env)
     log = path.read_text()
     match = re.search(rf"https://modal\.com/apps/{WORKSPACE}/[^/\s]+/ap-\w+", log)
     if match:

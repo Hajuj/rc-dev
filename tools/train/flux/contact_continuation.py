@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,7 @@ from tools.train.flux.continue_lora import (
 )
 
 EVAL_SECONDS = 30 * 60
+PHASE_CAP_USD = 90.
 ROLLOUT_RESERVE_USD = 3.
 BILLING_LAG = timedelta(minutes=2)
 SEGMENT_SECONDS = 660
@@ -104,6 +106,7 @@ def run(args) -> None:
     next_eval = monotonic() + args.first_eval_in
     best = getattr(args, "initial_best", None) or (float("inf"), step)
     published_already = getattr(args, "resume_published", False)
+    waypoint_step = getattr(args, "waypoint_step", None)
     run_flags = ("--run-id", args.run_id)
     args.logs.mkdir(parents=True, exist_ok=True)
     reservations = {
@@ -135,12 +138,26 @@ def run(args) -> None:
                               getattr(args, "confirmed_zero_charge", ()), args.phase_start,
                               stopped_unlisted)
 
-    def eval_rollout(name: str, step: int, boundary: int) -> None:
-        paired = job(name, "main", 1, ROLLOUT_RESERVE_USD,
-                     *run_flags, "--step", str(step), "--seeds", "0,1", "--denoising-steps", "2",
-                     "--artifact", str(args.logs / f"step-{step}-at-{boundary}-trajectories.json.gz"),
-                     module="tools.train.flux.modal_rollout")
-        print(json.dumps({"step": step, "variants": paired["variants"]}), flush=True)
+    def eval_rollout(name: str, step: int, boundary: int, waypoint: bool) -> None:
+        seeds = ",".join(map(str, range(10))) if waypoint else "0,1"
+        flags = ("--waypoint-trial",) if waypoint else ()
+        rollout_env = ({
+            **os.environ,
+            "RC_FLUX_ROLLOUT_POLICY_DIR": str(args.waypoint_policy_dir),
+            "RC_FLUX_SCENE_WEIGHTS_DIR": str(args.waypoint_weights_dir),
+        } if waypoint else None)
+        artifact = f"step-{step}-at-{boundary}{'-waypoint' if waypoint else ''}-trajectories.json.gz"
+        try:
+            paired = job(name, "main", 1, ROLLOUT_RESERVE_USD,
+                         *run_flags, "--step", str(step), "--seeds", seeds, "--denoising-steps", "2",
+                         "--artifact", str(args.logs / artifact), *flags,
+                         module="tools.train.flux.modal_rollout", env=rollout_env)
+        except (RuntimeError, ValueError) as exc:
+            if not waypoint:
+                raise
+            print(f"Waypoint trial failed at {step}: {exc}", flush=True)
+            return
+        print(json.dumps({"step": step, "waypoint_trial": waypoint, "variants": paired["variants"]}), flush=True)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         active_rollout = None
@@ -173,7 +190,7 @@ def run(args) -> None:
                 name = reserve("train", step)
                 unpaid += TRAIN_RESERVE_USD
                 return pool.submit(job, name, "launch", 2, TRAIN_RESERVE_USD,
-                                   *train_args(step, args.manifest, args.run_id, cache_id))
+                                   *train_args(step, args.manifest, args.run_id, cache_id), detach=True)
 
             train = start_training(checkpoint_reserve) if not rollout else None
             if not published_already:
@@ -193,8 +210,12 @@ def run(args) -> None:
                 else:
                     unpaid += ROLLOUT_RESERVE_USD
                     next_eval = monotonic() + EVAL_SECONDS
-                    name = reserve("rollout", f"{best[1]}-at-{step}")
-                    active_rollout = pool.submit(eval_rollout, name, best[1], step)
+                    eval_step = best[1] if waypoint_step is None else waypoint_step
+                    waypoint = waypoint_step is not None
+                    suffix = "-waypoint" if waypoint else ""
+                    name = reserve("rollout", f"{eval_step}-at-{step}{suffix}")
+                    active_rollout = pool.submit(eval_rollout, name, eval_step, step, waypoint)
+                    waypoint_step = None
                 train = start_training(0.)
             print(f"Step {step}: phase posted=${posted:.2f}, unposted commitments=${unpaid:.2f}, "
                   f"train={train is not None}, cache={cache_id}, paired rollout={active_rollout is not None}",
@@ -236,6 +257,9 @@ def main() -> None:
                         help="budget phase start as an ISO timestamp with timezone")
     parser.add_argument("--baseline", type=float, required=True)
     parser.add_argument("--budget", type=float, default=60.)
+    parser.add_argument("--waypoint-step", type=int)
+    parser.add_argument("--waypoint-policy-dir", type=Path)
+    parser.add_argument("--waypoint-weights-dir", type=Path)
     parser.add_argument("--resume-published", action="store_true")
     parser.add_argument("--confirmed-zero-charge", action="append", default=[],
                         help="stopped app ID verified to have incurred no charge")
@@ -248,9 +272,13 @@ def main() -> None:
     args = parser.parse_args()
     if args.phase_start.utcoffset() is None:
         parser.error("--phase-start must include a timezone")
-    if not (0 <= args.baseline and 0 < args.budget <= 60
+    if not (0 <= args.baseline and 0 < args.budget <= PHASE_CAP_USD
             and args.first_eval_in >= 0):
         parser.error("invalid phase budget, baseline or eval schedule")
+    if args.waypoint_step is not None and (
+            args.waypoint_step <= 0 or args.waypoint_policy_dir is None or args.waypoint_weights_dir is None
+            or not args.waypoint_policy_dir.is_dir() or not args.waypoint_weights_dir.is_dir()):
+        parser.error("a waypoint trial needs a positive checkpoint step and existing policy and weights directories")
     if (args.initial_best_step is None) != (args.initial_best_loss is None):
         parser.error("provide both initial best step and loss")
     if args.resume_published and args.initial_best_step is None:

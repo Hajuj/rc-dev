@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -15,7 +16,7 @@ import numpy as np
 from policy.common.config import ELBOW_INDEX, JOINT_LIMIT_RAD, TABLE_Z_M
 from policy.common.kit import KIT
 from policy.controller.grasp import MM, grasp_candidate
-from policy.controller.motion import limit_flange_speed
+from policy.controller.motion import joint_move, limit_flange_speed
 from policy.entry import TeamPolicy
 from policy.episode import DT, EpisodeState, TargetTracker
 from policy.kinematics import Kinematics, nearest_equivalent
@@ -30,10 +31,12 @@ from tools.train.flux.rollout_engine import capture_repetitions
 CHUNK_SIZE = 16
 ACT_LIMIT_SECONDS = 60.0
 TASKS = ["bolt_to_tray", "ex_bolt_m16_to_tray", "ex_bolt_m24_to_tray"]
+WAYPOINT_TASKS = ["bolt_to_tray", "bolt_and_nut_to_fixture"]
 FLUX_FLANGE_SPEED_MPS = 0.25
 HANDOFF_DISTANCE_M = 0.06
 APPROACH_MIN_TCP_ABOVE_TABLE_M = 0.25
 APPROACH_GRIPPER_RADIUS_M = 0.105
+WAYPOINT_CAMERA_HEIGHT_M = 0.48
 HANDOFF_TIMEOUT_STEPS = 400
 
 
@@ -231,7 +234,9 @@ class FluxRolloutPolicy:
         return action
 
 
-class HybridRolloutPolicy(TeamPolicy):
+class HybridGuard:
+    waypoint_trial = False
+
     def __init__(self, core):
         super().__init__()
         self.core = core
@@ -239,14 +244,50 @@ class HybridRolloutPolicy(TeamPolicy):
         self.learned_steps = {}
         self._handoff_at = None
         self.split = SplitPlan()
+        self.waypoint_steps = {}
+        self._staging = {}
+        self._learned_until = {}
 
     def load(self):
         super().load()
+        if self.waypoint_trial and (self.scene_reader is None or self.goal_reader is None):
+            raise RuntimeError("the waypoint trial requires both ScenePolicy readers")
         self.core.load()
 
     def _act(self, obs):
         self._live_obs = obs
         return super()._act(obs)
+
+    def _waypoint_actions(self, grasp, clear):
+        start = np.asarray(self.state.target, float)
+        goal = self._look_joints(grasp[:2], WAYPOINT_CAMERA_HEIGHT_M, near=start)
+        if goal is None or not clear(goal) or self.clearance is None:
+            return []
+        lift = self._lift(start) if not clear(start) else []
+        if not clear(start) and (not lift or not clear(lift[-1])):
+            return []
+        high_start = lift[-1] if lift else start
+        path = limit_flange_speed(self.kin, start, lift, FLUX_FLANGE_SPEED_MPS)
+        first_high = len(path)
+        path.extend(limit_flange_speed(self.kin, high_start, joint_move(high_start, goal, 0.04),
+                                       FLUX_FLANGE_SPEED_MPS))
+        previous = start
+        guarded = []
+        table_floor = min(self.kin.table_clearance(start)[0], HANDOFF_DISTANCE_M)
+        for i, q in enumerate(path):
+            mid = (previous + q) / 2
+            if (min(self.kin.table_clearance(x)[0] for x in (mid, q)) < table_floor
+                    or (i >= first_high and not (clear(mid) and clear(q)))
+                    or not self._clear_of_arm_and_fixture([mid, q])):
+                return []
+            actions = governed_actions(self.kin, previous, self.state.gripper,
+                                       np.array([[*q, 1. - self.state.gripper]]),
+                                       speed_mps=FLUX_FLANGE_SPEED_MPS)
+            if not actions or not np.allclose(actions[0][0], q - previous, rtol=0., atol=1e-8):
+                return []
+            guarded.append(joint_delta(*actions[0]))
+            previous = q
+        return guarded
 
     def _plan(self, ep, observed_gripper):
         episode = ep.episode_id
@@ -255,6 +296,9 @@ class HybridRolloutPolicy(TeamPolicy):
             self.handoffs[episode] = {"step": obs["step"], "reason": "planned_contact_margin"}
         if episode not in self.handoffs and obs["step"] >= HANDOFF_TIMEOUT_STEPS:
             self.handoffs[episode] = {"step": obs["step"], "reason": "approach_timeout"}
+        if episode not in self.handoffs and episode in self._learned_until \
+                and obs["step"] >= self._learned_until[episode]:
+            self.handoffs[episode] = {"step": obs["step"], "reason": "learned_window"}
         if episode not in self.handoffs and ep.spec is not None and ep.spec.placements and ep.scene is not None:
             part = ep.scene.part(ep.spec.placements[0].part_track_id)
             if part is None or part.kit is None:
@@ -268,6 +312,20 @@ class HybridRolloutPolicy(TeamPolicy):
                             and self.kin.table_clearance(q)[0] > HANDOFF_DISTANCE_M)
 
                 joints = np.asarray(obs["proprio"]["joint_pos"], dtype=float)
+                if self.waypoint_trial:
+                    if episode not in self._staging:
+                        staged = self._waypoint_actions(grasp, clear)
+                        if not staged or len(staged) >= HANDOFF_TIMEOUT_STEPS - obs["step"]:
+                            self.handoffs[episode] = {"step": obs["step"], "reason": "no_clear_waypoint"}
+                            return super()._plan(ep, observed_gripper)
+                        self._staging[episode] = staged
+                    staged = self._staging[episode]
+                    if staged:
+                        actions, self._staging[episode] = staged[:CHUNK_SIZE], staged[CHUNK_SIZE:]
+                        self.waypoint_steps[episode] = self.waypoint_steps.get(episode, 0) + len(actions)
+                        return actions
+                    if clear(self.state.target) and not clear(joints) and episode not in self._learned_until:
+                        return [hold(self.state.gripper)]
                 if not clear(joints) or not clear(self.state.target):
                     self.handoffs[episode] = {"step": obs["step"], "reason": "contact_margin"}
                 else:
@@ -282,7 +340,10 @@ class HybridRolloutPolicy(TeamPolicy):
                         return self.core.predict(*policy_inputs(obs), decode_jpegs(obs["images"]))
 
                     try:
-                        chunk_len = min(CHUNK_SIZE, HANDOFF_TIMEOUT_STEPS - obs["step"])
+                        until = HANDOFF_TIMEOUT_STEPS
+                        if self.waypoint_trial:
+                            until = min(until, self._learned_until.setdefault(episode, obs["step"] + HORIZON))
+                        chunk_len = min(CHUNK_SIZE, until - obs["step"])
                         actions = self.split.actions(obs, self.kin, self.state.target, self.state.gripper,
                                                      predict, allowed, chunk_len=chunk_len)
                     except Exception as exc:
@@ -299,7 +360,18 @@ class HybridRolloutPolicy(TeamPolicy):
         return super()._plan(ep, observed_gripper)
 
 
-def rollout_candidates(policy):
+class HybridRolloutPolicy(HybridGuard, TeamPolicy):
+    pass
+
+
+def rollout_candidates(policy, waypoint_trial=False):
+    if waypoint_trial:
+        from policy.learned.scene_policy import ScenePolicy
+
+        class WaypointPolicy(HybridGuard, ScenePolicy):
+            waypoint_trial = True
+
+        return (("hybrid", WaypointPolicy(policy)), ("scripted", ScenePolicy()))
     return (("flux", policy), ("hybrid", HybridRolloutPolicy(policy)), ("scripted", TeamPolicy()))
 
 
@@ -311,6 +383,8 @@ if modal is not None:
 
     ROOT = Path(__file__).resolve().parents[3]
     PACK = ROOT / "pack"
+    rollout_policy = Path(os.environ.get("RC_FLUX_ROLLOUT_POLICY_DIR", ROOT / "policy"))
+    scene_weights = os.environ.get("RC_FLUX_SCENE_WEIGHTS_DIR")
     app = modal.App("rc-b28-flux-rollout", tags=app_tags("rc-b28-flux-rollout"))
     image = (
         flux_image
@@ -319,7 +393,7 @@ if modal is not None:
               "TRANSFORMERS_OFFLINE": "1", "HF_HOME": "/scratch/hf", "PYTHONPATH": "/root:/opt/engine",
               "RC_SAFETY_STOP": "enforce", "RC_FLUX_TRAJECTORY": "/scratch/flux-trajectory.jsonl"})
         .add_local_python_source("tools")
-        .add_local_dir(ROOT / "policy", "/root/policy")
+        .add_local_dir(rollout_policy, "/root/policy", ignore=["**/__pycache__"])
         .add_local_dir(ROOT / "rc_sdk" / "rc_sdk", "/root/rc_sdk")
         .add_local_dir(ROOT / "tools" / "tasks_extra", "/root/tools/tasks_extra")
         .add_local_dir(ROOT / "tools" / "eval" / "profiles", "/root/tools/eval/profiles")
@@ -327,12 +401,14 @@ if modal is not None:
         .add_local_dir(PACK / "runner" / "rc_runner", "/opt/pack/runner/rc_runner")
         .add_local_dir(PACK / "checks" / "rc_checks", "/opt/pack/checks/rc_checks")
     )
+    if scene_weights:
+        image = image.add_local_dir(scene_weights, "/weights", ignore=[".cache/**"]).env({"RC_WEIGHTS_DIR": "/weights"})
 
     @app.function(image=image, gpu="RTX-PRO-6000", cpu=8, memory=65536, timeout=1200,
                   volumes={"/cache": cache.with_mount_options(read_only=True),
                            "/out": checkpoints.with_mount_options(read_only=True)},
                   block_network=True, single_use_containers=True, max_containers=1)
-    def rollout(run_id: str, step: int, seeds: list[int], denoising_steps: int):
+    def rollout(run_id: str, step: int, seeds: list[int], denoising_steps: int, waypoint_trial: bool):
         import torch
         from rc_sdk.server import PolicyServer
         from tools.eval.packs import build_task_packs
@@ -340,6 +416,7 @@ if modal is not None:
 
         path = Path("/out") / run_id / f"step-{step:04d}"
         packs = build_task_packs("/scratch/rc-packs")
+        tasks = WAYPOINT_TASKS if waypoint_trial else TASKS
         http_times = {}
 
         def record_act(episode_id, step, ms):
@@ -352,21 +429,21 @@ if modal is not None:
             engine_client = _runner()[2].EngineClient(engine.urls[0])
             warmups = {}
             try:
-                for task in TASKS:
+                for task in tasks:
                     for seed in seeds:
                         obs = engine_client.reset(task, seed)["observation"]
                         warmups.setdefault(obs["instruction"], obs)
             finally:
                 engine_client.close()
             policy = FluxRolloutPolicy(path, list(warmups.values()), denoising_steps)
-            for name, candidate in rollout_candidates(policy):
+            for name, candidate in rollout_candidates(policy, waypoint_trial):
                 with PolicyServer(8080, candidate) as server:
                     server.start_load()
                     thread = Thread(target=server.serve_forever, daemon=True)
                     thread.start()
                     try:
                         rows = run_episodes(engine.urls[0], "http://127.0.0.1:8080",
-                                            EvalConfig(TASKS, seeds, act_budget_s=ACT_LIMIT_SECONDS), warmup_acts=0,
+                                            EvalConfig(tasks, seeds, act_budget_s=ACT_LIMIT_SECONDS), warmup_acts=0,
                                             record_act=record_act)
                     finally:
                         server.shutdown()
@@ -380,6 +457,8 @@ if modal is not None:
                         ident = starts[row["task"], row["seed"]]
                         row["handoff"] = candidate.handoffs.get(ident)
                         row["learned_actions_emitted"] = candidate.learned_steps.get(ident, 0)
+                        if waypoint_trial:
+                            row["waypoint_actions_emitted"] = candidate.waypoint_steps.get(ident, 0)
                 results[name] = rows
                 print(json.dumps({"variant": name, "steps": [r["steps"] for r in rows],
                                   "points": [r["score"] for r in rows]}), flush=True)
@@ -393,14 +472,16 @@ if modal is not None:
 
     @app.local_entrypoint()
     def main(run_id: str = "b23-gate400-v1", step: int = 400, seeds: str = "0,1",
-             denoising_steps: int = 2, artifact: str = ""):
+             denoising_steps: int = 2, artifact: str = "", waypoint_trial: bool = False):
         indices = [int(seed) for seed in seeds.split(",")]
         if (not re.fullmatch(r"[\w-]+", run_id) or step < 1 or len(set(indices)) != len(indices)
                 or any(not 0 <= seed < 2**32 for seed in indices) or not 1 <= denoising_steps <= 4):
             raise ValueError("invalid run, checkpoint, seeds or denoising step count")
         if not artifact or not Path(artifact).parent.is_dir() or Path(artifact).exists():
             raise ValueError("provide a new trajectory artifact path in an existing directory")
-        result, payload = rollout.remote(run_id, step, indices, denoising_steps)
+        if waypoint_trial and (len(indices) < 10 or not scene_weights or rollout_policy == ROOT / "policy"):
+            raise ValueError("waypoint trial requires at least 10 seeds, pinned ScenePolicy source and weights")
+        result, payload = rollout.remote(run_id, step, indices, denoising_steps, waypoint_trial)
         with Path(artifact).open("xb") as out:
             out.write(payload)
         print(json.dumps({**result, "trajectory_artifact": artifact}, indent=2))
