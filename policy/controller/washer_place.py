@@ -23,6 +23,7 @@ FINGER_LATERAL_MARGIN_M = 0.002
 PAD_DEPTH_PER_RADIUS = 0.22
 FOLLOWER_SWEEP_M = (0.008, 0.031, 0.102, 0.106)
 PAD_SWEEP_M = (0.014, 0.010, 0.073, 0.139)
+SPRING_SWEEP_M = (0.020, 0.084, 0.050)
 
 
 def supports_bore(placement: Placement) -> bool:
@@ -63,6 +64,11 @@ def _clear_washer_yaws(position: np.ndarray, radius: float, fixture: FixtureEsti
         walls = tuple(bounds for top, bounds in solids if z - depth <= top)
         inner = max(0.0, radius - behind_rim)
         sweeps.append(((outer + inner) / 2, np.array([half_width, (outer - inner) / 2]) + margin, walls))
+
+    # The open spring links can reach the tall block even when the pad and follower clear it.
+    half_width, outer, depth = SPRING_SWEEP_M
+    walls = tuple(bounds for top, bounds in solids if z - depth <= top)
+    sweeps.append((outer / 2, np.array([half_width, outer / 2]) + margin, walls))
 
     def clear(yaw: float) -> bool:
         rel = yaw - fixture.yaw
