@@ -65,6 +65,8 @@ SUITE: dict[str, Any] = {
         "ex_two_nuts_ordered", "ex_washer_and_nut_to_tray", "ex_washer_on_standing_bolt", "ex_washer_over_bore_m30",
         "ex_washer_to_tray"],
     "seeds": [0, 1, 2],
+    # EE #114: proxy hidden 7.96 (v2) vs official hidden 0.00. True until a version reproduces that (v3).
+    "hidden_proxy_uncalibrated": True,
     "profiles": ["public", "eval"],
 }
 SPLITS = ("public", "proxy", "wider")
@@ -77,6 +79,7 @@ MEMORY_MARGIN = 0.85
 FAILURE_P = 0.05  # policy-failure excess over banked must be this significant to fail the gate
 ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
+MIN_GAIN = 1.0  # ranked points: identical completions with slightly better Q/steps give a tight CI but no real gain
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
 # Rep-ending failures on the policy's side (the judge shows them per hidden task: EE #38/#93 had policy_timeout).
@@ -852,14 +855,23 @@ def select() -> dict[str, Any]:
             decision.update(action="keep", reason=f"best gated candidate {cand.name} is the banked best")
         else:
             ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
-            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0)
+            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0 and ci["delta"] >= MIN_GAIN)
+            # Until the suite is calibrated against official hidden scores, hidden-proxy gains alone never promote:
+            # the public split (which matched official to 0.2 pts on #114) must not get worse either.
+            public_ok = (not banked or not SUITE.get("hidden_proxy_uncalibrated")
+                         or res["metrics"]["public"]["mean_points"] >= banked["metrics"]["public"]["mean_points"] - 1e-9)
             decision.update(candidate=cand.name, sha=res["sha"], weights_repo=cand.weights_repo,
                             revision=cand.revision, ranked_points=score,
                             banked_points=banked["metrics"]["ranked"]["mean_points"] if banked else None, ci=ci,
                             on_origin=on_origin(res["sha"]))
-            if not better:
-                decision.update(action="keep", reason=f"{cand.name} not better than banked beyond seed noise "
-                                                       f"(Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, {ci['hi']:+.2f}])")
+            if better and not public_ok:
+                decision.update(action="keep", reason=f"{cand.name}: hidden-proxy gain but public split "
+                                f"{res['metrics']['public']['mean_points']:.1f} < banked "
+                                f"{banked['metrics']['public']['mean_points']:.1f} (proxy uncalibrated: #114 hidden 0.00)")
+            elif not better:
+                decision.update(action="keep", reason=f"{cand.name} not better than banked by ≥ {MIN_GAIN:g} pt beyond "
+                                                       f"seed noise (Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, "
+                                                       f"{ci['hi']:+.2f}])")
             elif not decision["on_origin"]:
                 decision.update(action="blocked", reason=f"{cand.name} commit is on no origin branch")
             else:
