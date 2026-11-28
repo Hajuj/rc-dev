@@ -39,10 +39,13 @@ def result_index(manifest: dict, result: dict, seed: int, profile: str) -> dict[
         raise ValueError(f"result pack differs: {result['meta']['pack']}")
     if result["config"]["profile"] != profile or result["config"]["seeds"] != [seed]:
         raise ValueError("result seeds/profile do not match the benchmark")
+    scheduled = set(result["config"]["tasks"])
+    if unknown := scheduled - manifest["tasks"].keys():
+        raise ValueError(f"scheduled tasks not in the matrix: {sorted(unknown)}")
     episodes = {}
     for row in result["episodes"]:
         task = row["task"]
-        if task not in manifest["tasks"] or task in episodes or row["seed"] != seed:
+        if task not in scheduled or task in episodes or row["seed"] != seed:
             raise ValueError(f"unexpected or duplicate episode: {task}, {row['seed']}")
         episodes[task] = row
     return episodes
@@ -58,6 +61,8 @@ def metrics(tasks: set[str], episodes: dict[str, dict]) -> tuple[int, int, int, 
 
 def _headline(values: tuple) -> str:
     successes, returned, expected, partial, average = values
+    if not expected:
+        return "not run"
     partial = "—" if partial is None else f"{partial:.2f}"
     average = "—" if average is None else f"{average:.2f}"
     return f"{successes}/{returned} (of {expected}); {partial}; {average}"
@@ -86,25 +91,27 @@ def gap_families(manifest: dict) -> dict[str, set[str]]:
 
 def render(manifest: dict, results: dict[str, dict], seed: int, profile: str) -> str:
     indexed = {label: result_index(manifest, value, seed, profile) for label, value in results.items()}
+    scheduled = {label: set(result["config"]["tasks"]) for label, result in results.items()}
     tasks = set(manifest["tasks"])
     lines = ["# Held-out skill coverage matrix", "",
              f"Pack `{manifest['pack']}`; generator seed {manifest['seed']}; rollout seed {seed}; profile `{profile}`.",
              f"{len(tasks)} tasks; real policy entry points, camera-only (no privileged expert).", "",
              "Entries: **completed / returned (of scheduled); mean partial points on scored failures; mean points overall**.",
-             "Missing infrastructure episodes are not failures. Multi-step task results appear in each applicable",
+             "Only scheduled tasks count toward expected episodes; unscheduled cells are not run. Missing",
+             "infrastructure episodes are not failures. Multi-step task results appear in each applicable",
              "cell, not as independent placement scores; the overall row counts each task once.", "",
              "| Pin | Code | Weights | App | Completion; partial; mean |",
              "|---|---|---|---|---|"]
     for label, result in results.items():
         meta = result["meta"]
         lines.append(f"| {label} | {meta['commit']} | {meta['weights']} | {result.get('modal_app_id', '—')} | "
-                     f"{_headline(metrics(tasks, indexed[label]))} |")
+                     f"{_headline(metrics(scheduled[label], indexed[label]))} |")
     lines.extend(["", "## Per-cell results", "",
                   "| " + " | ".join([*FIELDS, *indexed]) + " |",
                   "|" + "---|" * (len(FIELDS) + len(indexed))])
     for cell, members in sorted(grouped_cells(manifest).items()):
         parts = [str(x or "—") for x in cell]
-        parts.extend(_headline(metrics(members, rows)) for rows in indexed.values())
+        parts.extend(_headline(metrics(members & scheduled[label], rows)) for label, rows in indexed.items())
         lines.append("| " + " | ".join(parts) + " |")
     lines.extend(["", "## Gaps to prioritise", "",
                   "Priority 1 is grounded in the public tasks and the rules' assembly/partial-credit definitions;",
@@ -114,7 +121,7 @@ def render(manifest: dict, results: dict[str, dict], seed: int, profile: str) ->
                   "|---|---|---|---|---|"])
     if indexed:
         reference = "B41" if "B41" in indexed else next(reversed(indexed))
-        families = [(family, metrics(members, indexed[reference]))
+        families = [(family, metrics(members & scheduled[reference], indexed[reference]))
                     for family, members in gap_families(manifest).items()]
         families.sort(key=lambda item: (GAPS[item[0]][0], item[1][0] / item[1][1] if item[1][1] else 1, item[0]))
         for family, values in families:
