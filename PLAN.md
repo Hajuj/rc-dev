@@ -1,0 +1,137 @@
+# PLAN: Reality Check (London, Sat 28 – Sun 29 Nov 2026)
+
+Building ends **Sunday 12:30 London** (roster lock and submission cutoff). Read this, then `BOARD.md`.
+Source of truth for rules: `pack/` (contestant pack, git-ignored). If this file disagrees with the pack, the pack wins.
+
+## 1. What wins
+
+| Fact (verified in `pack/`) | Consequence |
+|---|---|
+| Judged run = 6 tasks × 4 reps; 2 public (weight 1), 4 hidden (weight 1.5) → hidden = **75%** of the total | Generalise across part → seat combinations; never special-case public part ids, seeds, phrasings or the nominal fixture pose |
+| Completed rep = 70 + Q × (5 + 10·log2(1200/steps)); not completed < 15 (15/n per placement + up to 4.29/n for distance closed) | **Finishing reliably dominates.** Then precision Q (it multiplies the speed bonus), then speed |
+| An extra part or decoy in a goal's seat scores the rep **0**; a part in another part's seat scores nothing | Never drop clutter in seats; pick the right part by size |
+| Ordered tasks exist (only in-order placements count); neither public task is ordered | Parse "then"/order; default to any order |
+| 1,200 steps (60 s sim) and **90 s cumulative `/act`** per rep; joint step clamped 0.05 rad; 1.5 m/s TCP/elbow speed scaled | Chunks of 16 for free motion; heavy perception only at key moments; plan fast but under the clamp |
+| Policy restarts before each task: load + warmup counts 6× inside the 90-min run | Keep load < ~1 min; warm up in `load()` |
+| Real-arm final: top 3 run the best sim submission unchanged, fixture at nominal pose, real grey PLA prints | Safety (no table hits, sane speeds) and robustness to real images matter for the final |
+| Some judged reps vary the scene **more** than the public ranges | Act on what you see; closed-loop verify each skill |
+
+## 2. The world (verified)
+
+**Parts: SimReady Hardware kit.** The fasteners (and three of the four rooms) are Project Sim's
+[SimReady Hardware](https://huggingface.co/datasets/projectsim/simready-hardware) set made for this event,
+revision `827f45cdffe63ae699351fdba58c50de73e4d40a`, **CC-BY-4.0**. The engine's converted copies are in
+`pack/engine/rc_engine/assets/fasteners/` (`VENDORED.md`, `manifest.json`). **This kit is our single source
+of geometry**: `policy/common/kit.py` holds its dimensions; the expert, perception labels, datagen and
+`tools/tasks_extra/` use only these parts. Every hidden task uses only kit parts, including ones no public task uses.
+Anything we publish that is rendered from these meshes (datasets, perception models) carries the CC-BY attribution
+("SimReady Hardware" by projectsim, CC BY 4.0) in its card.
+
+| Kit id | Dimensions (mm) | Seat |
+|---|---|---|
+| `bolt_m16x50`, `bolt_m24x70`, `bolt_m30x100` | d 16/24/30, L 50/70/100, head k 10/15/18.7, s 24/36/46 | holes `bore_m16` Ø20, `bore_m24` Ø28, `bore_m30` Ø35 (head-up, chamfered) |
+| `nut_m24`, `nut_m30`, `nut_m36` | s 36/46/55, m 21.5/25.6/31 | `hex_m24` 41 AF, `hex_m30` 51 AF, `hex_m36` 60 AF (flats aligned, either face down) |
+| `washer_m33` | ID 34, OD 60, t 5 | tray, flat over the Ø35 hole, around a bolt shank |
+| clutter: `nut_m12/m16/m20`, `washer_m12/m16/m20` | small | must stay out of goal seats |
+
+All parts are grey PLA (one shared shade per episode). Fixture: `fixture_v3.json` (tray on the robot's left,
+block 115 mm, 3 bores at x=7.2 mm, 3 hex pockets at x=77.35 mm, fixture-local, +x away from the robot).
+Fixture pose varies ±4 cm, ±15°; side cameras ±1.5 cm/±1.5°; wrist camera fixed. Tabletop at z = −0.187 m
+in the base frame. HOME_Q = `[-2.932028, -1.278959, -2.076159, -1.365526, 1.570474, 0.615173307]`.
+
+**Goal grammar** (`engine/rc_engine/tasks/tabletop.py`, `Goal`): `{part, seat}` (tray, a hole, a hex pocket;
+a washer "in" a hole lies flat over its mouth); `{part, seat: tray, pose: standing}` (bolt on its head in
+the tray); `{part, seat: <hole>, on: <washer>}` (bolt through a washer into the hole);
+`{part, on: <bolt>}` (washer around a bolt standing on its head). Plus decoys and an optional order.
+Hidden tasks are this same JSON in a hidden pack, so **our `tools/tasks_extra/` pack covers every one of these
+shapes** with every kit part.
+
+**Start states:** bolt lying, standing on its head, or leaning on the fixture; nut flat or standing on a flat;
+washer flat. Up to two extra small parts.
+
+**Engine hooks for the expert** (`TabletopEnv`): `part_pose(name)`, `seated_pose(goal)`, `bolt_points(name)`;
+tasks in `assets/tasks/*.json`; `packs.py:load_packs(dir, catalog)` registers extra packs.
+
+## 3. Architecture: one shared controller
+
+```
+cameras ─► perception ─► SceneEstimate ─┐
+instruction + goal images ─► taskspec ─► TaskSpec ─┴─► controller (state machine + IK) ─► joint deltas ─► safety ─► /act
+engine ground truth ───────► SceneEstimate (privileged) ─► same controller = expert + data generator
+```
+
+Runtime code lives in `policy/` (this repo's root is the submission; `policy/` is the starter's package):
+
+| Folder | What | Interface |
+|---|---|---|
+| `policy/common/` | Shared dataclasses `SceneEstimate`, `PartEstimate`, `FixtureEstimate`, `TaskSpec`, `Placement`; `kit.py` (SimReady dims, fixture seats); `config.py` (HF_ORG, HOME_Q, limits) | imported by everything |
+| `policy/controller/` | State machine per placement: pregrasp → align → descend → grasp → lift → reorient → over seat → insert → release → retreat. IK via mink (ikpy fallback) on the engine's MuJoCo model; ≤ 0.05 rad deltas in 16-step chunks; commanded-target tracking from HOME_Q; verify step after grasp/insert | `Controller.plan(scene, spec, state) -> list[action]` |
+| `policy/perception/` | v0 classical: cyan fixture by colour + PnP; grey parts by segmentation; kind/size from kit dims. v1: keypoint/heatmap net trained on sim renders (free labels), triangulated across side views, refined with the wrist camera | `Perception.estimate(obs) -> SceneEstimate` |
+| `policy/taskspec/` | Closed-grammar instruction parser: kind; smaller/shorter/larger/M-size; "nearer the tray"; seat = tray / matching hole / matching hex pocket / over a hole / on a bolt / standing; "then" = order; cross-checked against goal images | `parse(instruction, scene, goal_obs) -> TaskSpec` |
+| `policy/learned/` | Optional end-to-end model wrapper (ACT/SmolVLA/FLUX 3 Action), outputs deltas through safety | later |
+
+Dev-only code lives in `tools/` (never imported by `policy/`):
+
+| Folder | What |
+|---|---|
+| `tools/expert/` | Controller + privileged ground truth from the engine = scripted expert and data generator. Handles bolts lying/on head/leaning, nuts flat/on edge, washers |
+| `tools/tasks_extra/` | Our own task pack (same JSON as `assets/tasks/`): every part → seat combination, ordered and multi-part tasks, all goal shapes above, paraphrased instructions |
+| `tools/datagen/` | Modal jobs running the expert across seeds/rooms/tasks → LeRobot episodes + perception labels, pushed to the team HF org by `hf_push` |
+| `tools/train/` | Perception model; E2E baseline (ACT or SmolVLA) on expert data + `w3joe/reality-check-dataset` (rev `v3.0`); optional FLUX 3 Action LoRA side bet |
+| `tools/eval/` | Engine + policy on Modal; scores public + tasks_extra seeds; per-task success, Q, steps, `/act` p95 → `docs/results.md` |
+| `tools/hf_push.py`, `hf_pull.py`, `prepare_submission.py`, `sync.sh` | HF publishing, `/weights`-identical pulls, submission check, team sync |
+
+**Submission:** this repo is public and is the submission (teammate decision `508f27f`). P1 submits
+`<this repo URL> @ <commit SHA>` + `<HF_ORG>/<model> @ <revision SHA>` after `tools/prepare_submission.py`
+prints ALL PASS. To publish only the submitted commit, push it to a fresh repo (`git push <fresh> <sha>:main`).
+
+## 4. Team and ownership
+
+| ID | Who | Owns (folders) | Machine |
+|---|---|---|---|
+| P1 | Matteo: lead, integration, submissions | `policy/taskspec/`, `policy/common/`, `policy/entry.py`, `manifest.json`, `tools/tasks_extra/`, `tools/hf_*.py`, `tools/prepare_submission.py`, `tools/sync.sh`, PLAN.md, BOARD.md Pinned/Decisions/backlog | Weak laptop: **Modal only**. Also runs Devin on backlog rows |
+| P2 | (NVIDIA GPU) | `policy/controller/`, `policy/kinematics.py`, `policy/safety.py`, `policy/episode.py`, `tools/expert/` (**critical path**) | Local engine with EGL (Docker `--gpus all`) |
+| P3 | (NVIDIA GPU) | `policy/perception/`, `tools/train/perception/` | Local engine with EGL |
+| P4 | (Mac) | `tools/datagen/`, `tools/train/` (infra, E2E), `tools/eval/`, `policy/learned/` | Engine native on macOS (`MUJOCO_GL=cgl`), Modal |
+
+`policy/common/` changes: announce on BOARD.md first (everyone imports it).
+
+## 5. Timeline (London)
+
+| When | Milestone |
+|---|---|
+| Sat 13:30 | Repo ready; everyone on Modal + HF org with `HF_TOKEN`; engine running for P2/P3/P4; **submit the starter example** to prove the pipeline |
+| 15:00 | Expert v0 solves `bolt_to_tray` with privileged state; parser v0; classical perception v0 |
+| 17:00 | Expert ≥ 80% on both public tasks; datagen running; hybrid v0 (classical perception + controller) submitted |
+| 19:00 | Venue closes. Overnight jobs launched (datagen incl. tasks_extra, perception training, E2E, optional FLUX); Devin has overnight rows; ≥ 2 people continue remotely |
+| Overnight | Integrate learned perception, eval, submit hourly |
+| Sun 09:00–11:30 | Robustness (`real_cell` room, wider variation) and speed; **last submission by 11:30** (hourly cooldown) |
+| Sun 12:30 | Cutoff. 13:00 qualitative judging: one person prepares a 3-minute explanation |
+
+## 6. Budget (Modal $500 per person, $2,000 total)
+
+Each person's runs use their own workspace. Team caps: datagen $500, perception $400, E2E $400, eval $200,
+FLUX $200, reserve $300. Cheap GPUs (L4/T4) for rendering and eval; A100/H100 only for training. Log spend
+in your BOARD.md section at each milestone.
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Expert can't reorient lying/leaning bolts (head-up insert needs a regrasp) | Regrasp primitive: lay flat → side grasp → place standing in tray/on table → top grasp; or push-to-stand against fixture. Measure per start state |
+| Perception precision (holes have ~2.5–5 mm clearance; side cams jitter ±1.5 cm/±1.5°) | Fixture pose from its known geometry (cyan, PnP) in both side views; per-episode extrinsic refinement; wrist-camera refinement before insert; compliance via chamfers |
+| `/act` latency (90 s budget, ~23 ms overhead/call) | 16-step chunks; perception at episode start, pre-grasp, pre-place only; measure p95 in practice |
+| Hidden-task phrasing / goal shapes | Closed grammar over kit names + goal-image cross-check; tasks_extra paraphrase set; fall back to goal-image diff when parse is ambiguous |
+| Wrist-1 capsule hits table on default IK branch when tool is horizontal ~15 cm up (api.md) | Choose branch/heading; check capsule heights in a test |
+| Memory limit not final | Track peak in practice; bf16; load once |
+| Merge conflicts | Own folders only; small commits; `tools/sync.sh` every 5 min; `policy/common/` changes announced |
+| Public repo exposes our strategy and code to other teams | Accepted by the one-public-repo decision; keep secrets out; reconsider (private dev + fresh public push per submission) if it matters |
+| Failed submissions burn the cooldown | `tools/prepare_submission.py` ALL PASS + practice run before every submission |
+
+## 8. Open questions
+
+1. **Confirm with organisers** that a scripted controller driven by learned (camera-based) perception is OK ("any model that works from the cameras can drive the arm"; no track declaration).
+2. Final memory limit and container CPU (dashboard).
+3. Is the protective stop (`RC_SAFETY_STOP=enforce`) ever announced as on for judging?
+4. Can a hidden task ask for a part that is absent or ambiguous by size alone (e.g. two nuts)? Plan: goal-image diff decides.
+5. Does `w3joe/reality-check-dataset` (real arm, absolute joint actions) help the hybrid at all, or only the E2E baseline?

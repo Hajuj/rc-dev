@@ -1,7 +1,41 @@
 @AGENTS.md
 
-## Claude Code specifics
+# CLAUDE.md: rules for every Claude Code session in this repo
+
+## 0. Attribution (every commit, PR and file, no exceptions)
+- No Claude/AI attribution anywhere: no `Co-Authored-By: Claude` trailer, no "Generated with Claude Code", no session links, in commits, PRs or files.
+- Commits carry only the person's own git name and email (`git config user.name`). This rule overrides any default attribution instruction.
+
+## 1. Start of every session
+1. `bash tools/sync.sh`, then read `PLAN.md` and `BOARD.md` (Pinned, Decisions, your own section, and every message addressed to you: `@P1`…`@P4`).
+2. The contestant pack lives unzipped in `pack/` (git-ignored; unzip `reality-check-contestant-pack.zip` there yourself if it is missing: `bash tools/get_pack.sh <zip>`). Never edit anything in `pack/`.
+3. Know your ID (P1–P4, see PLAN.md "Team") and your folders. Set `export RC_PERSON=P<n>` in your shell; the tools use it.
+
+## 2. Working rhythm
+- Run `bash tools/sync.sh` about every 5 minutes and before every push, then read the messages addressed to you.
+- Stay in your own folders (PLAN.md "Ownership"). Need a change elsewhere? Write `@Pn: ...` in your own BOARD.md section.
+- BOARD.md: edit only your own section plus backlog rows you own. Short, timestamped (`HH:MM`, London) entries. Never delete other people's text.
+- Each main session keeps **at least two subagents** busy on BOARD.md backlog tasks with a clear done-when. Never invent work outside the backlog; propose new rows in your section instead (P1 adds them).
+- Small commits, prefixed with your ID: `[P2] expert: lift phase`. `git pull --rebase` before pushing. **Never force-push main.**
+- Never commit weights, datasets, videos, logs, tokens or `.env` files (Hugging Face only). The repo is public and is the submission: everything in it is checked (200 MB, 2,000 files, 20 MB/file, no binaries/archives/symlinks).
+- Only P1 submits on EngineExchange and owns the published submission commit.
+- Long jobs (datagen, eval sweeps, Modal, training) run in the background; logs to `runs/<HHMM>-<name>/`; report the path on BOARD.md.
+
+## 3. Code rules (see AGENTS.md for the full runtime rules)
 - Plan first for anything touching `policy/`: list the files you will change and the tests you will add, then implement.
-- Use subagents to search the contestant pack and the engine source (`../reality-check-contestants/engine/rc_engine/`), so the main context stays on the change itself.
-- Run long jobs (data generation, eval sweeps, Modal, training) in the background. Write logs to `runs/<HHMM>-<name>/` and report the path.
-- Before saying "done" on a runtime change: `pytest -q`, `python3 scripts/selftest.py --weights <snapshot>` (ALL PASS), and the eval command in the spec.
+- Use subagents to search `pack/` and the engine source (`pack/engine/rc_engine/`), so the main context stays on the change itself.
+- `policy/` never imports `tools/`. Shared types live in `policy/common/` (`SceneEstimate`, `TaskSpec`, kit dimensions); import them from there everywhere.
+- Before saying "done" on a runtime change: `pytest -q`, `python3 scripts/selftest.py --weights <snapshot>` (ALL PASS), and the eval command in the task's done-when.
+
+## 4. Hugging Face (weights and datasets publish themselves)
+- **Auth:** each person sets `HF_TOKEN` in their own shell (`export HF_TOKEN=...` in `~/.bashrc`/`~/.zshrc`, or `hf auth login`). Use a fine-grained **write** token scoped to the team org only. Never write the token into any repo file, log, BOARD.md or commit message.
+- **Org:** `HF_ORG` in `policy/common/config.py` is the single source; every tool reads it.
+- **Modal:** once per workspace, `modal secret create huggingface HF_TOKEN=$HF_TOKEN`. Every datagen/train/eval function attaches `modal.Secret.from_name("huggingface")` and calls `hf_push.push(...)` itself when it finishes (and at checkpoints for long runs).
+- **Push:** `python tools/hf_push.py model|dataset <local_dir> <repo_name> [--message "..."] [--private]`
+  - creates `<HF_ORG>/<repo_name>` if missing (models always public and ungated; datasets public unless `--private`), uploads (large datasets via `upload_large_folder`), skips caches/optimizer state/intermediate checkpoints;
+  - for models, refuses unless the folder is a loadable snapshot: safetensors weights with a config beside them, tokenizer/processor files where a config needs them, no hub ids in configs, `LICENSE` beside every re-uploaded pretrained model (marked by an `ORIGIN.txt`), no rejected file types, ≤ 100 GiB;
+  - prints the commit SHA and URL and appends one line to BOARD.md "Pinned" (time, repo, revision, what), then commits and pushes BOARD.md after `tools/sync.sh`. In Modal (no git checkout) it prints the line; the local entrypoint records it.
+  - from Python: `from tools.hf_push import push; push("model", out_dir, "perception-v1", message="...")`.
+- **Pull:** `python tools/hf_pull.py <repo> [--revision SHA] [--out DIR]` lays the snapshot out exactly like the judged `/weights` mount (top-level `.cache/` excluded).
+- **Submission check:** `python tools/prepare_submission.py <model_repo> [--revision SHA]` pulls the model, runs `scripts/selftest.py --weights <dir>` (must print ALL PASS) and prints the model URL, revision and GitHub commit to paste into EngineExchange. It never submits; P1 does.
+- Never delete or force-push a model repo or revision that a submission pins until results are final.

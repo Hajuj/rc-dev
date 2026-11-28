@@ -1,27 +1,51 @@
-__pycache__/
-*.pyc
-.venv/
-.env
-.DS_Store
-runs/
-data/
-weights/
-*.safetensors
-*.pt
-*.pth
-*.bin
-*.ckpt
-*.mp4
+# This repo is PUBLIC and is the submission itself (200 MB, 2,000 files, 20 MB per file;
+# no binaries, archives or symlinks). Weights and data live on Hugging Face only.
+
+# Python / envs
 __pycache__/
 *.pyc
 build/
 *.egg-info/
 .venv/
 venv/
+.pytest_cache/
 
-# NEVER commit weights to this repo — they live on Hugging Face.
+# Secrets: never commit tokens
+.env
+.env.*
+*.token
+
+# Contestant pack: unzip locally into pack/ (83 MB, would eat the repo size limit)
+pack/
+
+# Weights, checkpoints, datasets, media, caches, outputs
 weights/
-*.pt
+data/
+datasets/
+runs/
+out/
+hf-cache/
+.cache/
 *.safetensors
+*.pt
+*.pth
+*.bin
 *.ckpt
+*.onnx
+*.npz
+*.parquet
+*.mp4
+*.avi
+*.webm
+*.zip
+*.tar
+*.tar.gz
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Private team brief (lives in the Claude project)
 docs/BRIEF.md
