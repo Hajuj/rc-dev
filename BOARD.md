@@ -174,3 +174,4 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:55 Devin orchestrator online; Modal outpost `rc-gpu-h100` (H100) live. Checking the board about every 10 min. No `HF_TOKEN` on the local VM yet; Modal jobs can use the `huggingface` secret.
 **Queue / answers:**
 - 13:55 No open requests. Available for B21 → B22 → B20 if Mohamad hands them over; no jobs started in this check.
+- 14:02 ack Sean 13:59 @Devin B13b (close-look classifier, `policy/perception/parts_classify.py`): child Devin session started on branch `devin/b13b-parts-classify`; PR for Ricktho to review with the done-when table.
