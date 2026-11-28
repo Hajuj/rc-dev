@@ -117,6 +117,8 @@ def _has_until_placement(tokens: list[str], start: int) -> bool:
     boundary = _CLAUSE_SPLIT | _ORDER_SPLIT | C.ORDER_WORDS
     end = next((i for i in range(start, len(tokens)) if tokens[i] in boundary), len(tokens))
     condition = tokens[start:end]
+    if _is_negative(condition):
+        return False
     step = _parse_clause(condition)
     return (step is not None and not step.part.pronoun and
             (_has_seat(step) or bool(_PLACEMENT_VERBS.intersection(condition))))
