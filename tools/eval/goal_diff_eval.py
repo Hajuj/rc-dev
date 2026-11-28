@@ -18,7 +18,6 @@ if not __package__:
 
 from policy.common.kit import SEATS, SeatKind  # noqa: E402
 from policy.common.types import FixtureEstimate  # noqa: E402
-from policy.kinematics import Kinematics  # noqa: E402
 from policy.perception.camera import Camera, camera_from_mujoco, quat_wxyz_to_matrix  # noqa: E402
 from policy.taskspec import config  # noqa: E402
 from policy.taskspec.goal_diff import goal_occupancy  # noqa: E402
@@ -78,6 +77,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recordings", type=Path, help="directory containing B35 episodes")
     args = parser.parse_args(argv)
+
+    from policy.kinematics import Kinematics
+
     pose = Kinematics().wrist_camera(config.GOAL_ARM_Q)
     camera = camera_from_mujoco(pose.position, pose.rotation)
     try:

@@ -43,6 +43,7 @@ def test_report_compares_unique_bore_and_pocket_goals(tmp_path: Path) -> None:
 
 
 def test_missing_goal_cannot_count_as_empty(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    pytest.importorskip("mujoco")
     folder = _episode(tmp_path, "missing", [], set())
     (folder / "goal" / "wrist.jpg").unlink()
     with pytest.raises(SystemExit) as exc:
