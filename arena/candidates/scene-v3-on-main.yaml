@@ -1,0 +1,8 @@
+name: scene-v3-on-main
+owner: Mohamad
+branch: arch/scene-cand
+sha: d2b77bee334390b7370dbbb1e9ddc7fc9577cf9b
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: B41 ScenePolicy v3 on current main: learned scene reader + goal reader -> main controller merged with b10-stretch skills (washer over hole, washer on bolt, ordered) + tray release + wrist-branch guard; Modal in-process suite 125/220 public, 126/220 eval, 0 stops, max 97 N

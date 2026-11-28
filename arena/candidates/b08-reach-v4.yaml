@@ -1,0 +1,8 @@
+name: b08-reach-v4
+owner: Devin
+branch: devin/scene-b08-upright-reach
+sha: 6520e5cb1bc057629ccb2f43f5f6d947ae0c3fc5
+weights_repo: JobSeekers/rc-policy-weights
+revision: 8c3cd1cc067317f40d364bfeb0a3b421dfa7baff
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: 6520e5c (Scene-B08 upright reach, 59.76 with c5bf134) + scene-v4 reader weights 8c3cd1cc (drop-in per Devin 20:45)

@@ -42,9 +42,10 @@ def test_classifies_offset_washer_by_metric_diameter(camera: Camera, part_id: st
 
 
 def _draw_lying_bolt(image: np.ndarray, camera: Camera, origin: np.ndarray, angle: float) -> np.ndarray:
-    direction = np.array([np.cos(angle), np.sin(angle), 0])
+    tilt = np.arctan2(0.006, 0.070)
+    direction = np.array([np.cos(angle) * np.cos(tilt), np.sin(angle) * np.cos(tilt), np.sin(tilt)])
     across = np.array([-np.sin(angle), np.cos(angle), 0])
-    up = np.array([0, 0, 1])
+    up = np.cross(direction, across)
     for left, right, width, count, color in (
         (-0.0425, 0.0275, 0.012, 72, (186, 182, 183)),
         (0.0275, 0.0425, 0.036 / np.sqrt(3), 6, (223, 218, 220)),
@@ -57,13 +58,14 @@ def _draw_lying_bolt(image: np.ndarray, camera: Camera, origin: np.ndarray, angl
 
 def test_finds_bolt_body_origin_and_head_direction(camera: Camera) -> None:
     image = _blank()
-    origin = np.array([0.107, -0.247, TABLE_Z_M + 0.018])
+    origin = np.array([0.107, -0.247, TABLE_Z_M + 0.0156])
     direction = _draw_lying_bolt(image, camera, origin, 0.63)
     estimate = classify_part(image, camera, camera.position[:2])
     assert estimate.part_id == "bolt_m24x70"
     assert estimate.start_state == StartState.LYING
     assert np.linalg.norm(np.array(estimate.position) - origin) < 0.002
     assert quat_wxyz_to_matrix(estimate.orientation)[:, 0] @ direction > 0.99
+    assert quat_wxyz_to_matrix(estimate.orientation)[2, 0] == pytest.approx(direction[2], abs=0.01)
 
 
 @pytest.mark.parametrize("with_nearby_bolt", [False, True])
@@ -85,7 +87,7 @@ def test_distinguishes_small_hex_nut_from_round_washer(camera: Camera, with_near
     _fill(image, camera, np.column_stack((hole, np.full(len(hole), top))), (52, 81, 102))
     prior = camera.position[:2]
     if with_nearby_bolt:
-        _draw_lying_bolt(image, camera, np.array([0.124, -0.245, TABLE_Z_M + 0.018]), np.pi / 2)
+        _draw_lying_bolt(image, camera, np.array([0.124, -0.245, TABLE_Z_M + 0.0156]), np.pi / 2)
         prior = xy + np.array([0.013, 0])
     estimate = classify_part(image, camera, prior)
     assert estimate.part_id == nut.part_id
