@@ -7,7 +7,9 @@ with forward kinematics before it is returned:
   (0.45 m/s against the 0.6 m/s stop), and so is one the runner itself would scale (TCP or elbow over 1.5 m/s),
   so the commanded-target tracking stays exact;
 - box and joint ranges: a step that would leave the safety box (minus a margin) or the J1/J3 ranges is replaced
-  by a hold, unless the arm is already outside the margin and the step moves it back in.
+  by a hold, unless the arm is already outside the margin and the step moves it back in;
+- table: the same rule keeps the TCP above the height at which the finger pads would press on the tabletop
+  (not a simulated stop, but a force stop on the real arm).
 
 Uses the commanded target and FK only, never `ee_pos`.
 """
@@ -18,7 +20,7 @@ from typing import Sequence
 import numpy as np
 
 from policy.common.config import (
-    CONTROL_HZ, ELBOW_INDEX, ELBOW_LIMIT_RAD, JOINT_LIMIT_RAD, MAX_JOINT_STEP_RAD, MAX_TCP_SPEED_MPS)
+    CONTROL_HZ, ELBOW_INDEX, ELBOW_LIMIT_RAD, JOINT_LIMIT_RAD, MAX_JOINT_STEP_RAD, MAX_TCP_SPEED_MPS, TABLE_Z_M)
 from policy.kinematics import Kinematics
 from policy.learned.act_config import ActRuntime
 from policy.safety import J1_RANGE, J3_RANGE, JointStep
@@ -41,7 +43,8 @@ def safety_margin(kin: Kinematics, q: Sequence[float], runtime: ActRuntime) -> f
     box = kin.safety_box_margin(q) - runtime.box_margin_m
     j1 = min(q[0] - J1_RANGE[0], J1_RANGE[1] - q[0]) - runtime.joint_margin_rad
     j3 = min(q[ELBOW_INDEX] - J3_RANGE[0], J3_RANGE[1] - q[ELBOW_INDEX]) - runtime.joint_margin_rad
-    return float(min(box, j1, j3))
+    table = float(kin.tcp(q).position[2]) - (TABLE_Z_M + runtime.min_tcp_height_m)
+    return float(min(box, j1, j3, table))
 
 
 def limit_speed(kin: Kinematics, start: np.ndarray, dq: np.ndarray, runtime: ActRuntime) -> np.ndarray:

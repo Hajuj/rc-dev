@@ -1,0 +1,153 @@
+"""B23 diagnostics: roll ActPolicy out in-process and say how far each repetition got (reach, grasp, carry, place).
+
+The runner's score says whether a repetition completed; this adds the engine's ground truth along the way, which
+is what tells a policy that never reaches the part from one that drops it over the tray. Not a score: use
+tools/eval/act_eval.py (the pack's runner) for the numbers that count.
+
+    MUJOCO_GL=cgl RC_WEIGHTS_DIR=runs/<HHMM>-act/weights PYTHONPATH=pack/engine:rc_sdk:. \
+        python -m tools.train.act.rollout --tasks bolt_to_tray,ex_nut_m24_to_pocket --seeds 0-2 --workers 3
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import tempfile
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from tools.eval.packs import build_task_packs
+
+BASE_Z = 0.187              # base_link above the world origin
+JPEG_QUALITY = 90
+REACH_XY_M = 0.03           # TCP this close (horizontally) to the part counts as having reached it
+LIFT_M = 0.02               # part raised this much above where it started counts as grasped
+MAX_STEPS = 1200
+
+_catalog: Any = None
+_policy: Any = None
+
+
+def _init_worker(packs_dir: str) -> None:
+    global _catalog, _policy
+    tasks = importlib.import_module("rc_engine.tasks")  # dev-only: pack/engine on PYTHONPATH
+    importlib.import_module("rc_engine.packs").load_packs(packs_dir, tasks_catalog := tasks.builtin_catalog())
+    _catalog = tasks_catalog
+    from policy.learned.act_policy import ActPolicy
+
+    _policy = ActPolicy()
+    _policy.load()
+
+
+def rollout(job: tuple[str, int, str, int]) -> dict:
+    """One repetition; milestones are for the first goal's part."""
+    from policy.safety import validate_action
+
+    task, seed, profile, max_steps = job
+    schema = importlib.import_module("rc_engine.schema")
+    env = _catalog.make(task)
+    started = time.perf_counter()
+    try:
+        raw = env.reset(seed=seed, options={"profile": profile} if profile != "public" else None)
+        goal = env.task.goals[0]
+        slot = env._tray_slots().get(goal.part, (0, 1))  # noqa: SLF001 - diagnostics read the engine's truth
+        start_pos = env.part_pose(goal.part)[0].copy()
+        trace = {"reach_xy": [], "lift": [], "goal_dist": [], "close_cmd": []}
+        step, result, stop, act_s = 0, None, None, 0.0
+        episode_id = f"{task}-{profile}-{seed}"
+        while step < max_steps and not (result is not None and result.done):
+            obs = schema.encode_obs(env.spec, step, raw, JPEG_QUALITY)
+            obs["episode_id"] = episode_id
+            t0 = time.perf_counter()
+            action = _policy.act(obs)
+            act_s += time.perf_counter() - t0
+            for values, gripper in validate_action(action):
+                result = env.step(schema.JointDelta(tuple(values), gripper))
+                raw, step = result.obs, step + 1
+                part = env.part_pose(goal.part)[0]
+                tcp = np.asarray(raw.ee_pos) + [0.0, 0.0, BASE_Z]
+                trace["reach_xy"].append(float(np.linalg.norm(tcp[:2] - part[:2])))
+                trace["lift"].append(float(part[2] - start_pos[2]))
+                trace["goal_dist"].append(float(env._goal_distance(goal, *slot)))  # noqa: SLF001
+                trace["close_cmd"].append(gripper < 0.5)
+                stop = stop or (result.limits or {}).get("protective_stop")
+                if result.done or step >= max_steps:
+                    break
+        closes = [i for i, c in enumerate(trace["close_cmd"]) if c]
+        peaks = (result.limits or {}).get("safety_peaks", {}) if result else {}
+        return {
+            "task": task, "seed": seed, "profile": profile, "steps": step,
+            "success": bool(result and result.success), "points": round(float(result.score), 1) if result else 0.0,
+            "doneness": round(float(result.doneness), 3) if result else 0.0,
+            "protective_stop": f"{stop.get('limit')}={stop.get('value'):.3f}" if stop else None,
+            "reached": min(trace["reach_xy"], default=9.0) < REACH_XY_M,
+            "min_reach_xy_m": round(min(trace["reach_xy"], default=9.0), 3),
+            "first_close_step": closes[0] if closes else None,
+            "reach_xy_at_first_close_m": round(trace["reach_xy"][closes[0]], 3) if closes else None,
+            "grasped": max(trace["lift"], default=0.0) > LIFT_M,
+            "max_lift_m": round(max(trace["lift"], default=0.0), 3),
+            "goal_dist_start_m": round(trace["goal_dist"][0], 3) if trace["goal_dist"] else None,
+            "goal_dist_min_m": round(min(trace["goal_dist"], default=9.0), 3),
+            "goal_dist_end_m": round(trace["goal_dist"][-1], 3) if trace["goal_dist"] else None,
+            "part_moved_m": round(float(np.linalg.norm(env.part_pose(goal.part)[0] - start_pos)), 3),
+            "tcp_force_peak_n": round(float(peaks.get("tcp_force_n", 0.0)), 0),
+            "act_s": round(act_s, 1), "seconds": round(time.perf_counter() - started, 1),
+        }
+    finally:
+        env.close()
+
+
+def stage(row: dict) -> str:
+    """The furthest milestone a repetition got to."""
+    if row["success"]:
+        return "completed"
+    if row["protective_stop"]:
+        return f"protective stop ({row['protective_stop']})"
+    if row["grasped"]:
+        near = row["goal_dist_min_m"] is not None and row["goal_dist_min_m"] < 0.05
+        return "grasped, carried to the goal, not completed" if near else "grasped, not carried to the goal"
+    if row["reached"]:
+        return "reached the part, no grasp"
+    return "never reached the part"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--tasks", required=True)
+    ap.add_argument("--seeds", default="0-2")
+    ap.add_argument("--profile", choices=("public", "eval"), default="public")
+    ap.add_argument("--max-steps", type=int, default=MAX_STEPS)
+    ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--holdout", action="store_true", help="also load tools/eval/tasks_holdout")
+    ap.add_argument("--out", type=Path, default=None)
+    args = ap.parse_args()
+    lo, _, hi = args.seeds.partition("-")
+    jobs = [(task, seed, args.profile, args.max_steps)
+            for task in args.tasks.split(",") for seed in range(int(lo), int(hi or lo) + 1)]
+    with tempfile.TemporaryDirectory(prefix="rc-packs-") as packs_dir:
+        build_task_packs(packs_dir, with_tasks=True, with_holdout=args.holdout)
+        with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker, initargs=(packs_dir,)) as pool:
+            rows = list(pool.map(rollout, jobs, chunksize=1))
+    for row in rows:
+        print(f"{row['task']} seed {row['seed']}: {stage(row)} | steps {row['steps']}, pts {row['points']}, "
+              f"min TCP-part xy {row['min_reach_xy_m']} m, first close at step {row['first_close_step']} "
+              f"({row['reach_xy_at_first_close_m']} m off), max lift {row['max_lift_m']} m, goal dist "
+              f"{row['goal_dist_start_m']} -> min {row['goal_dist_min_m']} -> end {row['goal_dist_end_m']} m, "
+              f"force peak {row['tcp_force_peak_n']:.0f} N")
+    stages: dict[str, int] = {}
+    for row in rows:
+        key = stage(row).split(" (")[0]
+        stages[key] = stages.get(key, 0) + 1
+    print("stages:", json.dumps(stages))
+    if args.out:
+        args.out.mkdir(parents=True, exist_ok=True)
+        (args.out / "rollouts.json").write_text(json.dumps(rows, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

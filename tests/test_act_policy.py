@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_sdk/rc_sdk
     sys.path.insert(0, str(ROOT / "rc_sdk"))
 
-from policy.common.config import ELBOW_INDEX, HOME_Q, MAX_JOINT_STEP_RAD  # noqa: E402
+from policy.common.config import ELBOW_INDEX, HOME_Q, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
 from policy.kinematics import Kinematics  # noqa: E402
 from policy.learned.act_config import CONFIG_FILE, SUBDIR, VIEWS, WEIGHTS_FILE, ActConfig, ActRuntime  # noqa: E402
 from policy.learned.act_governor import govern, safety_margin  # noqa: E402
@@ -236,6 +236,19 @@ def test_governor_never_leaves_the_safety_box_or_joint_ranges(kin: Kinematics, d
             assert (J3_RANGE[0] + runtime.joint_margin_rad - EPS <= q[ELBOW_INDEX]
                     <= J3_RANGE[1] - runtime.joint_margin_rad + EPS)
         _replay(kin, q - sum(np.array(v) for v, _ in steps), steps, runtime)
+
+
+def test_governor_keeps_the_gripper_off_the_table(kin: Kinematics) -> None:
+    runtime = ActRuntime()
+    q = np.array(HOME_Q)
+    lowest = np.inf
+    for _ in range(80):                                     # drive the TCP straight down, 1 cm per step
+        down = np.linalg.pinv(kin.tcp_jacobian(q)[:3]) @ np.array([0.0, 0.0, -0.01])
+        steps = govern(kin, q, [down] * 4, [0.0] * 4, runtime)
+        for values, _ in steps:
+            q = q + np.array(values)
+            lowest = min(lowest, kin.tcp(q).position[2] - TABLE_Z_M)
+    assert runtime.min_tcp_height_m - EPS <= lowest < runtime.min_tcp_height_m + 0.02    # went down, then held
 
 
 def test_governor_random_chunks_stay_safe(kin: Kinematics) -> None:

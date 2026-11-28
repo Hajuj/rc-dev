@@ -53,6 +53,9 @@ class ActRuntime:
     flange_step_m: float = 0.0225
     box_margin_m: float = 0.02
     joint_margin_rad: float = 0.035
+    # Lowest TCP (palm frame) height above the tabletop: the finger pads are about 0.095 m below it and the
+    # expert never goes under 0.105 m, so anything lower is the gripper pressing on the table.
+    min_tcp_height_m: float = 0.10
     # The expert's gripper commands are 0 or 1; a hesitant 0.5 would half-close on a part.
     gripper_threshold: float = 0.5
 
