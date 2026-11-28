@@ -22,11 +22,12 @@ def test_washer_approach_clears_tip_and_targets_bearing_face(bolt_id: str) -> No
     assert stack_kind(washer, bolt, Placement("ring", "", on="base")) == PartKind.WASHER
     assert stack_kind(bolt, washer, Placement("base", "bore_m30", on="ring")) == PartKind.BOLT
     p = DEFAULT_PARAMS
-    release, approach = washer_on_bolt(bolt, 0.0, p.washer_grasp_height_m, p)
+    drop = 0.135                                  # TCP above the held washer's underside
+    release, approach = washer_on_bolt(bolt, 0.0, drop, p)
     bearing_z = bolt.position[2] - (bolt.kit.length - bolt.kit.height) / 2000
     np.testing.assert_allclose(release.position[:2], bolt.position[:2])
-    assert release.position[2] == pytest.approx(bearing_z + p.washer_grasp_height_m + p.washer_bore_clearance_m)
-    assert approach[2] > bearing_z + bolt.kit.length / 1000 + p.washer_grasp_height_m
+    assert release.position[2] == pytest.approx(bearing_z + drop + p.washer_on_bolt_clearance_m)
+    assert approach[2] > bearing_z + bolt.kit.length / 1000 + drop
 
 
 def test_bolt_stack_holds_when_pose_has_not_refreshed_after_lift() -> None:
