@@ -94,15 +94,19 @@ prints ALL PASS. To publish only the submitted commit, push it to a fresh repo (
 | **Ground-truth harness** | Engine `/reset`/`/step` with `render_pose: true`: JPEGs + every body's pose, incl. wrist look poses; one label format shared with datagen | Perception v0/v1 metrics and training, insert correction | B35 |
 | **Perturbed inserts** | Expert inserts with injected perception error (±5 mm/±5°) and the true offset as label | Learned insert correction | B31 |
 | **Organisers' real data** | `w3joe/reality-check-dataset` v3.0: 93 real UR12e episodes (absolute joint actions) | Real-image checks for perception, E2E/FLUX co-training | B16, B23, B28 |
-| **Human paraphrases** | Prolific study ($100 credit, ~30 people, ~1 h) + OpenAI ($50) for extra paraphrases of the instruction grammar; hidden pools are human-written | Parser tests (B17), FLUX/E2E language augmentation | B36 |
+| **Instruction paraphrases** | LLM-generated (OpenAI $50 credit / Claude) paraphrases of every instruction shape, checked by hand; the closed grammar stays the parser's basis | Parser tests (B17), FLUX/E2E language augmentation | B36 |
 
 ### NVIDIA stack (Isaac Lab / Replicator / Cosmos): where it fits
 
-The judged simulator is MuJoCo (`rc_engine`). Generating controller or policy data in Isaac adds a sim-to-sim gap for no
-leaderboard gain, so the expert, datagen and tuning stay on the judged engine. Use the NVIDIA tools only where they pay:
-**Cosmos Transfer** (or Isaac Replicator domain randomisation) to make photoreal / varied versions of our MuJoCo renders,
-so perception and the insert correction survive real lighting and the grey PLA parts in the real-arm final (B37); and
-Newton / MuJoCo-Warp parallel physics only if RL on one skill becomes the bottleneck. Check the NVIDIA bounty criteria.
+Scoring runs in MuJoCo (`rc_engine`), so the expert, datagen, tuning and every eval stay on the judged engine. Isaac Lab
+is still useful in two ways (B37):
+- **Physics / parallel training:** PhysX in Isaac Lab runs thousands of envs in parallel with richer contact, good for
+  training the hard contact skills (regrasp, insert) with RL or for checking that a skill is robust across two physics
+  engines (closer to the real arm). Because contact behaviour differs, anything trained there is accepted only if it
+  matches or beats the MuJoCo-only version on `rc_engine` seeds.
+- **Realism for perception:** Cosmos Transfer / Isaac Replicator make photoreal, varied versions of our renders so
+  perception and the insert correction survive real lighting and the grey PLA parts in the real-arm final.
+Check the NVIDIA bounty criteria.
 
 ### FLUX 3 Action track (side bet, Mohamad)
 
@@ -131,7 +135,8 @@ time, focused work, and hand research/bulk rows to Mohamad or Devin.
 Full seat) and adds their $200 code to the team's on-demand pool (~$800). Set up once for all: repo connection, environment
 (`pip install pytest huggingface_hub safetensors`, `pack/` from the zip), team secret `HF_TOKEN` (fine-grained write on
 JobSeekers), and a playbook = CLAUDE.md + AGENTS.md rules. Devin takes well-specified backlog rows on branches and opens PRs;
-a human reviews and merges. Pro users can launch Devin sessions from Claude Code via the Devin MCP
+a human reviews and merges. **Everyone runs their Claude session and Devin cloud sessions at the same time**, on different
+rows (Status cell says `doing (Claude)` / `doing (Devin)`; never two agents on one row or the same files). Pro users can launch Devin sessions from Claude Code via the Devin MCP
 (`https://mcp.devin.ai/mcp`) to offload work instead of spending their own limits. Use Fusion to stretch credits.
 
 ## 5. Timeline (London)

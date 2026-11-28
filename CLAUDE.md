@@ -18,6 +18,7 @@
 - **Capacity differs per person; plan to it.**
   - **Mohamad (Claude Ultra):** the team's heavy lifter for agent work. Run several sub-sessions/subagents in parallel on backlog rows, and use **Fable** for research-heavy rows (model choice, licences, sim-to-real, papers). Take rows that other people hand over.
   - **Matteo, Sean, Ricktho (Claude Pro, usage-limited):** at most **one** subagent at a time; do focused work inline; keep context small (read only what the row needs). Hand research, broad searches and bulk/boilerplate rows to Mohamad (`@Mohamad: take Bxx`) or to Devin instead of burning your limit.
+  - **Claude + Devin in parallel (everyone):** alongside your Claude session, keep at least one Devin cloud session (team workspace) working on a *different* row you own: Devin works on a branch and opens a PR; you review and merge. Mark the row's Status `doing (Claude)` or `doing (Devin)`; never two agents on one row or the same files. Devin can also be launched from Claude Code via the Devin MCP.
   - Every session works only on BOARD.md backlog rows with a clear done-when. Never invent work outside the backlog; propose new rows in your section instead (Matteo adds them).
 - Small commits, prefixed with your name: `[Matteo] taskspec: size words`. `git pull --rebase` before pushing. **Never force-push main.**
 - Never commit weights, datasets, videos, logs, tokens or `.env` files (Hugging Face only). The repo is public and is the submission: everything in it is checked (200 MB, 2,000 files, 20 MB/file, no binaries/archives/symlinks).
