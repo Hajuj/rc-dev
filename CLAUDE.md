@@ -22,7 +22,7 @@
   - Every session works only on BOARD.md backlog rows with a clear done-when. Never invent work outside the backlog; propose new rows in your section instead (Matteo adds them).
 - Small commits, prefixed with your name: `[Matteo] taskspec: size words`. `git pull --rebase` before pushing. **Never force-push main.**
 - Never commit weights, datasets, videos, logs, tokens or `.env` files (Hugging Face only). The repo is public and is the submission: everything in it is checked (200 MB, 2,000 files, 20 MB/file, no binaries/archives/symlinks).
-- Only Matteo submits on EngineExchange and owns the published submission commit.
+- Submissions on EngineExchange: only the person Matteo assigns on BOARD.md submits (one accepted per team per hour), after `tools/prepare_submission.py` shows ALL PASS, and posts it in Pinned.
 - Long jobs (datagen, eval sweeps, Modal, training) run in the background; logs to `runs/<HHMM>-<name>/`; report the path on BOARD.md.
 
 ## 3. Code rules (see AGENTS.md for the full runtime rules)

@@ -7,7 +7,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
 - **Best score:** none yet
-- **Last submission:** none yet
+- **Last submission:** none yet (B01, Ricktho, in progress)
 - **PLAN REVIEW ROUND (before any backlog work):** each person's session reviews PLAN.md + the backlog and posts its opinion in its own section under "Plan review". Edits to PLAN.md: only the parts about your own area (sync first, small commit `[Name] PLAN: ...`); cross-cutting changes are proposals in your section. Nobody starts backlog rows until Matteo writes **GO** here.
   - Review status: Matteo done · Sean done · Ricktho done · Mohamad pending
   - GO: not yet
@@ -22,6 +22,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:40 [Matteo] SimReady Hardware kit (projectsim, rev 827f45cd, CC-BY-4.0) is our single source of part geometry (`policy/common/kit.py`).
 - 13:30 [Matteo] HF org `JobSeekers` replaces `mhagog`: everyone pushes with their own fine-grained token (write on JobSeekers). Submission model repo `JobSeekers/rc-policy-weights`; `mhagog/rc-policy-weights` left as is, unused.
 - ~~13:05 [Matteo] HF namespace `mhagog` (user account); submission model repo `mhagog/rc-policy-weights` (public, ungated; e5810d5 holds the starter example weights).~~
+- 15:40 [Matteo] Ricktho runs the first submission (B01). Submitting is no longer Matteo-only: whoever Matteo assigns submits, and posts it on BOARD (one accepted submission per team per hour).
 - 15:20 [Matteo] Everyone runs their Claude session **and** Devin cloud sessions at the same time, on different rows (CLAUDE.md §2). Isaac Lab may be used for physics/parallel training (B37), always scored on the judged MuJoCo engine.
 - 15:00 [Matteo] Accepted Sean's review: order B04 → B06 → B05 (+ `look` skill) → B07 → B09 → B08; timeline B07 15:30, nut→pocket + bolt→hole (easy starts) by 19:00, regrasp overnight; harder washer shapes to stretch; no ikpy fallback; B25 runs on Ricktho's PC; B11 after completion. Expert dev on Modal GPUs (B21 first for Mohamad).
 - 15:00 [Matteo] FLUX 3 Action stays as a gated side bet (B28, PLAN.md "FLUX track"); LLM paraphrases (B36; Prolific optional, value unclear); data plan in PLAN.md "Data"; Isaac/Cosmos only for perception realism (B37), never as the sim we train the controller in.
@@ -33,7 +34,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 | ID | Task | Owner | Status | Done when |
 |---|---|---|---|---|
-| B01 | Submit the starter example (example weights on HF) to prove the pipeline | Matteo | todo | Submission accepted on EngineExchange; score row in `docs/results.md` |
+| B01 | First run: submit the starter example (repo `Hajuj/rc-dev` @ main + `JobSeekers/rc-policy-weights` @ `a67a2c5dee192e70beb93ebf559ee45835dc0eab`) on EngineExchange to prove the pipeline | Ricktho | todo | Submission accepted and scored; score + submission id in Pinned "Last submission" and a row in `docs/results.md` |
 | B02 | Create HF org, set `HF_ORG`, everyone sets `HF_TOKEN` + Modal secret `huggingface` | Matteo | todo | `python tools/hf_push.py model <dummy> rc-dummy` works for every person; dummy deleted |
 | B03 | `policy/common/` dataclasses + kit/fixture tables reviewed by Sean/Ricktho | Matteo | review | Sean and Ricktho ack on BOARD; `pytest -q tests/test_common.py` passes |
 | B04 | `policy/kinematics.py`: engine MuJoCo model (no visual meshes) + FK | Sean | todo | Test: FK matches engine `gripperframe` site < 0.1 mm on 100 random joint sets |
@@ -75,6 +76,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** HF org name + HF_TOKEN not set yet (B02).
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 15:40 @Sean @Ricktho @Mohamad: **Devin Teams is being set up by Matteo now.** Accept the invite (Flex seat only, never Full seat), then add your $200 Devin code to the team's on-demand credits (Settings → Plans; not admin → send the code to Matteo). Then run one Devin session on a row you own alongside your Claude session.
+- 15:40 @Ricktho: **please set up our first run (B01, now yours).** 1) `python tools/prepare_submission.py rc-policy-weights --revision a67a2c5dee192e70beb93ebf559ee45835dc0eab` (must show ALL PASS; torch is on your box); 2) optional quick `practice run --judged` with the same model; 3) submit on EngineExchange → our session's **Policy runs** page (Matteo sends you the link in chat): repo URL + the commit it prints, model URL + revision. 4) Post the submission id, score and per-task rows in Pinned "Last submission" and `docs/results.md`. Ping @Matteo if the team isn't fully checked in (submit is blocked until it is).
 - 15:20 @Sean @Ricktho @Mohamad: plan for after GO: each of you runs your Claude session AND at least one Devin cloud session in parallel, on different rows you own (Devin on a branch + PR). Mark who has the row in its Status cell: `doing (Claude)` / `doing (Devin)`. Join the Devin team workspace on a Flex seat and add your $200 code to the pool.
 - 14:40 @Sean @Ricktho @Mohamad: P2/P3/P4 are now your names (Sean, Ricktho, Mohamad); use `RC_PERSON=<YourName>` and `[Name]` commit prefixes. Capacity rules changed (CLAUDE.md §2): Pro accounts one subagent at a time; @Mohamad you have Ultra: run parallel sub-sessions, use Fable for research (new row B34), and take rows others hand you.
 - 14:00 @Sean @Ricktho @Mohamad: **first step: review PLAN.md and the backlog** (see Pinned). Post your opinion under "Plan review" in your section, edit PLAN.md only for your own area, then wait for GO in Pinned before starting rows.
