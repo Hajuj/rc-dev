@@ -387,6 +387,28 @@ London; keep a published, evaluated candidate before 12:30. Before each
 segment, reserve its worst-case cost in addition to posted and in-flight
 charges and do not start if the total would exceed $500.
 
+**Approved full-cache continuation.** Encode one sampled window per
+episode: 1,859 B23 training episodes at the pinned revision and 90
+organiser v3.0 episodes audited as successful (47 tray, 25 nut fixture,
+18 bolt fixture). The full B23 selection excludes all seven globally
+reserved seeds (208 episodes). Re-encode the 154 eligible episodes
+listed by the legacy gate cache because that cache did not guarantee
+one window per episode or store per-window episode IDs. The 12 B23
+partitions and one organiser partition use B200 with H200/H100 fallbacks.
+Finalize only after every part commits and filenames and seeds pass the
+held-out overlap check. Keep the gate's normalization and 3:1
+B23-to-organiser sampling ratio.
+
+Use `::launch --warm-run b23-gate400-v1 --warm-step 400` on a new run:
+load the trainable LoRA and head tensors only, initialize AdamW and RNG
+fresh, and start at step 401. Thereafter use exact same-width resume
+with `tools.train.flux.continue_lora`. It reserves the entire two-B200
+timeout at $8/GPU-hour plus publish/evaluation for each segment, checks
+workspace capacity before each job, logs under `runs/`, and stops if
+the next reservation could exceed $500. Normal segments train for
+95 minutes before evaluation/publication; shorter segments are used
+near scheduled deadlines. No unattended scaling beyond two GPUs.
+
 **Run limits.** The pilot has a 1,400-second timeout (~$2.78 listed compute).
 The full run's two-hour training timeout caps listed training compute at ~$14.29,
 excluding cache generation, storage and image build. Before approving 400 updates,

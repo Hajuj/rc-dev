@@ -48,6 +48,30 @@ def test_flange_speed_limit_subdivides_fast_moves(kin: Kinematics) -> None:
     np.testing.assert_allclose(safe[-1], path[-1])
 
 
+def test_flux_rollout_governs_absolute_targets_on_the_commanded_path(kin: Kinematics) -> None:
+    from policy.common.config import HOME_Q
+    from policy.episode import TargetTracker
+    from policy.safety import FLANGE_SPEED_PLAN_MPS, SAFETY_BOX_MARGIN_M, hold, validate_action
+    from tools.train.flux.modal_rollout import governed_chunk
+
+    q = np.array(HOME_Q)
+    goal = q + np.array([2., -1., 2., 0., 0., 0.])
+    plan = np.tile([*goal, 0.8], (32, 1))
+    actions = validate_action(governed_chunk(kin, q, 1., plan))
+    assert 1 < len(actions) <= 16
+    tracker = TargetTracker(kin, q)
+    for values, gripper in actions:
+        flange = kin.flange_position(tracker.target)
+        assert 0 < np.max(np.abs(values)) <= 0.05
+        assert gripper == pytest.approx(0.2)
+        tracker.apply(values)
+        assert joints_in_safety_ranges(tracker.target)
+        assert kin.safety_box_margin(tracker.target) >= SAFETY_BOX_MARGIN_M
+        assert np.linalg.norm(kin.flange_position(tracker.target) - flange) / DT <= FLANGE_SPEED_PLAN_MPS
+    plan[-1, -1] = np.nan
+    assert governed_chunk(kin, q, 0.5, plan) == hold(0.5)
+
+
 @pytest.mark.parametrize("task", ["bolt_to_tray", "ex_nut_m30_to_pocket"])
 def test_expert_stays_inside_safety_box(kin: Kinematics, engine_path, task: str) -> None:
     import importlib

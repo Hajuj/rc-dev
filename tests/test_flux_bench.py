@@ -1,6 +1,7 @@
 import json
 import sys
 from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import numpy as np
@@ -18,7 +19,7 @@ from tools.train.flux.modal_bench import (
     estimate_act_seconds,
     load_offline_frames,
 )
-from tools.train.flux import modal_lora
+from tools.train.flux import continue_lora, modal_lora
 from tools.train.flux.modal_lora import (
     B23, DATASET, DATASET_REV, HORIZON, PACK, approved_sources, b23_trajectories, cache_source_index,
     check_holdout_split, latent_frame_indices, latest_checkpoint_step, publish_adapter, select_b23_rows,
@@ -287,6 +288,55 @@ def test_b23_resume_can_target_beyond_the_completed_gate():
             validate_run(manifest, "gate", 500, "mohamad-go", resume=resume)
     with pytest.raises(ValueError, match="below the target"):
         validate_run(manifest, "gate", 400, "mohamad-go", resume=400)
+
+
+def test_warm_start_checks_gate_provenance_without_optimizer_access(tmp_path):
+    manifest = {"real_done": [0], "b23_pack_revision": PACK, "b23_revision": "d" * 40, "b23_episodes": 6}
+    assert validate_run(manifest, "next", 403, "mohamad-go", warm_run="gate", warm_step=400)
+    with pytest.raises(ValueError, match="no exact resume"):
+        validate_run(manifest, "next", 403, "mohamad-go", resume=401, warm_run="gate", warm_step=400)
+    path = tmp_path / "gate" / "step-0400"
+    path.mkdir(parents=True)
+    stats = {"state_normalization": None, "action_normalization": None}
+    (path / "run.json").write_text(json.dumps({"step": 400, "training_sources": manifest, "config": stats}))
+    assert modal_lora.warm_start_metadata(path, stats, manifest, 400) == {"run": "gate", "step": 400}
+    with pytest.raises(ValueError, match="normalization"):
+        modal_lora.warm_start_metadata(path, {}, manifest, 400)
+
+
+def test_full_cache_parts_cover_every_episode_and_keep_sources_separate(tmp_path):
+    manifest = {"real_done": [0, 5], "b23_pack_revision": PACK, "b23_revision": "d" * 40, "b23_episodes": 5}
+    jobs = modal_lora.full_cache_jobs(manifest, "full", 2)
+    assert [job[2] for job in jobs] == [2, 3, 2]
+    assert [modal_lora.episode_partition(5, rank, 2) for rank in range(2)] == [slice(0, 2), slice(2, 5)]
+    parts = [{"manifest": source, "windows": count, "seed": 42,
+              "b23_files": [f"{cache_id}/{i}" for i in range(count)] if workers else [],
+              "b23_seeds": [rank] if workers else []}
+             for source, cache_id, count, rank, workers in jobs]
+    info = modal_lora.full_cache_metadata(manifest, jobs, parts, {}, 42)
+    b23, organiser = modal_lora.cache_windows_by_source(tmp_path, "full", info, 2)
+    assert [len(b23), len(organiser)] == [5, 2]
+    assert b23[-1] == tmp_path / "full-b23-01" / "00002.safetensors"
+    assert organiser[0] == tmp_path / "full-organiser" / "00000.safetensors"
+    parts[1]["b23_files"][0] = parts[0]["b23_files"][0]
+    with pytest.raises(ValueError, match="duplicate"):
+        modal_lora.full_cache_metadata(manifest, jobs, parts, {}, 42)
+
+
+def test_episode_window_selection_includes_each_episode_once():
+    starts = [2, 3, 10, 11, 12]
+    chosen = modal_lora.sample_episode_starts(starts, lambda i: i >= 10, 42)
+    assert len(chosen) == 2 and chosen[0] in starts[:2] and chosen[1] in starts[2:]
+
+
+def test_continuation_reserves_timeout_and_limits_the_final_segment():
+    now = datetime(2026, 11, 29, 13, tzinfo=timezone.utc)
+    assert continue_lora.segment_plan(now, now + timedelta(hours=2)) == (5700, 28.7)
+    assert continue_lora.segment_plan(now, now + timedelta(minutes=30)) == (1200, 8.7)
+    assert continue_lora.segment_plan(now, now + timedelta(minutes=9)) == (0, 0)
+    assert continue_lora.active_task_budget([{"state": "ephemeral", "tasks": "8"},
+                                             {"state": "stopped", "tasks": "7"}]) == 16
+    assert continue_lora.terminal_result('{"step":1}\n{\n  "updates": 7\n}\n✓ App completed') == {"updates": 7}
 
 
 def test_latest_checkpoint_step_sorts_numerically_and_skips_incomplete_paths(tmp_path):

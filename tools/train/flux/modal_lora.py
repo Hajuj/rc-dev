@@ -41,6 +41,9 @@ DROID = "action_prediction_droid"
 UR12E = "action_prediction_ur12e"
 B23 = "JobSeekers/rc-act-demos"
 B23_COUNT = 2067
+MAX_ENCODERS = 16
+MAX_SEGMENT_SECONDS = 6000
+NORMALIZATION_KEYS = ("state_normalization", "action_normalization")
 
 
 def approved_sources(manifest: dict[str, Any]) -> list[tuple[str, str, list[int] | dict[str, Any]]]:
@@ -86,13 +89,20 @@ def approved_sources(manifest: dict[str, Any]) -> list[tuple[str, str, list[int]
     return sources
 
 
-def validate_run(manifest: dict[str, Any], run_id: str, updates: int, approval: str, resume: int = 0):
+def validate_run(manifest: dict[str, Any], run_id: str, updates: int, approval: str, resume: int = 0,
+                 warm_run: str = "", warm_step: int = 0, segment_seconds: int = 0):
     sources = approved_sources(manifest)
     limit = GATE_UPDATES if "b23_revision" in manifest or len(sources) > 1 else PILOT_UPDATES
-    if (approval != "mohamad-go" or not 0 <= resume < updates or not re.fullmatch(r"[\w-]+", run_id)
+    start_step = resume or warm_step
+    if (approval != "mohamad-go" or not 0 <= start_step < updates or not re.fullmatch(r"[\w-]+", run_id)
             or manifest.get("b23_split") == "holdout"):
         raise ValueError("requires approval, a valid run ID, a resume step below the target, and training data")
-    if updates > limit and not (limit == GATE_UPDATES and resume >= GATE_UPDATES):
+    if (warm_run or warm_step) and (resume or not re.fullmatch(r"[\w-]+", warm_run)
+            or run_id == warm_run or warm_step < GATE_UPDATES or limit != GATE_UPDATES):
+        raise ValueError("warm start requires a different run at or beyond the gate and no exact resume")
+    if not 0 <= segment_seconds <= MAX_SEGMENT_SECONDS:
+        raise ValueError("invalid segment time limit")
+    if updates > limit and not (limit == GATE_UPDATES and start_step >= GATE_UPDATES):
         raise ValueError(f"limited to {limit} updates until the training gate is complete")
     return sources
 
@@ -172,12 +182,13 @@ def b23_trajectories(shard, rows: int) -> dict[str, np.ndarray]:
 
 
 class B23Windows:
-    def __init__(self, revision: str, selection: dict[str, Any]):
+    def __init__(self, revision: str, selection: dict[str, Any], partition: tuple[int, int] | None = None):
         from huggingface_hub import hf_hub_download
 
         def download(filename):
             return Path(hf_hub_download(B23, filename, repo_type="dataset", revision=revision,
-                                        token=os.environ["HF_TOKEN"], cache_dir="/data/b28-b23-hub"))
+                                        token=os.environ["HF_TOKEN"],
+                                        cache_dir="/scratch/b28-b23-hub" if partition else "/data/b28-b23-hub"))
 
         rows = [json.loads(line) for line in download("episodes.jsonl").read_text().splitlines() if line]
         if len(rows) != B23_COUNT or len({row["file"] for row in rows}) != B23_COUNT:
@@ -185,6 +196,8 @@ class B23Windows:
         self.episodes = select_b23_rows(rows, **selection)
         if len(self.episodes) != selection["limit"]:
             raise ValueError("not enough eligible B23 episodes in split")
+        if partition:
+            self.episodes = self.episodes[episode_partition(len(self.episodes), *partition)]
         self.by_start = {}
         self.arrays = defaultdict(list)
         offset = 0
@@ -201,13 +214,6 @@ class B23Windows:
                 self.arrays[name].append(array)
             offset += row["steps"] - 1
         self.arrays = {name: np.concatenate(values) for name, values in self.arrays.items()}
-
-    def holdout_starts(self, seed: int) -> list[int]:
-        starts = defaultdict(list)
-        for start, (path, _, _) in self.by_start.items():
-            starts[path].append(start)
-        rng = np.random.default_rng(seed)
-        return [int(rng.choice(episode)) for episode in starts.values()]
 
     def window(self, start: int, indices: range) -> dict[str, Any]:
         import torch
@@ -359,7 +365,22 @@ def validate_cache_windows(manifest: dict[str, Any], count: int):
     return sources
 
 
-def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: int) -> dict[str, Any]:
+def episode_partition(count: int, rank: int, workers: int) -> slice:
+    if not 0 <= rank < workers <= count:
+        raise ValueError("need one or more episodes per partition")
+    return slice(rank * count // workers, (rank + 1) * count // workers)
+
+
+def sample_episode_starts(starts, episode_at, seed: int) -> list[int]:
+    groups = defaultdict(list)
+    for start in starts:
+        groups[episode_at(start)].append(start)
+    rng = np.random.default_rng(seed)
+    return [int(rng.choice(episode)) for episode in groups.values()]
+
+
+def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: int, *,
+                       one_per_episode: bool = False, partition: tuple[int, int] | None = None) -> dict[str, Any]:
     approved = validate_cache_windows(manifest, count)
     import torch
     from safetensors.torch import save_file
@@ -374,14 +395,28 @@ def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: i
     sources, selected, selected_seeds = [], [], set()
     for repo, revision, episodes in approved:
         if repo == B23:
-            dataset = B23Windows(revision, episodes)
+            dataset = B23Windows(revision, episodes, partition)
             sources.append((dataset, list(dataset.by_start), dataset.arrays))
             selected = [row["file"] for row in dataset.episodes]
             selected_seeds = {row["seed"] for row in dataset.episodes}
         else:
             sources.append(load_source(repo, revision, episodes))
     evaluation = manifest.get("b23_split") == "holdout"
-    stats = dict(state_normalization=None, action_normalization=None) if evaluation else {
+    episode_sample = one_per_episode or evaluation
+    fixed_starts = None
+    if episode_sample:
+        if len(sources) != 1:
+            raise ValueError("one-window-per-episode encoding requires a single source")
+        dataset, starts, _ = sources[0]
+        if isinstance(dataset, B23Windows):
+            episode_at = lambda start: dataset.by_start[start][0]
+        else:
+            episode_ids = dataset.hf_dataset.select_columns(["episode_index"]).with_format(None)["episode_index"]
+            episode_at = episode_ids.__getitem__
+        fixed_starts = sample_episode_starts(starts, episode_at, seed)
+        if count != len(fixed_starts):
+            raise ValueError("cache must encode one window per selected episode")
+    stats = dict(state_normalization=None, action_normalization=None) if episode_sample else {
         f"{kind}_normalization": normalization([arrays[key] for _, _, arrays in sources])
         for kind, key in (("state", "observation.state"), ("action", "action"))}
     cfg = ur12e_config(stats)
@@ -391,12 +426,9 @@ def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: i
     rng = np.random.default_rng(seed)
     captions = {}
     started = perf_counter()
-    if evaluation and count != len(sources[0][0].episodes):
-        raise ValueError("holdout cache must encode one window per selected episode")
-    holdout_starts = sources[0][0].holdout_starts(seed) if evaluation else None
     for shard in range(count):
         dataset, starts, arrays = sources[cache_source_index(shard, len(sources))]
-        start = holdout_starts[shard] if evaluation else int(rng.choice(starts))
+        start = fixed_starts[shard] if fixed_starts is not None else int(rng.choice(starts))
         indices = latent_frame_indices(cfg.chunk_size, packing.TEMPORAL_DOWNSAMPLE)
         if isinstance(dataset, B23Windows):
             batch = dataset.window(start, indices)
@@ -491,8 +523,36 @@ def restore_trainer(policy, optimizer, rng, path: Path, spec: dict[str, Any], ra
     return saved["step"]
 
 
+def checkpoint_normalization(checkpoint: dict[str, Any]) -> dict[str, Any]:
+    return {key: checkpoint["config"][key] for key in NORMALIZATION_KEYS}
+
+
+def warm_start_metadata(path: Path, stats: dict[str, Any], manifest: dict[str, Any], step: int) -> dict[str, Any]:
+    saved = json.loads((path / "run.json").read_text())
+    if (saved["step"] != step or checkpoint_normalization(saved) != stats
+            or saved["training_sources"].get("b23_revision") != manifest.get("b23_revision")):
+        raise ValueError("warm start requires matching checkpoint step, normalization and B23 revision")
+    return {"run": path.parent.name, "step": step}
+
+
+def cache_windows_by_source(root: Path, cache_id: str, info: dict[str, Any], sources: int) -> list[list[Path]]:
+    def paths(part_id, count):
+        return [root / part_id / f"{shard:05}.safetensors" for shard in range(count)]
+
+    if "window_groups" in info:
+        groups = [[path for part in group for path in paths(part["cache_id"], part["windows"])]
+                  for group in info["window_groups"]]
+    else:
+        groups = [[] for _ in range(sources)]
+        for shard, path in enumerate(paths(cache_id, info["windows"])):
+            groups[cache_source_index(shard, sources)].append(path)
+    if len(groups) != sources or not all(groups) or sum(map(len, groups)) != info["windows"]:
+        raise ValueError("latent cache has invalid coverage for the approved sources")
+    return groups
+
+
 def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, rank, world_size,
-                 on_checkpoint, memory=None):
+                 on_checkpoint, memory=None, warm_run="", warm_step=0, segment_seconds=0):
     import torch
     from torch import distributed as dist
     from torch.nn.parallel import DistributedDataParallel
@@ -502,16 +562,15 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
     except ImportError as exc:
         raise RuntimeError("training requires the pinned FLUX Action trainer") from exc
 
-    sources = validate_run(manifest, run_id, updates, approval, resume)
+    sources = validate_run(manifest, run_id, updates, approval, resume, warm_run, warm_step, segment_seconds)
     source = LATENT_CACHE / cache_id
     info = json.loads((source / "cache.json").read_text())
     if info["manifest"] != manifest or info["seed"] != seed:
         raise ValueError("latent cache does not match the approved manifest and seed")
-    rows_by_source = [[shard for shard in range(info["windows"])
-                       if cache_source_index(shard, len(sources)) == idx] for idx in range(len(sources))]
-    if not all(rows_by_source):
-        raise ValueError("latent cache has no windows for an approved source")
+    rows_by_source = cache_windows_by_source(LATENT_CACHE, cache_id, info, len(sources))
     run = Path("/out") / run_id
+    warm_path = run.parent / warm_run / f"step-{warm_step:04d}" if warm_run else None
+    warm_metadata = warm_start_metadata(warm_path, info["stats"], manifest, warm_step) if warm_path else None
     if rank == 0:
         if resume:
             if latest_checkpoint_step(run) != resume:
@@ -521,8 +580,18 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
     if world_size > 1:
         dist.barrier()
     spec = {"training_sources": manifest, "seed": seed, "cache_id": cache_id, "world_size": world_size}
+    if resume:
+        saved = json.loads((run / f"step-{resume:04d}" / "run.json").read_text())
+        warm_metadata = saved.get("warm_start")
+    if warm_metadata:
+        spec["warm_start"] = warm_metadata
     torch.manual_seed(seed)
     policy, adapters = build_policy(info["stats"], seed, cached=True)
+    if warm_path:
+        load_adapter(policy, warm_path)
+        if rank == 0:
+            print(json.dumps({"warm_start": warm_metadata, "world_size": world_size, "windows": info["windows"]}),
+                  flush=True)
     adapter_params = [p for module in adapters for p in module.parameters() if p.requires_grad]
     head_params = [p for name, p in policy.named_parameters() if p.requires_grad and
                    name.startswith(("dit.emb_in.", "dit.final_layer."))]
@@ -538,13 +607,13 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
     torch.cuda.reset_peak_memory_stats()
     started = perf_counter()
     records = []
-    for step in range(resume + 1, updates + 1):
+    for step in range((resume or warm_step) + 1, updates + 1):
         update_started = perf_counter()
         optimizer.zero_grad(set_to_none=True)
         losses = []
         for micro in range(ACCUMULATION):
-            shard = rng.choice(rows_by_source[cache_source_index(micro, len(sources))])
-            prepared = cached_window(policy, source / f"{shard:05}.safetensors")
+            rows = rows_by_source[cache_source_index(micro, len(sources))]
+            prepared = cached_window(policy, rows[rng.integers(len(rows))])
             sync = model.no_sync() if world_size > 1 and micro < ACCUMULATION - 1 else nullcontext()
             with sync:
                 with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -567,7 +636,14 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
                 record["sampled_combined_gib"] = memory.combined_gib
             records.append(record)
             print(json.dumps(record), flush=True)
-        if step == PILOT_UPDATES or step % 100 == 0 or step == updates:
+        expired = False
+        if segment_seconds:
+            expired = perf_counter() - started >= segment_seconds
+            if world_size > 1:
+                deadline = torch.tensor(expired, device=loss.device)
+                dist.broadcast(deadline, src=0)
+                expired = bool(deadline.item())
+        if step == PILOT_UPDATES or step % 100 == 0 or step == updates or expired:
             state = {"sampler": rng.bit_generator.state, "cpu": torch.get_rng_state(), "cuda": torch.cuda.get_rng_state()}
             states = [None] * world_size if rank == 0 else None
             if world_size > 1:
@@ -579,7 +655,9 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
                 on_checkpoint(step)
             if world_size > 1:
                 dist.barrier()
-    return {"run": run_id, "updates": updates, "world_size": world_size, "metrics": records,
+        if expired:
+            break
+    return {"run": run_id, "updates": step, "world_size": world_size, "metrics": records,
             "seconds": perf_counter() - started}
 
 
@@ -641,6 +719,41 @@ def check_holdout_split(training: dict[str, Any], holdout: dict[str, Any]) -> No
         raise ValueError("B23 training and holdout must not overlap by episode or seed")
 
 
+def full_cache_jobs(manifest: dict[str, Any], cache_id: str, workers: int):
+    sources = approved_sources(manifest)
+    if (len(sources) != 2 or sources[0][0] != B23 or sources[0][2]["split"] != "train"
+            or not re.fullmatch(r"[\w-]+", cache_id) or not 1 <= workers <= MAX_ENCODERS):
+        raise ValueError("full cache needs B23 training data, organiser episodes, a valid cache ID and 1–16 workers")
+    total = sources[0][2]["limit"]
+    b23 = {**manifest, "b23_only": True}
+    jobs = []
+    for rank in range(workers):
+        section = episode_partition(total, rank, workers)
+        jobs.append((b23, f"{cache_id}-b23-{rank:02d}", section.stop - section.start, rank, workers))
+    jobs.append(({"real_done": manifest["real_done"]}, f"{cache_id}-organiser",
+                 len(manifest["real_done"]), 0, 0))
+    return jobs
+
+
+def full_cache_metadata(manifest, jobs, parts, stats, seed):
+    groups = [[], []]
+    b23_files = []
+    b23_seeds = set()
+    for (expected, cache_id, count, _, workers), part in zip(jobs, parts, strict=True):
+        if part["manifest"] != expected or part["windows"] != count or part["seed"] != seed:
+            raise ValueError(f"cache partition {cache_id} does not match the requested manifest, count and seed")
+        if workers and len(part["b23_files"]) != count:
+            raise ValueError(f"cache partition {cache_id} has incorrect B23 episode coverage")
+        groups[0 if workers else 1].append({"cache_id": cache_id, "windows": count})
+        b23_files.extend(part["b23_files"])
+        b23_seeds.update(part["b23_seeds"])
+    if len(set(b23_files)) != len(b23_files):
+        raise ValueError("duplicate B23 episode across cache partitions")
+    return {"manifest": manifest, "seed": seed, "stats": stats, "b23_files": b23_files,
+            "b23_seeds": sorted(b23_seeds), "window_groups": groups,
+            "windows": sum(part["windows"] for part in parts)}
+
+
 def evaluate_holdout(run: Path, holdout: Path, steps: list[int], seed: int) -> list[dict[str, Any]]:
     import torch
 
@@ -654,7 +767,7 @@ def evaluate_holdout(run: Path, holdout: Path, steps: list[int], seed: int) -> l
         saved = json.loads((path / "run.json").read_text())
         training = json.loads((LATENT_CACHE / saved["cache_id"] / "cache.json").read_text())
         check_holdout_split(training, info)
-        checkpoint_stats = {key: saved["config"][key] for key in ("state_normalization", "action_normalization")}
+        checkpoint_stats = checkpoint_normalization(saved)
         if checkpoint_stats != stats:
             policy = None
             policy, _ = build_policy(checkpoint_stats, seed, cached=True)
@@ -840,9 +953,10 @@ def publish_adapter(path: Path, repo: str) -> dict[str, Any]:
 
 
 if modal is not None:
+    from tools.run_meta import app_tags, max_gpus
     from tools.train.flux.modal_bench import cache, flux_image
 
-    app = modal.App("rc-b28-flux-lora")
+    app = modal.App("rc-b28-flux-lora", tags=app_tags("rc-b28-flux-lora"))
     checkpoints = modal.Volume.from_name("rc-b28-flux-lora-checkpoints", create_if_missing=True)
     latent_data = modal.Volume.from_name("rc-data")
     job_image = flux_image.add_local_python_source("tools")
@@ -887,15 +1001,66 @@ if modal is not None:
             raise ValueError("requires a valid cache ID")
         print(json.dumps(encode_windows.remote(data, cache_id, windows, seed), indent=2))
 
+    @app.function(image=job_image, volumes={"/cache": cache, "/data": latent_data},
+                  gpu=["B200", "H200", "H100"], max_containers=max_gpus(MAX_ENCODERS),
+                  secrets=[modal.Secret.from_name("huggingface")], cpu=8, memory=65536, timeout=1200,
+                  single_use_containers=True)
+    def encode_partition(manifest: dict[str, Any], cache_id: str, windows: int, rank: int, workers: int, seed: int):
+        with MemoryPeaks() as memory:
+            info = precompute_windows(manifest, LATENT_CACHE / cache_id, windows, seed + rank,
+                                      one_per_episode=True, partition=(rank, workers) if workers else None)
+            info["seed"] = seed
+            (LATENT_CACHE / cache_id / "cache.json").write_text(json.dumps(info, indent=2))
+            latent_data.commit()
+        return {"cache_id": cache_id, "windows": info["windows"], "seconds": info["seconds"],
+                "sampled_combined_gib": memory.combined_gib, "sampled_gpu_gib": memory.gpu_gib}
+
+    @app.function(image=job_image, volumes={"/out": checkpoints.with_mount_options(read_only=True),
+                                             "/data": latent_data}, cpu=2, timeout=180)
+    def finalize_full_cache(manifest: dict[str, Any], cache_id: str, workers: int, seed: int,
+                            warm_run: str, warm_step: int, holdout_cache: str):
+        jobs = full_cache_jobs(manifest, cache_id, workers)
+        parts = [json.loads((LATENT_CACHE / job[1] / "cache.json").read_text()) for job in jobs]
+        checkpoint = json.loads((Path("/out") / warm_run / f"step-{warm_step:04d}" / "run.json").read_text())
+        stats = checkpoint_normalization(checkpoint)
+        info = full_cache_metadata(manifest, jobs, parts, stats, seed)
+        holdout = json.loads((LATENT_CACHE / holdout_cache / "cache.json").read_text())
+        check_holdout_split(info, holdout)
+        dest = LATENT_CACHE / cache_id
+        dest.mkdir(exist_ok=False)
+        (dest / "cache.json").write_text(json.dumps(info, indent=2))
+        latent_data.commit()
+        return {"cache_id": cache_id, "windows": info["windows"], "b23_episodes": len(info["b23_files"])}
+
+    @app.local_entrypoint()
+    def encode_full(manifest: str, cache_id: str, warm_run: str, warm_step: int, holdout_cache: str,
+                    workers: int = 12, seed: int = 42):
+        data = json.loads(Path(manifest).read_text())
+        jobs = full_cache_jobs(data, cache_id, workers)
+        if (not all(re.fullmatch(r"[\w-]+", item) for item in (warm_run, holdout_cache))
+                or warm_step < 1 or workers + 1 > min(MAX_ENCODERS, max_gpus(MAX_ENCODERS))):
+            raise ValueError("invalid source checkpoint, holdout cache or allocation")
+        failures = []
+        for result in encode_partition.starmap(((*job, seed) for job in jobs), return_exceptions=True):
+            if isinstance(result, Exception):
+                failures.append(str(result))
+                continue
+            print(json.dumps(result), flush=True)
+        if failures:
+            raise RuntimeError(f"{len(failures)} cache parts failed: {failures}")
+        print(json.dumps(finalize_full_cache.remote(data, cache_id, workers, seed, warm_run, warm_step, holdout_cache)))
+
     @app.function(image=job_image, volumes={"/cache": cache, "/out": checkpoints,
                                              "/data": latent_data.with_mount_options(read_only=True)}, gpu="B200",
                   secrets=[modal.Secret.from_name("huggingface")],
                   cpu=8, memory=65536, timeout=7200, single_use_containers=True)
     def train(manifest: dict[str, Any], run_id: str, updates: int, seed: int,
-              approval: str, cache_id: str, gpus: int, resume: int) -> dict[str, Any]:
+              approval: str, cache_id: str, gpus: int, resume: int, warm_run: str, warm_step: int,
+              segment_seconds: int) -> dict[str, Any]:
         with MemoryPeaks(children=gpus > 1) as memory:
             args = {"manifest": manifest, "run_id": run_id, "updates": updates, "seed": seed,
-                    "approval": approval, "cache_id": cache_id, "resume": resume}
+                    "approval": approval, "cache_id": cache_id, "resume": resume,
+                    "warm_run": warm_run, "warm_step": warm_step, "segment_seconds": segment_seconds}
             if gpus > 1:
                 result = distributed_train(args, gpus, checkpoints.commit)
             else:
@@ -906,14 +1071,15 @@ if modal is not None:
 
     @app.local_entrypoint()
     def launch(manifest: str, run_id: str, cache_id: str, approval: str = "", updates: int = 25, seed: int = 42,
-               gpus: int = 1, resume: int = 0):
+               gpus: int = 1, resume: int = 0, warm_run: str = "", warm_step: int = 0, segment_seconds: int = 0):
         data = json.loads(Path(manifest).read_text())
-        validate_run(data, run_id, updates, approval, resume)
+        validate_run(data, run_id, updates, approval, resume, warm_run, warm_step, segment_seconds)
         if not re.fullmatch(r"[\w-]+", cache_id) or gpus not in (1, 2):
             raise ValueError("requires a valid cache ID and 1–2 GPUs")
-        worker = train.with_options(gpu=f"B200:{gpus}", memory=65536 if gpus == 1 else 98304,
-                                    timeout=PILOT_TIMEOUT_S if updates <= PILOT_UPDATES else 7200)
-        print(json.dumps(worker.remote(data, run_id, updates, seed, approval, cache_id, gpus, resume), indent=2))
+        timeout = segment_seconds + 420 if segment_seconds else (PILOT_TIMEOUT_S if updates <= PILOT_UPDATES else 7200)
+        worker = train.with_options(gpu=f"B200:{gpus}", memory=65536 if gpus == 1 else 98304, timeout=timeout)
+        print(json.dumps(worker.remote(data, run_id, updates, seed, approval, cache_id, gpus, resume,
+                                       warm_run, warm_step, segment_seconds), indent=2))
 
     @app.function(image=job_image, volumes={"/cache": cache.with_mount_options(read_only=True),
                                              "/out": checkpoints.with_mount_options(read_only=True),
