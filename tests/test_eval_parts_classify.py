@@ -37,6 +37,29 @@ def test_kit_metrics_separate_bolt_states(monkeypatch) -> None:
     assert {"part_id": "nut_m36", "parts": 0} in summaries
 
 
+def test_classifier_metrics_exclude_failed_captures_but_count_unresolved_views(monkeypatch) -> None:
+    script_dir = ROOT / "tools" / "train" / "perception"
+    monkeypatch.syspath_prepend(str(script_dir))
+    summary = runpy.run_path(str(script_dir / "eval_parts_classify.py"))["_summary"]
+    scored = dict(task="sample", seed=0, part_id="bolt_m16x50", state="lying",
+                  pred_part_id="bolt_m16x50", pred_state="lying", xy_mm=2.0, latency_ms=12.0)
+    unresolved = dict(scored, seed=1, pred_part_id="", pred_state="unknown", xy_mm=10.0)
+    rejected = dict(unresolved, seed=2, xy_mm=None, latency_ms=None, capture_status="plan_rejected")
+    stopped = dict(rejected, seed=3, capture_status="protective_stop")
+
+    result = summary([scored, unresolved, rejected, stopped])
+    assert result["parts"] == 4 and result["views"] == 2
+    assert result["capture_failures"] == 2
+    assert result["capture_failures_by_reason"] == {"plan_rejected": 1, "protective_stop": 1}
+    assert result["kind_size_pct"] == result["state_pct"] == 50.0
+    assert result["xy_mm"] == {"median": 6.0, "p95": 9.6, "max": 10.0}
+    assert result["xy_under_3mm"] == 1
+
+    no_views = summary([rejected, stopped])
+    assert no_views["views"] == 0 and no_views["capture_failures"] == 2
+    assert no_views["kind_size_pct"] is no_views["state_pct"] is no_views["xy_mm"] is None
+
+
 def test_arm_eval_stops_sending_actions_at_protective_stop(monkeypatch) -> None:
     script_dir = ROOT / "tools" / "train" / "perception"
     monkeypatch.syspath_prepend(str(script_dir))

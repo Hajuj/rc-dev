@@ -9,6 +9,7 @@ import argparse
 import base64
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 from time import perf_counter
 
@@ -185,14 +186,17 @@ def _distribution(values: list[float]) -> dict[str, float]:
 
 
 def _summary(group: list[dict]) -> dict:
-    size_ok = sum(r["part_id"] == r["pred_part_id"] for r in group)
-    state_ok = sum(r["state"] == r["pred_state"] for r in group)
-    xy = [r["xy_mm"] for r in group if r["xy_mm"] is not None]
-    latency = [r["latency_ms"] for r in group if r["latency_ms"] is not None]
+    scored = [r for r in group if r["xy_mm"] is not None]
+    failures = Counter(r.get("capture_status", "unknown") for r in group if r["xy_mm"] is None)
+    size_ok = sum(r["part_id"] == r["pred_part_id"] for r in scored)
+    state_ok = sum(r["state"] == r["pred_state"] for r in scored)
+    xy = [r["xy_mm"] for r in scored]
+    latency = [r["latency_ms"] for r in scored]
     return {
-        "episodes": len({(r["task"], r["seed"]) for r in group}), "parts": len(group), "views": len(xy),
-        "kind_size_correct": size_ok, "kind_size_pct": round(100 * size_ok / len(group), 2),
-        "state_correct": state_ok, "state_pct": round(100 * state_ok / len(group), 2),
+        "episodes": len({(r["task"], r["seed"]) for r in group}), "parts": len(group), "views": len(scored),
+        "capture_failures": len(group) - len(scored), "capture_failures_by_reason": dict(failures),
+        "kind_size_correct": size_ok, "kind_size_pct": round(100 * size_ok / len(scored), 2) if scored else None,
+        "state_correct": state_ok, "state_pct": round(100 * state_ok / len(scored), 2) if scored else None,
         "xy_mm": _distribution(xy) if xy else None, "xy_under_3mm": sum(e < 3 for e in xy),
         "latency_ms": _distribution(latency) if latency else None,
     }
