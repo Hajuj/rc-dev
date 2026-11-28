@@ -47,6 +47,8 @@ class ControllerParams:
     settle_steps: int = 10                    # let a pushed part come to rest before re-reading the scene
     # Bolts into holes (B08)
     bolt_grip_below_head_m: float = 0.017     # grasp point this far below the head (pad half-width 13.5 mm + margin)
+    bolt_upright_min_tip_span_m: float = 0.039  # tip-to-grip span to keep the wrist mount clear at shallow seating
+    bolt_upright_min_head_gap_m: float = 0.011  # keep the grasp centred on the shank, not on the head
     fingertip_clear_tcp_m: float = 0.137      # lowest TCP height that keeps closed fingertips off the table
     pad_half_width_m: float = 0.0135          # finger pad half-extent along TCP x (bolt axis when upright)
     pad_fixture_margin_m: float = 0.005       # pads' lowest edge above the fixture top at release

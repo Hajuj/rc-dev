@@ -366,6 +366,23 @@ def test_bolt_rotation_aligns_axis_and_preserves_handedness() -> None:
     assert np.linalg.det(rotation) == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize(("kit_id", "length_mm", "expected_gap_m"), [
+    ("bolt_m16x50", 50, 0.011),
+    ("bolt_m16x50", 45, 0.011),
+    ("bolt_m24x70", 70, 0.0301),
+])
+def test_bolt_grasp_preserves_tip_span_for_upright_clearance(kit_id, length_mm, expected_gap_m) -> None:
+    from dataclasses import replace
+
+    from policy.controller.grasp import bolt_axis_points, bolt_near_head_grasp
+
+    part = PartEstimate("bolt", kit_id, (0.62, 0.10, -0.17), (0.0, 0.0, 0.0, 1.0))
+    kit = replace(part.kit, length=length_mm)
+    grasp = bolt_near_head_grasp(part, kit, DEFAULT_PARAMS)
+    grasp_along_axis = part.position[0] - grasp.position[0]
+    assert bolt_axis_points(kit)["under_head"] - grasp_along_axis == pytest.approx(expected_gap_m)
+
+
 def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
     from policy.common.config import TABLE_Z_M
     from policy.common.types import FixtureEstimate
