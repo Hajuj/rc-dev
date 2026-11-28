@@ -52,6 +52,13 @@ class ControllerParams:
     bolt_standing_preopen: float = 0.34
     bolt_pick_tilt_rad: float = 0.30
     bolt_pick_raise_m: float = 0.012
+    bolt_tip_preopen: float = 0.25
+    bolt_tip_max_shank_m: float = 0.016
+    bolt_tip_finger_reach_m: float = 0.137
+    bolt_tip_overlap_m: float = 0.018
+    bolt_tip_outward_shift_m: float = 0.013
+    bolt_tip_pitch_rad: float = 0.70
+    bolt_pick_transit_finger_clearance_m: float = 0.01
     bolt_lay_clearance_m: float = 0.22
     bolt_lay_drop_m: float = 0.075
     bolt_lay_hover_m: float = 0.12
@@ -67,6 +74,7 @@ class ControllerParams:
     bolt_align_tip_tolerance_m: float = 0.002
     bolt_max_grip_shift_m: float = 0.025
     bolt_center_grasp_fraction: float = 0.43
+    bolt_short_grasp_fraction: float = 0.34
     bolt_max_insert_depth_m: float = 0.014
     bolt_fixture_wall_m: float = 0.004
     bolt_fixture_tray_height_m: float = 0.022

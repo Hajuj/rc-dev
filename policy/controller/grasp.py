@@ -181,8 +181,9 @@ def bolt_near_head_grasp(part: PartEstimate, kit: KitPart, params: ControllerPar
     fixture when the bolt later stands in its hole. TCP x runs along the bolt axis (head side first)."""
     rot = quat_to_matrix(part.orientation)
     axis = rot[:, 0]
-    s = bolt_axis_points(kit)["under_head"] - max(
-        params.bolt_grip_below_head_m, kit.length * MM * params.bolt_center_grasp_fraction)
+    fraction = (params.bolt_short_grasp_fraction if kit.shank_diameter * MM <= params.bolt_tip_max_shank_m
+                else params.bolt_center_grasp_fraction)
+    s = bolt_axis_points(kit)["under_head"] - max(params.bolt_grip_below_head_m, kit.length * MM * fraction)
     point = np.asarray(part.position, float) + axis * s
     # Fingertips just clear of the table, or they jam on it and the fingers never close on a thin shank.
     tcp_z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)
@@ -213,6 +214,19 @@ def bolt_standing_grasp(part: PartEstimate, kit: KitPart, fixture: FixtureEstima
     if np.dot(away, [math.cos(yaw), math.sin(yaw)]) < 0:
         yaw += math.pi
     return GraspCandidate(np.array([*point[:2], z]), free_yaws(yaw), z - TABLE_Z_M)
+
+
+def bolt_tip_grasp(part: PartEstimate, kit: KitPart, yaw: float,
+                   params: ControllerParams) -> GraspCandidate | None:
+    axis = quat_to_matrix(part.orientation)[:, 0]
+    if classify_bolt(axis) != StartState.ON_HEAD or kit.shank_diameter * MM > params.bolt_tip_max_shank_m:
+        return None
+    tip = np.asarray(part.position) + axis * bolt_axis_points(kit)["tip"]
+    shift = params.bolt_tip_outward_shift_m
+    position = tip + [shift * math.cos(yaw), shift * math.sin(yaw),
+                      params.bolt_tip_finger_reach_m - params.bolt_tip_overlap_m]
+    yaws = tuple(yaw + k * 2 * math.pi / params.bolt_heading_samples for k in range(params.bolt_heading_samples))
+    return GraspCandidate(position, yaws, position[2] - TABLE_Z_M)
 
 
 def rotation_for_axis(local_axis: np.ndarray, world_axis: np.ndarray, local_hint: np.ndarray,

@@ -51,6 +51,7 @@ class BoltClearance:
         xml = xml.replace("</worldbody>", f'<body mocap="true">{geoms}</body></worldbody>')
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)
+        self.finger_pads = np.array([self.model.geom(f"gripper/{side}_pad1").id for side in ("left", "right")])
         grip_joints = ("driver", "spring_link", "follower")
         self.jaws = np.array([
             int(self.model.joint(f"gripper/{side}_{link}_joint").qposadr[0])
@@ -59,7 +60,8 @@ class BoltClearance:
         self.gripper_range = float(self.model.joint("gripper/right_driver_joint").range[0])
         self.data.mocap_pos[0, 2] = TABLE_Z_M
 
-    def clear(self, path: Sequence[np.ndarray], fixture: FixtureEstimate, opening: float) -> bool:
+    def clear(self, path: Sequence[np.ndarray], fixture: FixtureEstimate, opening: float,
+              finger_clearance: float | None = None) -> bool:
         self.data.mocap_pos[0, :2] = fixture.position[:2]
         self.data.mocap_quat[0] = (cos(fixture.yaw / 2), 0.0, 0.0, sin(fixture.yaw / 2))
         angle = (1.0 - opening) * self.gripper_range
@@ -69,4 +71,10 @@ class BoltClearance:
             mujoco.mj_fwdPosition(self.model, self.data)
             if self.data.ncon:
                 return False
+            if finger_clearance is not None:
+                pads = self.finger_pads
+                vertical = self.data.geom_xmat[pads, 6:]
+                bottom = self.data.geom_xpos[pads, 2] - np.sum(np.abs(vertical) * self.model.geom_size[pads], axis=1)
+                if np.any(bottom < TABLE_Z_M + finger_clearance):
+                    return False
         return True

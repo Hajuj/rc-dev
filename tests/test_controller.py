@@ -86,7 +86,7 @@ def engine_path():
     sys.path.remove(str(PACK / "engine"))
 
 
-@pytest.mark.parametrize(("size", "seed"), [(16, 0), (30, 12)])
+@pytest.mark.parametrize(("size", "seed"), [(16, 0), (30, 12), (16, 18)])
 def test_expert_seats_bolt_head_up(kin: Kinematics, engine_path, monkeypatch, size: int, seed: int) -> None:
     if not (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").startswith("a4979fcf"):
         pytest.skip("B08 regression uses the a4979fcf pack")
