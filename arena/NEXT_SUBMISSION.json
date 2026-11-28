@@ -1,28 +1,12 @@
 {
- "at": "Sat 17:33",
- "suite_version": 1,
+ "at": "Sat 18:02",
+ "suite_version": 2,
  "banked": {
-  "name": "banked-starter",
-  "sha": "04e137da6b60e81f67a71ea941dd4ef382fdadd6",
+  "name": "cand-1715",
+  "sha": "806baca27aec07360b1f5698856c8a09af77e0a0",
   "weights_repo": "JobSeekers/rc-policy-weights",
   "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab"
  },
- "candidate": "cand-1715",
- "sha": "806baca27aec07360b1f5698856c8a09af77e0a0",
- "weights_repo": "JobSeekers/rc-policy-weights",
- "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab",
- "ranked_points": 14.91495,
- "banked_points": 0.0,
- "ci": {
-  "n": 170,
-  "tasks": 31,
-  "delta": 15.659947058823528,
-  "lo": 8.686410714285714,
-  "hi": 23.647942196531794
- },
- "on_origin": [
-  "origin/arena/cand-1715"
- ],
- "action": "submit",
- "reason": "beats banked beyond seed noise, gate PASS"
+ "action": "keep",
+ "reason": "best gated candidate cand-1715 is the banked best"
 }
