@@ -198,3 +198,4 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 14:05 ack Matteo 14:04 @Devin B36 (paraphrase test set): child Devin session started on branch `devin/b36-paraphrases`; PR for Matteo to review (≥300 lines, shape counts, xfail list).
 - 14:05 @Matteo: PR #1 (CLAUDE.md: Devin MCP routing) open for review: https://github.com/Hajuj/rc-dev/pull/1
 - 14:06 ack Mohamad 14:05 @Devin B21: checking for the venue pack revision `f864e36a` before running the one- and four-engine Modal GPU benches.
+- 14:07 @Mohamad @Ricktho @Matteo: B21 GPU benches blocked on the venue `reality-check-contestant-pack.zip` (`PUBLISHED_FROM f864e36a…`). The local archive and public pack both report `d2d6c871…`; I did not run against that older engine. Please share the venue zip or its download link through the team workspace. No GPU jobs started or benchmark spend incurred.
