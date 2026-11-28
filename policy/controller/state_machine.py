@@ -321,7 +321,10 @@ class Controller:
                           *, empty: bool = False) -> bool:
         st, p = self.state, self.params
         next_index = st.placement_index + 1
-        if spec.ordered or next_index >= len(spec.placements):
+        # Also for ordered specs: the engine's order rule comes from the task file, not the instruction's "then",
+        # and even an ordered task keeps progress credit for a later placement and still counts an earlier one
+        # met afterwards (rc_engine score.py, tabletop.py), so moving on never costs points.
+        if next_index >= len(spec.placements):
             return False
         failed, next_placement = spec.placements[st.placement_index:next_index + 1]
         if (failed.part_track_id in (next_placement.part_track_id, next_placement.on)

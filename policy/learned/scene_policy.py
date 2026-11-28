@@ -92,6 +92,17 @@ class Episode:
     relook_xy: Any = None                     # where the part being looked for is expected
     hint_tries: dict = field(default_factory=dict)   # looks already spent on each pose the controller asked for
     relooks: int = 0
+    notes_logged: int = 0                     # controller notes already printed (they explain skips and stops)
+
+
+def log_new_notes(ep: Episode) -> None:
+    """Print the controller notes added since the last call; a fresh notes list starts over."""
+    notes = list(getattr(getattr(ep.controller, "state", None), "notes", None) or [])
+    if len(notes) < ep.notes_logged:
+        ep.notes_logged = 0
+    if len(notes) > ep.notes_logged:
+        _log(f"{ep.episode_id}: controller: {'; '.join(str(n) for n in notes[ep.notes_logged:])}")
+        ep.notes_logged = len(notes)
 
 
 class ScenePolicy(Policy):
@@ -569,6 +580,8 @@ class ScenePolicy(Policy):
     def _plan(self, ep: Episode, observed_gripper: float | None) -> list[Action]:
         if ep.controller is None or ep.scene is None or ep.spec is None or not ep.spec.placements:
             return []
-        return ep.controller.plan(ep.scene, ep.spec, tuple(float(v) for v in self.state.target),
-                                  self.state.gripper, observed_gripper=observed_gripper)[:MAX_CHUNK]
+        actions = ep.controller.plan(ep.scene, ep.spec, tuple(float(v) for v in self.state.target),
+                                     self.state.gripper, observed_gripper=observed_gripper)[:MAX_CHUNK]
+        log_new_notes(ep)
+        return actions
 
