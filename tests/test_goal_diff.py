@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from policy.common.config import HOME_Q
-from policy.common.kit import FIXTURE_TOP_Z, SEATS, SeatKind
+from policy.common.kit import FIXTURE_TOP_Z, KIT, SEATS, SeatKind
 from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
 from policy.perception.camera import Camera, camera_from_mujoco, quat_wxyz_to_matrix
 from policy.perception.fixture import cyan_mask
@@ -33,8 +33,8 @@ def camera_over(fixture: FixtureEstimate, height: float = 0.6) -> Camera:
     return Camera.from_fovy(61.1, np.eye(3), np.array([x, y, TABLE_Z + TOP_Z_LOCAL + height]))
 
 
-def _poly(fixture: FixtureEstimate, cam: Camera, local_xy: np.ndarray) -> np.ndarray:
-    local = np.column_stack([local_xy, np.full(len(local_xy), TOP_Z_LOCAL)])
+def _poly(fixture: FixtureEstimate, cam: Camera, local_xy: np.ndarray, z: float = TOP_Z_LOCAL) -> np.ndarray:
+    local = np.column_stack([local_xy, np.full(len(local_xy), z)])
     return np.round(cam.project(fixture_to_base(fixture, local))).astype(np.int32)
 
 
@@ -81,6 +81,44 @@ def test_seats_outside_the_image_are_undecided() -> None:
     cam = camera_over(FixtureEstimate((0.594 + 1.5, 0.009, TABLE_Z), 0.0))
     diff = goal_occupancy(render(fixture, cam, {"hex_m30"}), cam, fixture)
     assert diff.filled_seats() == set() and diff.empty_seats() == set()
+
+
+@pytest.mark.parametrize("seat_id", ["hex_m24", "hex_m30", "hex_m36"])
+def test_seated_nut_is_detected_despite_its_open_centre(seat_id: str) -> None:
+    fixture = POSES[1]
+    cam = camera_over(fixture)
+    image = render(fixture, cam, set())
+    seat = SEATS[seat_id]
+    nut = KIT[seat.part_id]
+    z = (seat.floor_z + nut.height) / 1000.0
+    cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, nut.across_flats / math.sqrt(3)), z)], PART_BGR)
+    cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, nut.metric / 2, 48), z)], POCKET_BGR)
+    assert goal_occupancy(image, cam, fixture).filled_seats() == {seat_id}
+
+
+def test_open_washer_counts_as_filled_and_reconciles_without_adding_a_bolt() -> None:
+    fixture = POSES[0]
+    cam = camera_over(fixture)
+    seat_id = "bore_m30"
+    image = render(fixture, cam, set())
+    washer = KIT["washer_m33"]
+    z = TOP_Z_LOCAL + washer.height / 1000.0
+    cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, washer.outer_diameter / 2, 48), z)], PART_BGR)
+    cv2.fillPoly(image, [_poly(fixture, cam, _circle(seat_id, washer.inner_diameter / 2, 48), z)], BORE_BGR)
+    diff = goal_occupancy(image, cam, fixture)
+    assert diff.filled_seats() == {seat_id}
+    assert diff.empty_seats() == set(SEATS) - {seat_id}
+    assert diff.seats[seat_id].washer_part_id == washer.part_id
+    bolt = PartEstimate("b30", "bolt_m30x100", (0.7, -0.2, -0.18), IDENTITY)
+    part = PartEstimate("w33", washer.part_id, (0.8, -0.3, -0.18), IDENTITY)
+    assert reconcile(TaskSpec(()), diff, SceneEstimate(fixture, (bolt,))).placements == ()
+    assert reconcile(TaskSpec(()), diff, SceneEstimate(fixture, (bolt, part))).placements == (
+        Placement("w33", seat_id, SeatKind.HOLE),
+    )
+
+
+def test_solid_bolt_head_is_not_a_washer() -> None:
+    assert _diff({"bore_m30"}).seats["bore_m30"].washer_part_id == ""
 
 
 def test_goal_arm_pose_matches_home() -> None:

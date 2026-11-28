@@ -1,0 +1,8 @@
+name: scene-v3-bolt
+owner: Mohamad
+branch: arch/scene-cand
+sha: 640e0f60fa94afa00c0ef277c0dcf979d940e58e
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: B41 lane head: ScenePolicy v3 + b10 skills + wrist guard + PR #37 bolt-into-hole wired to the scene reader; Modal in-process suite 170/220 public, 169/220 eval, 0 stops, 0 force reps; base d727d2f, not merged with 6d8dd84
