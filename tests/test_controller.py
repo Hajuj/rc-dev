@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -10,8 +11,10 @@ import pytest
 pytest.importorskip("mujoco")
 
 from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD  # noqa: E402
+from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec  # noqa: E402
 from policy.config import DEFAULT_PARAMS, load_params  # noqa: E402
 from policy.controller.motion import cartesian_line, joint_move  # noqa: E402
+from policy.controller.state_machine import Controller  # noqa: E402
 from policy.kinematics import Kinematics, Pose, down_rotation  # noqa: E402
 from policy.safety import validate_action  # noqa: E402
 
@@ -22,6 +25,55 @@ VENUE_PACKS = ("f864e36", "a4979fcf")
 @pytest.fixture(scope="module")
 def kin() -> Kinematics:
     return Kinematics()
+
+
+@dataclass(frozen=True)
+class _UnboundPlacement(Placement):
+    kind: str = ""
+    size: int | None = None
+
+
+def _part(track: str, part_id: str, confidence: float = 1.0) -> PartEstimate:
+    return PartEstimate(track, part_id, (0.57, -0.18, -0.17), (1.0, 0.0, 0.0, 0.0), confidence=confidence)
+
+
+@pytest.mark.parametrize("size,expected,seat", [(None, "likely", "hex_m30"), (36, "other", "hex_m36")])
+def test_unbound_placement_uses_highest_confidence_unclaimed_nut(kin, capsys, size, expected, seat):
+    scene = SceneEstimate(FixtureEstimate((0.64, 0.08, -0.187), 0.0), (
+        _part("reserved", "nut_m24", 0.95), _part("unknown", ""),
+        _part("likely", "nut_m30", 0.8), _part("other", "nut_m36", 0.7),
+    ))
+    bound = Placement("reserved", "tray")
+    spec = TaskSpec((_UnboundPlacement("", "", kind="nut", size=size), bound))
+    controller = Controller(kin)
+
+    actions = controller.plan(scene, spec, HOME_Q, 1.0)
+    assert any(any(action["values"]) for action in actions)
+    target = tuple(np.array(HOME_Q) + np.sum([action["values"] for action in actions], axis=0))
+    controller.plan(scene, spec, target, 1.0)
+
+    assert capsys.readouterr().out.splitlines() == [
+        f"[controller] unbound placement 1 ( -> ): no classified binding; fallback {expected} -> {seat}",
+    ]
+
+
+@pytest.mark.parametrize("kind,part_id,reason", [
+    ("", "nut_m30", "no kind"),
+    ("nut", "", "no classified candidate"),
+    ("washer", "washer_m33", "no matching seat for washer_m33"),
+])
+def test_unresolved_placement_does_not_block_bound_tray_move(kin, capsys, kind, part_id, reason):
+    scene = SceneEstimate(FixtureEstimate((0.64, 0.08, -0.187), 0.0), (
+        _part("bolt", "bolt_m16x50"), _part("detected", part_id),
+    ))
+    spec = TaskSpec((_UnboundPlacement("", "", kind=kind), Placement("bolt", "tray")), ordered=True)
+    controller = Controller(kin)
+
+    actions = controller.plan(scene, spec, HOME_Q, 1.0)
+
+    assert controller.state.placement_index == 1
+    assert any(any(action["values"]) for action in actions)
+    assert capsys.readouterr().out.splitlines() == [f"[controller] unbound placement 1 ( -> ): {reason}"]
 
 
 def test_joint_move_respects_step_limit() -> None:

@@ -7,14 +7,14 @@ real commanded target. It emits at most 16 steps per call as deltas against the 
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
 
 import numpy as np
 
 from policy.common.config import HOME_Q, MAX_CHUNK, TABLE_Z_M
-from policy.common.kit import FIXTURE_TOP_Z, SEATS, PartKind, SeatKind
+from policy.common.kit import FIXTURE_TOP_Z, SEATS, PartKind, SeatKind, matching_seat
 from policy.common.types import StartState
 
 MM = 1e-3
@@ -70,10 +70,12 @@ class Controller:
         self.state = ControllerState()
         self._queue: deque[tuple[np.ndarray, float]] = deque()
         self._plan_start = np.array(HOME_Q, dtype=float)
+        self._resolved_spec: tuple[TaskSpec, TaskSpec] | None = None
 
     def reset(self) -> None:
         self.state = ControllerState()
         self._queue.clear()
+        self._resolved_spec = None
 
     @property
     def done(self) -> bool:
@@ -82,6 +84,9 @@ class Controller:
     def plan(self, scene: SceneEstimate, spec: TaskSpec, target_q: tuple[float, ...], gripper: float,
              observed_gripper: float | None = None) -> list[dict[str, Any]]:
         """Return 1-16 joint_delta actions (within the action boundary)."""
+        if self._resolved_spec is None or self._resolved_spec[0] is not spec:
+            self._resolved_spec = (spec, self._bind_unbound(scene, spec))
+        spec = self._resolved_spec[1]
         target = np.asarray(target_q, float)
         self._plan_start = target
         guard = 0
@@ -96,6 +101,45 @@ class Controller:
             actions.append(joint_delta((q - previous).tolist(), grip))
             previous = q
         return actions
+
+    def _bind_unbound(self, scene: SceneEstimate, spec: TaskSpec) -> TaskSpec:
+        placements = list(spec.placements)
+        occupied = {part.in_seat for part in scene.parts if part.in_seat}
+        for index, placement in enumerate(placements):
+            part = scene.part(placement.part_track_id)
+            if part is not None and part.kit is not None and (placement.seat or placement.on):
+                continue
+
+            others = placements[:index] + placements[index + 1:]
+            used = {track for other in others for track in (other.part_track_id, other.on)}
+            claimed = occupied | {other.seat for other in others}
+            kind = getattr(placement, "kind", "")
+            size = getattr(placement, "size", None)
+            reason = "no kind" if not kind else "no classified candidate"
+            if kind:
+                candidate = max(
+                    (p for p in scene.parts if p.track_id and p.track_id not in used and not p.in_seat
+                     and p.kit is not None and p.kit.kind == kind and (size is None or p.kit.metric == size)),
+                    key=lambda p: p.confidence, default=None,
+                )
+                if candidate is not None:
+                    seat = matching_seat(candidate.part_id)
+                    if seat is None:
+                        reason = f"no matching seat for {candidate.part_id}"
+                    elif seat.seat_id in claimed:
+                        reason = f"matching seat {seat.seat_id} is occupied or claimed"
+                    else:
+                        fallback = Placement(candidate.track_id, seat.seat_id, seat.kind)
+                        if self._supported(fallback, candidate):
+                            placements[index] = fallback
+                            missing = "no classified binding" if part is None or part.kit is None else "no destination"
+                            reason = f"{missing}; fallback {candidate.track_id} -> {seat.seat_id}"
+                        else:
+                            reason = f"unsupported motion {candidate.track_id} -> {seat.seat_id}"
+            note = f"unbound placement {index + 1} ({placement.part_track_id} -> {placement.seat or placement.on}): {reason}"
+            self.state.notes.append(note)
+            print(f"[controller] {note}", flush=True)
+        return replace(spec, placements=tuple(placements))
 
     # ------------------------------------------------------------------ phases
 
