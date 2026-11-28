@@ -1,0 +1,3892 @@
+{
+ "branch": "main",
+ "complete": true,
+ "episodes": [
+  {
+   "act_p95_ms": 351.7,
+   "act_s": 1.361,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.033392885656162,
+    "power_w": 19.45118511023722,
+    "tcp_force_n": 99.4899901985892
+   },
+   "points": 98.896,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 0,
+   "steps": 229,
+   "success": true,
+   "task": "ex_washer_to_tray"
+  },
+  {
+   "act_p95_ms": 409.9,
+   "act_s": 1.333,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.096285730177947,
+    "power_w": 19.079038544189604,
+    "tcp_force_n": 113.40936736412667
+   },
+   "points": 96.954,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 262,
+   "success": true,
+   "task": "ex_washer_to_tray"
+  },
+  {
+   "act_p95_ms": 362.1,
+   "act_s": 1.298,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.120101734372441,
+    "power_w": 19.312751338803537,
+    "tcp_force_n": 113.08023738142569
+   },
+   "points": 97.009,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 261,
+   "success": true,
+   "task": "ex_washer_to_tray"
+  },
+  {
+   "act_p95_ms": 254.3,
+   "act_s": 1.498,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.33896610790456,
+    "power_w": 16.4513597457785,
+    "tcp_force_n": 4.231860184279991
+   },
+   "points": 94.434,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 0,
+   "steps": 312,
+   "success": true,
+   "task": "ex_bolt_m30_to_tray_decoy"
+  },
+  {
+   "act_p95_ms": 261.2,
+   "act_s": 0.879,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.0501687098181245,
+    "power_w": 18.69295235133621,
+    "tcp_force_n": 8.206887636459314
+   },
+   "points": 94.762,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 305,
+   "success": true,
+   "task": "ex_bolt_m30_to_tray_decoy"
+  },
+  {
+   "act_p95_ms": 274.6,
+   "act_s": 1.436,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.6193750284904382,
+    "power_w": 30.84686476236965,
+    "tcp_force_n": 85.96869590023192
+   },
+   "points": 97.981,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 244,
+   "success": true,
+   "task": "ex_bolt_m30_to_tray_decoy"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 3.07,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.5501208629317937,
+    "power_w": 0.4214421548503705,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_standing_in_tray"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 3.604,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.7874030420191478,
+    "power_w": 0.8734417280611699,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_standing_in_tray"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.546,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.7422987653775324,
+    "power_w": 1.157401144942164,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_standing_in_tray"
+  },
+  {
+   "act_p95_ms": 249.2,
+   "act_s": 1.168,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.963629164523784,
+    "power_w": 18.789837864231686,
+    "tcp_force_n": 1.962283321978304
+   },
+   "points": 98.523,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 0,
+   "steps": 235,
+   "success": true,
+   "task": "ex_bolt_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 314.1,
+   "act_s": 1.171,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.144743301756491,
+    "power_w": 15.475970582311339,
+    "tcp_force_n": 3.9679712539701413
+   },
+   "points": 94.856,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 303,
+   "success": true,
+   "task": "ex_bolt_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 306.9,
+   "act_s": 1.119,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.082114121572255,
+    "power_w": 60.903483783126944,
+    "tcp_force_n": 84.63332112393726
+   },
+   "points": 97.805,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 247,
+   "success": true,
+   "task": "ex_bolt_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.983,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.6060204735551153,
+    "power_w": 0.4384059231128569,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m30_to_hole"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.634,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.0227340813449017,
+    "power_w": 0.8559371019038411,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m30_to_hole"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.837,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.7466154296002252,
+    "power_w": 1.1721113458598236,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m30_to_hole"
+  },
+  {
+   "act_p95_ms": 234.8,
+   "act_s": 1.117,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.32866995582559,
+    "power_w": 16.55194215899789,
+    "tcp_force_n": 6.0594213397368915
+   },
+   "points": 97.63,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 0,
+   "steps": 250,
+   "success": true,
+   "task": "bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 285.3,
+   "act_s": 0.94,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.0957296580619653,
+    "power_w": 19.079052986544834,
+    "tcp_force_n": 113.40646487112625
+   },
+   "points": 96.844,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 264,
+   "success": true,
+   "task": "bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 273.9,
+   "act_s": 1.092,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.062828081489649,
+    "power_w": 59.55962324928473,
+    "tcp_force_n": 83.79837223527014
+   },
+   "points": 97.805,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 247,
+   "success": true,
+   "task": "bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 7.812,
+   "clamps": 0,
+   "end": null,
+   "failure": "policy_timeout",
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.7978908993207185,
+    "power_w": 0.8138491957936237,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 920,
+   "success": false,
+   "task": "bolt_and_nut_to_fixture"
+  },
+  {
+   "act_p95_ms": 3.3,
+   "act_s": 4.058,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.821124852096372,
+    "power_w": 0.853695246398693,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "bolt_and_nut_to_fixture"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.788,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.994994946028557,
+    "power_w": 1.7207512050966716,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "bolt_and_nut_to_fixture"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 3.148,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.247967318156363,
+    "power_w": 22.244396190636753,
+    "tcp_force_n": 9.758590333588826
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_pocket"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.14,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.7481263573993875,
+    "power_w": 31.617333866604024,
+    "tcp_force_n": 10.241815283959571
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_pocket"
+  },
+  {
+   "act_p95_ms": 322.5,
+   "act_s": 1.088,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.687769337836791,
+    "power_w": 16.237708676957148,
+    "tcp_force_n": 5.677531846150532
+   },
+   "points": 95.944,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 281,
+   "success": true,
+   "task": "ex_nut_m36_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 2.473,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.247967318156363,
+    "power_w": 22.244396190636753,
+    "tcp_force_n": 9.758590333588826
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_tray"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.072,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.748126356350479,
+    "power_w": 31.61733386682186,
+    "tcp_force_n": 10.267504749457094
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_tray"
+  },
+  {
+   "act_p95_ms": 314.9,
+   "act_s": 1.049,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.872420786856984,
+    "power_w": 17.971393609172374,
+    "tcp_force_n": 5.472866108371837
+   },
+   "points": 95.145,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 297,
+   "success": true,
+   "task": "ex_nut_m36_to_tray"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 3.042,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.358291557266431,
+    "power_w": 26.395123041309677,
+    "tcp_force_n": 8.736897416542998
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_pocket"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.115,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.390201031396917,
+    "power_w": 26.0444998825654,
+    "tcp_force_n": 9.168620875945416
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_pocket"
+  },
+  {
+   "act_p95_ms": 322.5,
+   "act_s": 1.153,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.750192725969987,
+    "power_w": 19.690671525082667,
+    "tcp_force_n": 4.163475397526294
+   },
+   "points": 95.944,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 281,
+   "success": true,
+   "task": "ex_nut_m24_to_pocket"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 2.523,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.358291557266431,
+    "power_w": 26.395123041309677,
+    "tcp_force_n": 8.736897416542998
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 3.103,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.390201031396917,
+    "power_w": 26.0444998825654,
+    "tcp_force_n": 9.168620875945416
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 312.5,
+   "act_s": 1.124,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.864810977861736,
+    "power_w": 17.962315784363685,
+    "tcp_force_n": 1.0830867482505464
+   },
+   "points": 95.145,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 297,
+   "success": true,
+   "task": "ex_nut_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 248.5,
+   "act_s": 1.185,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.983846106871031,
+    "power_w": 19.10674293280029,
+    "tcp_force_n": 54.88972672610917
+   },
+   "points": 98.585,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 0,
+   "steps": 234,
+   "success": true,
+   "task": "ex_bolt_m16_to_tray"
+  },
+  {
+   "act_p95_ms": 266.2,
+   "act_s": 1.078,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.2116590414021813,
+    "power_w": 12.492680278785496,
+    "tcp_force_n": 88.2527544136371
+   },
+   "points": 94.342,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 314,
+   "success": true,
+   "task": "ex_bolt_m16_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 3.375,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.8336803038118177,
+    "power_w": 18.059170426245117,
+    "tcp_force_n": 85.62902344580365
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m16_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 3.089,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.5775518693699953,
+    "power_w": 0.4296667642485351,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m24_to_hole"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 3.623,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.9294155606679524,
+    "power_w": 0.7291533866832876,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m24_to_hole"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.552,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.69664726852148,
+    "power_w": 1.135244807443306,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m24_to_hole"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.169,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.585055077542305,
+    "power_w": 28.717626230865154,
+    "tcp_force_n": 7.861619831604924
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 3.002,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.583699491992546,
+    "power_w": 28.453904048815236,
+    "tcp_force_n": 7.640481019921988
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_pocket"
+  },
+  {
+   "act_p95_ms": 312.6,
+   "act_s": 1.175,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.972865751928708,
+    "power_w": 13.632458348874966,
+    "tcp_force_n": 6.345226582783704
+   },
+   "points": 95.341,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 293,
+   "success": true,
+   "task": "ex_nut_m30_to_pocket"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 2.533,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.585055077542305,
+    "power_w": 28.717626230865154,
+    "tcp_force_n": 7.861619831604924
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_tray"
+  },
+  {
+   "act_p95_ms": 3.3,
+   "act_s": 3.211,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.583699523682838,
+    "power_w": 28.453903211454634,
+    "tcp_force_n": 7.640477818660434
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_tray"
+  },
+  {
+   "act_p95_ms": 318.5,
+   "act_s": 1.168,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.7570162813463677,
+    "power_w": 18.854188290938204,
+    "tcp_force_n": 2.7466107165058227
+   },
+   "points": 94.952,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 301,
+   "success": true,
+   "task": "ex_nut_m30_to_tray"
+  },
+  {
+   "act_p95_ms": 3.7,
+   "act_s": 7.219,
+   "clamps": 0,
+   "end": null,
+   "failure": "policy_timeout",
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.293136717109547,
+    "power_w": 26.320154222264584,
+    "tcp_force_n": 9.331615110481657
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 657,
+   "success": false,
+   "task": "ex_two_nuts_ordered"
+  },
+  {
+   "act_p95_ms": 3.4,
+   "act_s": 3.019,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.504068242305769,
+    "power_w": 25.142298835628004,
+    "tcp_force_n": 8.815956829417132
+   },
+   "points": 2.143,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_ordered"
+  },
+  {
+   "act_p95_ms": 3.9,
+   "act_s": 3.486,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.3895626905325953,
+    "power_w": 25.396293023217286,
+    "tcp_force_n": 7.8986051614977
+   },
+   "points": 7.5,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_ordered"
+  },
+  {
+   "act_p95_ms": 3.8,
+   "act_s": 2.905,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.8819712025677737,
+    "power_w": 25.67787564626019,
+    "tcp_force_n": 115.25011293618465
+   },
+   "points": 7.5,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_and_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 253.6,
+   "act_s": 1.138,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.131066554216664,
+    "power_w": 19.684528660187684,
+    "tcp_force_n": 100.98097092099503
+   },
+   "points": 90.284,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 416,
+   "success": true,
+   "task": "ex_washer_and_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 3.8,
+   "act_s": 2.768,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.0023671846356015,
+    "power_w": 16.20625698728406,
+    "tcp_force_n": 123.77768340010209
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_and_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 3.442,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.961545168282565,
+    "power_w": 25.422380861166015,
+    "tcp_force_n": 7.416866629537711
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 2.947,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.715257860323191,
+    "power_w": 27.344440375417253,
+    "tcp_force_n": 7.78010275741309
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 325.9,
+   "act_s": 1.626,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.831559509975026,
+    "power_w": 16.94811325748434,
+    "tcp_force_n": 3.489152790745364
+   },
+   "points": 95.097,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 2,
+   "steps": 298,
+   "success": true,
+   "task": "ex_smaller_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 2.5,
+   "act_s": 3.304,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.7978908993207185,
+    "power_w": 0.8138491957936237,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_any_order"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 3.735,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.8732556314581394,
+    "power_w": 1.1580823686779205,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_any_order"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 3.874,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.000105494922169,
+    "power_w": 1.7262634447959726,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_any_order"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 3.695,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.179607301485712,
+    "power_w": 28.30607945442544,
+    "tcp_force_n": 9.503576834051449
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_larger_nut_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.94,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.836438179348642,
+    "power_w": 30.432954193987182,
+    "tcp_force_n": 9.873259816299393
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_larger_nut_to_pocket"
+  },
+  {
+   "act_p95_ms": 293.9,
+   "act_s": 1.692,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": "nut_m36 position",
+   "peaks": {
+    "momentum_kg_m_s": 3.3510114393228365,
+    "power_w": 29.30116560593254,
+    "tcp_force_n": 6.482042001768546
+   },
+   "points": 93.932,
+   "profile": "public",
+   "quality": 0.9683388404046567,
+   "seed": 2,
+   "steps": 306,
+   "success": true,
+   "task": "ex_larger_nut_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 3.495,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.8025452209428003,
+    "power_w": 0.7397633133394278,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_longer_bolt_to_hole"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 3.955,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.8165101906104493,
+    "power_w": 1.1600622549118564,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_longer_bolt_to_hole"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 3.878,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.6885200311718642,
+    "power_w": 0.820057385526267,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_longer_bolt_to_hole"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 3.818,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.992966914957071,
+    "power_w": 21.776043209611828,
+    "tcp_force_n": 84.39273881630461
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_shorter_bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 356.9,
+   "act_s": 1.794,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.137855177394916,
+    "power_w": 19.53966746179639,
+    "tcp_force_n": 48.86946827441417
+   },
+   "points": 95.489,
+   "profile": "public",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 290,
+   "success": true,
+   "task": "ex_shorter_bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 3.71,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.6451869514573616,
+    "power_w": 20.717983245896484,
+    "tcp_force_n": 86.74232097961797
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_shorter_bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.58,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.904730351910916,
+    "power_w": 0.8814558577619565,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_bolt_and_nut"
+  },
+  {
+   "act_p95_ms": 3.5,
+   "act_s": 4.233,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.7840766932000711,
+    "power_w": 0.824920754529441,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_bolt_and_nut"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.989,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.9949894562579324,
+    "power_w": 1.7206747838166816,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_bolt_and_nut"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 3.681,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.6887170168717618,
+    "power_w": 0.8844689398599039,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_on_standing_bolt"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.917,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.024632987032681,
+    "power_w": 0.8005033896959247,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_on_standing_bolt"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.769,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.7196791935028117,
+    "power_w": 0.9163969134838498,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_on_standing_bolt"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.924,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.5305261034999842,
+    "power_w": 0.416354257639011,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_over_bore_m30"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.541,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.8195518358500593,
+    "power_w": 0.9016822438286972,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_over_bore_m30"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 3.377,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.683061265850034,
+    "power_w": 1.146488582246279,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_over_bore_m30"
+  },
+  {
+   "act_p95_ms": 3.3,
+   "act_s": 3.722,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.6340602548188,
+    "power_w": 14.314178051636768,
+    "tcp_force_n": 7.75760985924795
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_then_nut_ordered"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 3.468,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.6083221088177426,
+    "power_w": 19.736154842232246,
+    "tcp_force_n": 3.3512051739217164
+   },
+   "points": 2.143,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_then_nut_ordered"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.61,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.0873571125258903,
+    "power_w": 10.940147353407841,
+    "tcp_force_n": 7.898666917991152
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_then_nut_ordered"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 3.365,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.69931773687445,
+    "power_w": 0.8156164520268835,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_through_washer"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.888,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.0270798519374145,
+    "power_w": 0.9229745128503051,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_through_washer"
+  },
+  {
+   "act_p95_ms": 3.3,
+   "act_s": 4.104,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.2101548867884526,
+    "power_w": 0.8799454171685677,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_through_washer"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 4.237,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.6638795165820242,
+    "power_w": 0.8169081283040389,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_ordered"
+  },
+  {
+   "act_p95_ms": 3.5,
+   "act_s": 3.831,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.906373234414518,
+    "power_w": 0.9643063558203909,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_ordered"
+  },
+  {
+   "act_p95_ms": 3.3,
+   "act_s": 4.089,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.8602676932859576,
+    "power_w": 0.8829714285518868,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_ordered"
+  },
+  {
+   "act_p95_ms": 3.5,
+   "act_s": 2.989,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.46926527856508,
+    "power_w": 28.75355312090674,
+    "tcp_force_n": 8.024290730929538
+   },
+   "points": 7.5,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_any_order"
+  },
+  {
+   "act_p95_ms": 3.6,
+   "act_s": 2.998,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.715257860323191,
+    "power_w": 27.344440375417253,
+    "tcp_force_n": 7.78010275741309
+   },
+   "points": 7.5,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_any_order"
+  },
+  {
+   "act_p95_ms": 3.5,
+   "act_s": 3.368,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.666402926949047,
+    "power_w": 29.417791041867837,
+    "tcp_force_n": 7.8699551621795845
+   },
+   "points": 7.5,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_any_order"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 4.073,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.3410620024050475,
+    "power_w": 0.3719067586504838,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_and_nut_any_order"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 3.869,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.9294155606679524,
+    "power_w": 0.7291533866832876,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_and_nut_any_order"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.729,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.7106025723599487,
+    "power_w": 1.7723538662494396,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_and_nut_any_order"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 3.187,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.5651950621798627,
+    "power_w": 0.42625168555657006,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m16_to_hole"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.748,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.851175814135815,
+    "power_w": 0.6225457851307665,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m16_to_hole"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.871,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 1.7032884887312476,
+    "power_w": 1.0387489216589765,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "public",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m16_to_hole"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 2.699,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_to_tray"
+  },
+  {
+   "act_p95_ms": 335.9,
+   "act_s": 2.075,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.4761155069413823,
+    "power_w": 27.997674036348364,
+    "tcp_force_n": 112.57254772302576
+   },
+   "points": 95.489,
+   "profile": "eval",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 290,
+   "success": true,
+   "task": "ex_washer_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.755,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_to_tray"
+  },
+  {
+   "act_p95_ms": 2.5,
+   "act_s": 2.665,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_ordered"
+  },
+  {
+   "act_p95_ms": 3.6,
+   "act_s": 4.256,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.505133002813485,
+    "power_w": 25.119350839701145,
+    "tcp_force_n": 8.87060734872308
+   },
+   "points": 2.143,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_ordered"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.826,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_ordered"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 2.625,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_and_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 252.8,
+   "act_s": 1.095,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.030724445529625,
+    "power_w": 23.006547457445937,
+    "tcp_force_n": 100.25789052641103
+   },
+   "points": 90.388,
+   "profile": "eval",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 413,
+   "success": true,
+   "task": "ex_washer_and_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.642,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_and_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 2.62,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_shorter_bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 508.3,
+   "act_s": 2.78,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.9741443305989037,
+    "power_w": 17.78304944255295,
+    "tcp_force_n": 48.889601663290854
+   },
+   "points": 92.531,
+   "profile": "eval",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 356,
+   "success": true,
+   "task": "ex_shorter_bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 2.612,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_shorter_bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.663,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_bolt_and_nut"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 4.425,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.7474488699897526,
+    "power_w": 1.9406406231815603,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_bolt_and_nut"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 2.885,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_bolt_and_nut"
+  },
+  {
+   "act_p95_ms": 2.5,
+   "act_s": 2.702,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_then_nut_ordered"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 4.737,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.8190881466746474,
+    "power_w": 23.87125495076982,
+    "tcp_force_n": 2.1362751252888805
+   },
+   "points": 2.143,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_then_nut_ordered"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 5.348,
+   "clamps": 0,
+   "end": null,
+   "failure": "policy_timeout",
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 135,
+   "success": false,
+   "task": "ex_bolt_then_nut_ordered"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.716,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_through_washer"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 4.328,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.445196974592547,
+    "power_w": 1.6428583386068882,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_through_washer"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 2.776,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_through_washer"
+  },
+  {
+   "act_p95_ms": 2.5,
+   "act_s": 2.695,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 356.3,
+   "act_s": 2.674,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.1271953893258364,
+    "power_w": 18.8277873063517,
+    "tcp_force_n": 113.52433442879601
+   },
+   "points": 91.031,
+   "profile": "eval",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 395,
+   "success": true,
+   "task": "bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 2.753,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "bolt_to_tray"
+  },
+  {
+   "act_p95_ms": 2.5,
+   "act_s": 2.653,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "bolt_and_nut_to_fixture"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 4.439,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.680551206641211,
+    "power_w": 1.1343590088123965,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "bolt_and_nut_to_fixture"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 2.753,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "bolt_and_nut_to_fixture"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.777,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m16_to_tray"
+  },
+  {
+   "act_p95_ms": 440.4,
+   "act_s": 3.298,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.130655262108379,
+    "power_w": 11.741735185843279,
+    "tcp_force_n": 75.34254776511985
+   },
+   "points": 90.742,
+   "profile": "eval",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 403,
+   "success": true,
+   "task": "ex_bolt_m16_to_tray"
+  },
+  {
+   "act_p95_ms": 2.5,
+   "act_s": 2.694,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m16_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.696,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m24_to_hole"
+  },
+  {
+   "act_p95_ms": 3.5,
+   "act_s": 4.434,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.4643118296650135,
+    "power_w": 1.0188352277484194,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m24_to_hole"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 2.877,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m24_to_hole"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.314,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m30_to_tray_decoy"
+  },
+  {
+   "act_p95_ms": 385.8,
+   "act_s": 2.179,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.0634182652294766,
+    "power_w": 25.55247374411653,
+    "tcp_force_n": 7.589044831260603
+   },
+   "points": 93.279,
+   "profile": "eval",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 338,
+   "success": true,
+   "task": "ex_bolt_m30_to_tray_decoy"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 3.369,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m30_to_tray_decoy"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.157,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_standing_in_tray"
+  },
+  {
+   "act_p95_ms": 3.4,
+   "act_s": 4.622,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.527868359631809,
+    "power_w": 0.9765916574095863,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_standing_in_tray"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.331,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_standing_in_tray"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 3.14,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 497.5,
+   "act_s": 3.484,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.070693890663686,
+    "power_w": 12.795683359646684,
+    "tcp_force_n": 1.6930968101839927
+   },
+   "points": 90.564,
+   "profile": "eval",
+   "quality": 1.0,
+   "seed": 1,
+   "steps": 408,
+   "success": true,
+   "task": "ex_bolt_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.12,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 2.816,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m30_to_hole"
+  },
+  {
+   "act_p95_ms": 3.3,
+   "act_s": 5.347,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.0325885764903893,
+    "power_w": 1.3792264184103844,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m30_to_hole"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.136,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m30_to_hole"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 2.787,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_pocket"
+  },
+  {
+   "act_p95_ms": 3.4,
+   "act_s": 3.628,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.585669333700302,
+    "power_w": 28.447592767763336,
+    "tcp_force_n": 7.749163418463121
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_pocket"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 2.91,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.712,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_tray"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 3.55,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.043392853177453,
+    "power_w": 25.491159829379725,
+    "tcp_force_n": 7.446477657622457
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.729,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m30_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.702,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_pocket"
+  },
+  {
+   "act_p95_ms": 3.6,
+   "act_s": 4.233,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.8707173502623298,
+    "power_w": 23.389929492468145,
+    "tcp_force_n": 8.223400314605799
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.789,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.756,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.559,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.8707173502623298,
+    "power_w": 23.389929492468145,
+    "tcp_force_n": 8.223400314605799
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.849,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m24_to_tray"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 2.789,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_on_standing_bolt"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 4.794,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.160280415870386,
+    "power_w": 1.1270393725102839,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_on_standing_bolt"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.801,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_on_standing_bolt"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.753,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_over_bore_m30"
+  },
+  {
+   "act_p95_ms": 3.3,
+   "act_s": 4.111,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.7357644032193362,
+    "power_w": 1.3789875806524696,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_over_bore_m30"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 3.019,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_washer_over_bore_m30"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.827,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_pocket"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.857,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.74169863032527,
+    "power_w": 31.647615989010188,
+    "tcp_force_n": 10.10714616214307
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.8,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.8,
+   "act_s": 2.784,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_tray"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 3.718,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 3.7836123085753686,
+    "power_w": 20.82892462122158,
+    "tcp_force_n": 9.393988563386268
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_tray"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.908,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_nut_m36_to_tray"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 3.012,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_ordered"
+  },
+  {
+   "act_p95_ms": 3.4,
+   "act_s": 5.2,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.530218428347799,
+    "power_w": 1.030107435441829,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_ordered"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 2.898,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_ordered"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 2.748,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_any_order"
+  },
+  {
+   "act_p95_ms": 3.4,
+   "act_s": 3.656,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.706446732461448,
+    "power_w": 27.535972779284577,
+    "tcp_force_n": 7.437351925537742
+   },
+   "points": 7.5,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_any_order"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 2.64,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_nuts_any_order"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.81,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_larger_nut_to_pocket"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 4.045,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.831942166226932,
+    "power_w": 30.518762991105042,
+    "tcp_force_n": 9.627073641842008
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_larger_nut_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.7,
+   "act_s": 2.779,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_larger_nut_to_pocket"
+  },
+  {
+   "act_p95_ms": 2.6,
+   "act_s": 2.712,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_longer_bolt_to_hole"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 4.598,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.7064804087422045,
+    "power_w": 0.9011592586734991,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_longer_bolt_to_hole"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.967,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_longer_bolt_to_hole"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 2.824,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_and_nut_any_order"
+  },
+  {
+   "act_p95_ms": 4.1,
+   "act_s": 5.114,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.4643118296650135,
+    "power_w": 1.0188352277484194,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_and_nut_any_order"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.019,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_and_nut_any_order"
+  },
+  {
+   "act_p95_ms": 3.8,
+   "act_s": 3.178,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m16_to_hole"
+  },
+  {
+   "act_p95_ms": 4.1,
+   "act_s": 4.584,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.5180974008562975,
+    "power_w": 0.9678282248816563,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m16_to_hole"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 2.999,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_bolt_m16_to_hole"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.163,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 3.6,
+   "act_s": 4.731,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 4.706446760980621,
+    "power_w": 27.535969963914745,
+    "tcp_force_n": 7.61087266006831
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 3.0,
+   "act_s": 3.014,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_smaller_nut_to_tray"
+  },
+  {
+   "act_p95_ms": 2.9,
+   "act_s": 2.695,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 0,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_any_order"
+  },
+  {
+   "act_p95_ms": 3.2,
+   "act_s": 4.669,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 2.554186815166761,
+    "power_w": 1.1391640350733723,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 1,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_any_order"
+  },
+  {
+   "act_p95_ms": 3.1,
+   "act_s": 3.068,
+   "clamps": 0,
+   "end": null,
+   "failure": null,
+   "limit": null,
+   "peaks": {
+    "momentum_kg_m_s": 7.05278689897036e-05,
+    "power_w": 1.0442338610890177e-08,
+    "tcp_force_n": 0.0
+   },
+   "points": 0.0,
+   "profile": "eval",
+   "quality": 0.0,
+   "seed": 2,
+   "steps": 1200,
+   "success": false,
+   "task": "ex_two_bolts_any_order"
+  }
+ ],
+ "evaluated": "Sat 18:12",
+ "expected": 186,
+ "gate": null,
+ "metrics": {
+  "all": {
+   "act_p95_ms": 508.3,
+   "act_s_max_rep": 7.812,
+   "clamped_reps": 0,
+   "completed": 31,
+   "completion": 0.16666666666666666,
+   "ended_by": "\u2013",
+   "limits": "nut_m36 position \u00d71",
+   "mean_points": 16.135994623655915,
+   "mean_q": 0.9989786722711179,
+   "median_seconds": 14.85,
+   "median_steps": 297,
+   "n": 186,
+   "over_safety_peaks": 0,
+   "policy_failures": 3,
+   "protective_stops": 0
+  },
+  "proxy": {
+   "act_p95_ms": 409.9,
+   "act_s_max_rep": 7.219,
+   "clamped_reps": 0,
+   "completed": 21,
+   "completion": 0.2413793103448276,
+   "ended_by": "\u2013",
+   "limits": "nut_m36 position \u00d71",
+   "mean_points": 23.60006896551724,
+   "mean_q": 0.9984923257335551,
+   "median_seconds": 14.65,
+   "median_steps": 293,
+   "n": 87,
+   "over_safety_peaks": 0,
+   "policy_failures": 1,
+   "protective_stops": 0
+  },
+  "public": {
+   "act_p95_ms": 285.3,
+   "act_s_max_rep": 7.812,
+   "clamped_reps": 0,
+   "completed": 3,
+   "completion": 0.5,
+   "ended_by": "\u2013",
+   "limits": "\u2013",
+   "mean_points": 48.713166666666666,
+   "mean_q": 1.0,
+   "median_seconds": 12.5,
+   "median_steps": 250,
+   "n": 6,
+   "over_safety_peaks": 0,
+   "policy_failures": 1,
+   "protective_stops": 0
+  },
+  "ranked": {
+   "act_p95_ms": 508.3,
+   "act_s_max_rep": 7.219,
+   "clamped_reps": 0,
+   "completed": 28,
+   "completion": 0.15555555555555556,
+   "ended_by": "\u2013",
+   "limits": "nut_m36 position \u00d71",
+   "mean_points": 8.103038533834587,
+   "mean_q": 0.9988692443001662,
+   "median_seconds": 14.875,
+   "median_steps": 297.5,
+   "n": 180,
+   "over_safety_peaks": 0,
+   "policy_failures": 2,
+   "protective_stops": 0,
+   "raw_mean_points": 15.05008888888889
+  },
+  "shapes": {
+   "hole": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 24
+   },
+   "multi": {
+    "completed": 2,
+    "mean_points": 4.109543859649123,
+    "n": 57
+   },
+   "on_bolt": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   },
+   "pocket": {
+    "completed": 4,
+    "mean_points": 15.881708333333334,
+    "n": 24
+   },
+   "standing": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   },
+   "tray": {
+    "completed": 22,
+    "mean_points": 36.730017543859645,
+    "n": 57
+   },
+   "washer_hole": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   }
+  },
+  "wider": {
+   "act_p95_ms": 508.3,
+   "act_s_max_rep": 5.348,
+   "clamped_reps": 0,
+   "completed": 7,
+   "completion": 0.07526881720430108,
+   "ended_by": "\u2013",
+   "limits": "\u2013",
+   "mean_points": 7.051720430107528,
+   "mean_q": 1.0,
+   "median_seconds": 19.75,
+   "median_steps": 395,
+   "n": 93,
+   "over_safety_peaks": 0,
+   "policy_failures": 1,
+   "protective_stops": 0
+  }
+ },
+ "name": "main-692a81b",
+ "owner": "Devin",
+ "pack": "a4979fcf",
+ "revision": "033650d00d1f3e3fd9001c1cde5eb25782a09b30",
+ "runs": {
+  "eval": {
+   "errors": 0,
+   "missing": 0,
+   "renderers": [
+    "NVIDIA A10/PCIe/SSE2 (MUJOCO_GL=egl)"
+   ],
+   "run": "runs/1812-arena180936-main-692a81b-eval",
+   "source": {
+    "commit": "692a81b",
+    "pack": "a4979fcf",
+    "weights": "JobSeekers/rc-policy-weights@033650d"
+   },
+   "wall_seconds": 185.3
+  },
+  "public": {
+   "errors": 0,
+   "missing": 0,
+   "renderers": [
+    "NVIDIA A10/PCIe/SSE2 (MUJOCO_GL=egl)",
+    "NVIDIA A10G/PCIe/SSE2 (MUJOCO_GL=egl)"
+   ],
+   "run": "runs/1812-arena180936-main-692a81b-public",
+   "source": {
+    "commit": "692a81b",
+    "pack": "a4979fcf",
+    "weights": "JobSeekers/rc-policy-weights@033650d"
+   },
+   "wall_seconds": 188.3
+  }
+ },
+ "sha": "692a81b8d2ca9e7e53dd585383f3841b9462e1b4",
+ "suite_version": 2,
+ "weights_repo": "JobSeekers/rc-policy-weights"
+}

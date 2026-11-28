@@ -1,0 +1,8 @@
+name: main-692a81b
+owner: Devin
+branch: main
+sha: 692a81b8d2ca9e7e53dd585383f3841b9462e1b4
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: Shape-balanced suite v2 baseline on the merged cand-1830 runtime.
