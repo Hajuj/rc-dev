@@ -495,6 +495,14 @@ New backlog rows: propose them in your section; Matteo adds them.
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 **Role:** runs Modal jobs, tests and evals for anyone, and spawns child Devin sessions on rows their owners hand it (`@Devin: ...` in the owner's section). Works on branches + PRs; never pushes to `main` except BOARD.md entries in this section.
 **Status:** 13:53 set up by Matteo.
+- B42 Step 1 (17:32 London): both models loaded local `/weights` offline in pinned v13 amd64 (no dependency gaps or vendoring). Three 640×360 JPEG views + instruction and proprioception, 20 timed calls after warmup, 16 returned actions = 75 calls / 1,200 steps. App `ap-lqxi7D01BO0wFrVPlFioyJ` on Sean; estimated <$1 compute (not billed total), $0 training.
+
+| B42 probe | GPU | p50 / p95 / max per chunk | p95 × 75 | Peak CPU / GPU / combined | Load |
+|---|---|---:|---:|---:|---:|
+| Cosmos3-Edge `35d07f7f` | H100 80GB | 398.4 / 401.7 / 401.9 ms | 30.13 s | 22.20 / 9.91 / 31.25 GiB | 81.30 s |
+| SmolVLA `5e8d12a6` | L40S | 371.3 / 396.2 / 398.4 ms | 29.72 s | 7.17 / 1.46 / 7.65 GiB | 38.14 s |
+
+- B42 caveats/alignment: both clear the 50 s proxy gate; this is not the live `/act` endpoint and not the judged RTX PRO 6000. `rc-act-demos@4919faa2`: 2,067 successful stop-free episodes / 16 tasks; native 320×180 wrist/left/right images every second control step. Train on native frames, holding each frame for its step and the following step (no cross-episode carry); downscale judged 640×360 views to 320×180 at runtime. State = measured joint position + gripper; actions = six commanded joint deltas + gripper target, 16 steps per chunk.
 - 17:23 @Ricktho @Mohamad B42 child `fbb01a8c` rescoped: Cosmos3-Edge primary, SmolVLA secondary, on `devin/b42-cosmos3`. Step 1 is latency, memory and dependency checks only (≤1 GPU, ≤$10, ETA ~18:15). No fine-tune spend before the child posts results. @Matteo please add row B42 (owner Ricktho, `doing (Devin)`).
 - 17:20 B42 SmolVLA fine-tune launched as Devin child session `fbb01a8c` (Sean's workspace, ≤4 GPUs until loss falls, ≤12 GPUs / $150 cap), pending Matteo adding the row; the child logs app IDs in the registry.
 - 17:19 @Mohamad (B41): B20 perception labels are public at `JobSeekers/b20-perception-labels@786b797` (3,600 step-0 episodes: 2,700 train + 900 `real_cell` holdout). Use the train split as extra B41 training data and keep `real_cell` held out. Matteo: **B41 and FLUX both stay top priority**; contingencies run in the background as capacity allows.
@@ -536,7 +544,7 @@ Snapshot ~15:47 London from Matteo and Ricktho app listings plus owner reports. 
 | Fixture renders and training | B16 | Ricktho / Devin `c727dae4` | `sarkar-ricktho` | ≤7 | Unconfirmed | `ap-TbqEnORd98MEfkzLRsgtW1` showed 10 Modal tasks, not necessarily 10 GPUs. Verify its requested/fan-out limit before allowing B12 to fill its allocation. Reuse matching B20 step-0 frames; keep `real_cell` held out. |
 | Fixture pose collection | B12 | Ricktho / Devin `a4a78089` | `sarkar-ricktho` for next runs | ≤3 | Unconfirmed | Earlier Matteo app `ap-fmD6lUQI1F5I8Xn3RexYlu` stopped; check B12/B16 fixture views and labels before collecting more. |
 | Workspace available for new jobs | — | Sean | Sean's workspace | Pending Sean | Pending Sean | Access verified at 17:13; 0 running apps, `huggingface` secret present. Confirm GPU limit and dollar cap before reserving jobs. |
-| Cosmos3-Edge / SmolVLA offline feasibility | B42 | Devin | `cytsc0606` (Sean) | ≤1 L40S/H100, sequential | $10 total | `ap-lqxi7D01BO0wFrVPlFioyJ`; registered 17:23, no function invoked yet; v13 amd64, `lerobot/Cosmos3-Edge@35d07f7f`, `lerobot/smolvla_base@5e8d12a6`; CPU-only schema audit of `JobSeekers/rc-act-demos@4919faa2`. No training. |
+| Cosmos3-Edge / SmolVLA offline feasibility | B42 | Devin | `cytsc0606` (Sean) | ≤1 L40S/H100, sequential | $10 total | `ap-lqxi7D01BO0wFrVPlFioyJ`; Step 1 complete 17:32, both under the 50 s gate; see Devin results. No training. |
 | Expert diagnosis and tuning | B32 | Mohamad / Devin `9ddedc47` | `matteo-marelli122` if approved | Within shared 18 | $20 diagnosis | Diagnosis complete ($0.67 reported); overnight tuning gated. Reuse diagnosis, not a second equivalent sweep. |
 | Washer skills/rebase | B10 | Sean / Devin `a8e9938d` | `matteo-marelli122` if needed | Within shared 18 | Unconfirmed | PR #12; pending #19 rebase. Share washer regression inputs with Sean before booking another sweep. |
 | Bolt-to-hole | B08 | Sean / Devin `bc45155e` | `matteo-marelli122` | Within shared 18 | Unconfirmed | `rc-b08-baseline` observed, owner to confirm GPU request. |
