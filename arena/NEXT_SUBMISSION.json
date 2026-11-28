@@ -1,5 +1,5 @@
 {
- "at": "Sat 22:04",
+ "at": "Sat 22:18",
  "suite_version": 2,
  "image": "v13-learned",
  "banked_image": "v13-learned",
@@ -10,25 +10,23 @@
   "weights_repo": "JobSeekers/rc-policy-weights",
   "revision": "c5bf1347983bb2f64cca7b5d9370902bb5440f25"
  },
- "candidate": "scene-v3-bolt-4",
- "sha": "2aa5fd7dc572d2011785c3b7a6310dad0b0c4a25",
+ "candidate": "scene-v3-bolt-5",
+ "sha": "a61d3af2a2b8ced7a249151b972292750e9a838b",
  "weights_repo": "JobSeekers/rc-policy-weights",
  "revision": "c5bf1347983bb2f64cca7b5d9370902bb5440f25",
- "ranked_points": 71.43963220551379,
+ "ranked_points": 75.20749091478697,
  "banked_points": 62.548459273182964,
  "ci": {
   "n": 180,
   "tasks": 31,
-  "delta": 8.822359523809524,
-  "lo": 7.677634523809524,
-  "hi": 10.145410714285715
+  "delta": 12.554277380952382,
+  "lo": 11.117013095238095,
+  "hi": 14.385211904761904
  },
  "on_origin": [
   "origin/arch/scene-cand"
  ],
  "action": "submit",
  "reason": "beats banked beyond seed noise, gate PASS",
- "other_images": {
-  "scripted": "blocked: main-6042943 (scripted): the banked best has no scripted row; score it on scripted first (never compared across images)"
- }
+ "other_images": {}
 }

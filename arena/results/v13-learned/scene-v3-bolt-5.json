@@ -3725,7 +3725,60 @@
  ],
  "evaluated": "Sat 22:13",
  "expected": 186,
- "gate": null,
+ "gate": {
+  "at": "Sat 22:18",
+  "checks": {
+   "act_budget": {
+    "detail": "max 4.1 s /act per rep (gate 54 s, judge 60 s); worst-episode p95 268.6 ms",
+    "status": "PASS"
+   },
+   "complete": {
+    "detail": "186 of 186 episodes",
+    "status": "PASS"
+   },
+   "ee_probe": {
+    "detail": "EE_PROBE PASS: identical actions over 48 steps (5 calls, max |joint delta| 0.0385 rad) with ee_pos/ee_quat moved",
+    "status": "PASS"
+   },
+   "judged_image": {
+    "detail": "load max 11.81 s (x6), peak CPU+GPU 4.29 GiB, act p95 2.99 ms",
+    "file": "runs/2218-judged-image/result.json",
+    "load_s_max": 11.81,
+    "peak_total_gib": 4.29,
+    "status": "PASS"
+   },
+   "on_origin": {
+    "detail": "origin/arch/scene-cand",
+    "status": "PASS"
+   },
+   "policy_failures": {
+    "detail": "0/186 reps ended by policy timeout/crash/error/budget (banked 0/186; excess p=1.00, fails at p<0.05)",
+    "status": "PASS"
+   },
+   "pytest": {
+    "detail": "............                                                             [100%] | 939 passed, 8 skipped, 2 xfailed in 59.25s",
+    "status": "PASS"
+   },
+   "safety_peaks": {
+    "detail": "0 reps over force/momentum/power limits (banked 0)",
+    "status": "PASS"
+   },
+   "selftest": {
+    "detail": "Model revision:  c5bf1347983bb2f64cca7b5d9370902bb5440f25",
+    "status": "PASS",
+    "warnings": [
+     "WARNING: HEAD is not on origin/main yet: push it first"
+    ]
+   },
+   "stops": {
+    "detail": "0 protective stops (banked 0); ended by \u2013",
+    "status": "PASS"
+   }
+  },
+  "failed": [],
+  "pending": [],
+  "verdict": "PASS"
+ },
  "image": "v13-learned",
  "metrics": {
   "all": {
