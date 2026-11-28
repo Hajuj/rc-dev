@@ -184,6 +184,9 @@ class Controller:
     def _recover_drop(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
         st, p = self.state, self.params
         self._queue.clear()
+        if st.phase is Phase.LAY_RELEASE:
+            self.confirm_bolt_regrasp()
+            st.lay_exit = ()
         if st.retries >= p.max_grasp_retries:
             self._missed_grasp(scene, spec, target, gripper)
             return
@@ -329,6 +332,7 @@ class Controller:
                 self._push(hold_for(target, p.release_wait_steps), OPEN)
                 self._push(list(st.lay_exit), OPEN)
                 self._push(hold_for(st.lay_exit[-1], p.bolt_settle_laid_steps), OPEN)
+                st.retries += 1
                 st.phase = Phase.PREGRASP
             elif st.phase == Phase.OVER_SEAT:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
@@ -766,7 +770,6 @@ class Controller:
             st.lay_exit = tuple(retreat)
             st.bolt_laid_xy = (float(xy[0]), float(xy[1]))
             st.pre_move_part = part
-            st.retries += 1
             st.phase = Phase.LAY_RELEASE
             return
         raise PlanningError(f"no reachable lay-down pose for {part.track_id}")

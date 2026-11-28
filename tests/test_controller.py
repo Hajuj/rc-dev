@@ -94,6 +94,35 @@ def test_regrasp_descent_checks_fixture_before_queueing(kin, monkeypatch) -> Non
     assert "descend: fixture contact" in controller.state.notes
 
 
+def test_laydown_drop_allows_fresh_upright_bolt_to_be_replanned(kin, monkeypatch) -> None:
+    controller = Controller(kin, visual_recovery=True)
+    st = controller.state
+    target = np.asarray(HOME_Q)
+    upright = PartEstimate("b", "bolt_m16x50", (0.48, -0.2, TABLE_Z_M + 0.025),
+                           (2 ** -0.5, 0, -2 ** -0.5, 0))
+    fixture = FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0)
+    spec = TaskSpec((Placement("b", "bore_m16"),))
+    scene = SceneEstimate(fixture, (upright,))
+    monkeypatch.setattr(kin, "tcp", lambda _: Pose(np.array([0.48, -0.2, TABLE_Z_M + 0.6]), np.eye(3)))
+    monkeypatch.setattr(controller, "_check_bolt_path", lambda *_: None)
+    monkeypatch.setattr(controller, "_held_bolt", lambda *_: (np.array(upright.position), np.array([0, 0, 1])))
+    monkeypatch.setattr(kin, "solve_ik", lambda *_: type("Result", (), {"ok": True, "q": target})())
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [target])
+    st.phase, st.bolt_hole = Phase.LAY_DOWN, True
+    controller.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.3)
+    assert st.phase is Phase.LAY_RELEASE and st.bolt_laid_xy is not None
+
+    controller.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.0)
+    assert st.retries == 1 and st.bolt_laid_xy is None and st.pre_move_part is None
+    assert controller.drop_recovery_xy == (0.48, -0.2)
+    controller.resolve_drop_recovery(True, ordered=False)
+    refreshed = PartEstimate(upright.track_id, upright.part_id, (0.49, -0.2, upright.position[2]), upright.orientation)
+    planned = []
+    monkeypatch.setattr(controller, "_plan_bolt_grasp", lambda *args: planned.append(args[1]))
+    controller._pregrasp(SceneEstimate(fixture, (refreshed,)), refreshed, spec.placements[0], target)
+    assert st.bolt_lay and planned == [refreshed]
+
+
 def test_regrasp_descent_rejects_fixture_contact_during_jaw_closure(kin, monkeypatch) -> None:
     from policy.controller.grasp import GraspCandidate
 
