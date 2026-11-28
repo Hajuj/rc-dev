@@ -9,6 +9,7 @@ from tools.train.flux.modal_bench import (
     encode_jpegs,
     estimate_act_seconds,
 )
+from tools.train.flux.modal_lora import DATASET, DATASET_REV, HORIZON, PACK, approved_sources, window_starts
 
 
 @pytest.fixture
@@ -55,3 +56,25 @@ def test_act_estimate_distinguishes_open_loop_and_legal_chunks():
     assert stats[32]["calls_per_rep"] == 38
     assert not stats[32]["runner_chunk_legal"]
     assert stats[32]["p50_s"] == pytest.approx(28.69)
+
+
+def test_lora_requires_pin_and_explicit_done_episode_lists():
+    manifest = {
+        "b20_pack_revision": PACK,
+        "b20_repo": "team/expert",
+        "b20_revision": "d" * 40,
+        "b20_done": [7],
+        "real_done": [3],
+    }
+    assert approved_sources(manifest) == [("team/expert", "d" * 40, [7]), (DATASET, DATASET_REV, [3])]
+    with pytest.raises(ValueError, match="regenerated"):
+        approved_sources({**manifest, "b20_pack_revision": "f864e36a"})
+    with pytest.raises(ValueError, match="successful"):
+        approved_sources({**manifest, "real_done": []})
+
+
+def test_lora_windows_never_include_another_episode():
+    ids = [7] * (HORIZON + 2) + [8] * HORIZON + [9] * (HORIZON + 1)
+    assert window_starts(ids, [7, 8, 9]) == [0, 1, 2 * HORIZON + 2]
+    with pytest.raises(ValueError, match="approved"):
+        window_starts(ids, [7, 9])
