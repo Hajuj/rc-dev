@@ -354,6 +354,20 @@ def test_final_benchmark_does_not_launch_if_posted_spend_overtakes_reserve(tmp_p
     assert continue_lora.reserve_cost(490, 498.75, 1.25, 500) == 500
 
 
+def test_continuation_checks_authenticated_workspace_before_launch(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    workspace = SimpleNamespace(name=None)
+    workspace.hydrate = lambda: setattr(workspace, "name", "different-workspace")
+    monkeypatch.setitem(sys.modules, "modal", SimpleNamespace(
+        Workspace=SimpleNamespace(from_context=lambda: workspace)))
+    monkeypatch.setattr(continue_lora, "modal_json", lambda *args: pytest.fail("pre-launch guard did not run"))
+    with pytest.raises(RuntimeError, match="different-workspace; no job launched|different-workspace.*no job launched"):
+        continue_lora.run_job("test", "launch", 2, 1, tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
 def test_latest_checkpoint_step_sorts_numerically_and_skips_incomplete_paths(tmp_path):
     for name in ("step-9999", "step-10000", "step-partial", "step-10001"):
         path = tmp_path / name

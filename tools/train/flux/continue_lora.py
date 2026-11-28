@@ -56,7 +56,17 @@ def reserve_cost(booked: float, posted: float, cost: float, budget: float) -> fl
     return total if total <= budget else None
 
 
+def require_workspace() -> None:
+    from modal import Workspace
+
+    workspace = Workspace.from_context()
+    workspace.hydrate()
+    if workspace.name != WORKSPACE:
+        raise RuntimeError(f"expected Modal workspace {WORKSPACE}, got {workspace.name!r}; no job launched")
+
+
 def run_job(name: str, entry: str, gpus: int, reserve: float, logs: Path, *args: str) -> dict:
+    require_workspace()
     active = active_task_budget(modal_json("app", "list", "--json", "--limit", "0"))
     if active + gpus > 30:
         raise RuntimeError(f"capacity check refused {name}: {active} conservatively counted active GPUs, needs {gpus}")
