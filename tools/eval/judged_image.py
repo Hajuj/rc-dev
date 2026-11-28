@@ -201,7 +201,13 @@ judged_image = judged_image.add_local_file(REPO_ROOT / "tools" / "__init__.py", 
     .add_local_file(REPO_ROOT / "tools" / "eval" / "judged_image.py", "/root/tools/eval/judged_image.py")
 
 weights_volume = modal.Volume.from_name(WEIGHTS_VOLUME, create_if_missing=True)
-app = modal.App("rc-judged-image")
+# Tags only matter where the app is created (locally); the container image carries just this file, not run_meta.
+if modal.is_local():
+    from tools.run_meta import app_tags
+
+    app = modal.App("rc-judged-image", tags=app_tags("rc-judged-image"))
+else:
+    app = modal.App("rc-judged-image")
 
 
 @app.function(image=weights_image, cpu=4.0, memory=8192, timeout=3600, volumes={VOLUME_DIR: weights_volume},

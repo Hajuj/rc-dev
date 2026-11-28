@@ -7,6 +7,7 @@ import statistics
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,9 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_sdk/rc_sdk
     sys.path.insert(0, str(ROOT / "rc_sdk"))
 
-from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
+from policy import entry  # noqa: E402
+from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate, StartState  # noqa: E402
+from policy.config import ACT_BUDGET_RESERVE_S, ACT_BUDGET_S, ACT_CALL_LIMIT_S, ACT_STEP0_LIMIT_S  # noqa: E402
 from policy.entry import TeamPolicy  # noqa: E402
+from policy.entry_config import FIXTURE_RETRY_STEPS  # noqa: E402
 
 SAMPLE_DIR = ROOT / "scripts" / "sample_obs"
 VIEWS = ("wrist", "left", "right")
@@ -157,6 +161,12 @@ def test_new_episode_resets_state(policy: TeamPolicy) -> None:
     assert list(policy.state.target) == pytest.approx(list(HOME_Q), abs=1e-12) and policy.state.gripper == 1.0
 
 
+def test_goal_camera_matches_home_pose(policy: TeamPolicy) -> None:
+    pose = policy.kin.wrist_camera(HOME_Q)
+    assert policy.goal_camera.position.tolist() == pytest.approx(pose.position.tolist())
+    assert policy.goal_camera.rotation.ravel().tolist() == pytest.approx(pose.rotation.ravel().tolist())
+
+
 class _ScriptedController:
     """Returns a fixed chunk; stands in for the real controller to exercise tracking and chunking."""
 
@@ -173,6 +183,67 @@ def detected_fixture(monkeypatch: pytest.MonkeyPatch) -> FixtureEstimate:
     monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: fixture)
     monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [])
     return fixture
+
+
+def test_primary_fixture_estimate_is_used(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, detected_fixture: FixtureEstimate,
+) -> None:
+    learned = FixtureEstimate((0.585, 0.04, TABLE_Z_M), -1.32)
+    monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=lambda *_: learned))
+    assert_well_formed(policy.act(sample_obs(0, "learned-primary")))
+    assert policy.episode.scene.fixture == learned
+
+
+def test_missing_learned_fixture_weights_use_classical(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, detected_fixture: FixtureEstimate, tmp_path: Path,
+) -> None:
+    from policy.entry import _load_learned_fixture
+
+    (tmp_path / "model.safetensors").touch()
+    estimator = _load_learned_fixture(tmp_path)
+    assert estimator is None
+    monkeypatch.setattr(policy, "fixture_estimator", estimator)
+    assert_well_formed(policy.act(sample_obs(0, "learned-missing")))
+    assert policy.episode.scene.fixture == detected_fixture
+
+
+def test_learned_fixture_error_uses_classical(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, detected_fixture: FixtureEstimate,
+) -> None:
+    def estimate(*_):
+        raise RuntimeError("fixture inference failed")
+
+    monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=estimate))
+    assert_well_formed(policy.act(sample_obs(0, "learned-error")))
+    assert policy.episode.scene.fixture == detected_fixture
+
+
+@pytest.mark.parametrize(("dx", "yaw_offset"), [(0.011, 0.0), (0.0, math.radians(5.1))])
+def test_fixture_disagreement_waits_for_safe_relook(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, detected_fixture: FixtureEstimate,
+    dx: float, yaw_offset: float,
+) -> None:
+    from policy.entry_config import FIXTURE_RETRY_STEPS, LOOK_SETTLE_STEPS
+    from policy.safety import joint_delta
+
+    disagreement = FixtureEstimate((0.58 + dx, 0.04, TABLE_Z_M), -1.3 + yaw_offset)
+    learned = FixtureEstimate((0.585, 0.04, TABLE_Z_M), -1.31)
+    estimates = iter((disagreement, learned))
+    monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=lambda *_: next(estimates)))
+    monkeypatch.setattr("policy.perception.fixture.bright_top_face", lambda wrist: wrist[..., 0])
+
+    def look(ep, xy, height):
+        ep.look_actions.append(joint_delta([0.01, 0, 0, 0, 0, 0], 1.0))
+        return True
+
+    monkeypatch.setattr(policy, "_queue_look", look)
+    obs = sample_obs(0, f"learned-disagree-{dx}-{yaw_offset}")
+    assert not is_hold(policy.act(obs))
+    assert policy.episode.fixture_looks == 1
+    assert policy.episode.scene is None and policy.episode.spec is None
+    assert is_hold(policy.act(dict(obs, step=1)))
+    assert_well_formed(policy.act(dict(obs, step=max(FIXTURE_RETRY_STEPS, 1 + LOOK_SETTLE_STEPS))))
+    assert policy.episode.scene.fixture == learned
 
 
 def test_real_controller_plans_from_grounded_scene(
@@ -249,8 +320,138 @@ def test_perception_failure_is_cached(policy: TeamPolicy, monkeypatch: pytest.Mo
     assert policy.act(obs) == action
 
 
-def test_close_looks_rebind_to_classified_track(
+@pytest.mark.parametrize("learned", [False, True], ids=["classical", "learned"])
+def test_step_zero_deadline_skips_remaining_perception(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, learned: bool,
+) -> None:
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    estimate_s = (ACT_STEP0_LIMIT_S + ACT_CALL_LIMIT_S) / 2
+
+    def slow_fixture(*args):
+        clock.now += estimate_s
+
+    steps_detected = []
+
+    def detect_parts(_wrist, _camera, step):
+        steps_detected.append(step)
+        return []
+
+    if learned:
+        monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=slow_fixture))
+        monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: None)
+    else:
+        monkeypatch.setattr("policy.perception.fixture.estimate_fixture", slow_fixture)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", detect_parts)
+
+    episode_id = f"step-zero-deadline-{learned}"
+    obs = sample_obs(0, episode_id)
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert is_hold(action)
+    assert policy.act(obs) == action
+    assert steps_detected == []
+
+    assert_well_formed(policy.act(dict(obs, step=1, images={})))
+    assert steps_detected == [0]
+
+
+def test_always_slow_classical_fixture_resumes_at_parts(
     policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    estimate_s = ACT_CALL_LIMIT_S + 0.25
+
+    def slow_fixture(*args):
+        clock.now += estimate_s
+        return detected_fixture
+
+    parts_steps = []
+
+    def detect_parts(_wrist, _camera, step):
+        parts_steps.append(step)
+        return []
+
+    monkeypatch.setattr("policy.perception.fixture.estimate_fixture", slow_fixture)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", detect_parts)
+
+    obs = sample_obs(episode_id="slow-stage")
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert is_hold(action)
+    assert not parts_steps
+    assert policy.episode.scene is None
+
+    assert_well_formed(policy.act(dict(obs, step=1)))
+    assert parts_steps == [0]
+    assert policy.episode.act_s == estimate_s
+    assert policy.episode.scene.fixture == detected_fixture
+    assert policy.episode.spec is not None
+
+
+def test_deferred_learned_fixture_falls_back_to_classical(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    estimate_s = ACT_CALL_LIMIT_S + 0.25
+
+    def slow_fixture(*_):
+        clock.now += estimate_s
+
+    monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=slow_fixture))
+    classical = iter((None, detected_fixture))
+    monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: next(classical))
+    monkeypatch.setattr(policy, "_recover_fixture", lambda *_: None)
+    obs = sample_obs(0, "deferred-learned")
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert is_hold(action)
+    assert policy.episode.scene is None
+    assert_well_formed(policy.act(dict(obs, step=1)))
+    assert policy.episode.scene is None
+
+    assert_well_formed(policy.act(dict(obs, step=FIXTURE_RETRY_STEPS)))
+    assert policy.episode.act_s == estimate_s
+    assert policy.episode.scene.fixture == detected_fixture
+    assert policy.episode.spec is not None
+
+
+def test_cumulative_budget_uses_hold_chunks_and_resets(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    seen = []
+
+    def survey(ep, obs, step):
+        seen.append(ep.episode_id)
+        clock.now += 0.75
+
+    monkeypatch.setattr(policy, "_survey", survey)
+    move = {"type": "joint_delta", "values": [0.01] + [0.0] * 5, "gripper": 0.4}
+    monkeypatch.setattr(policy, "_plan", lambda *_: [move])
+    obs = sample_obs(episode_id="cumulative-budget")
+    n = math.ceil((ACT_BUDGET_S - ACT_BUDGET_RESERVE_S) / 0.75)
+    for step in range(n):
+        assert policy.act(dict(obs, step=step)) == move
+    assert policy.episode.act_s == n * 0.75
+
+    guarded = policy.act(dict(obs, step=n))
+    assert_well_formed(guarded)
+    assert guarded["type"] == "action_chunk" and len(guarded["actions"]) == MAX_CHUNK
+    assert all(is_hold(action) and action["gripper"] == 0.4 for action in guarded["actions"])
+    assert policy.act(dict(obs, step=n)) == guarded
+    assert policy.act(obs) == move
+    assert len(seen) == n
+
+    assert policy.act(dict(obs, episode_id="new-budget")) == move
+    assert seen[-1] == "new-budget"
+    assert policy.episode.act_s == 0.75
+
+
+@pytest.mark.parametrize("slow_first", [False, True], ids=["normal", "slow-first"])
+def test_close_looks_rebind_to_classified_track(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch, slow_first: bool,
 ) -> None:
     from policy.entry_config import LOOK_SETTLE_STEPS
     from policy.safety import joint_delta
@@ -260,9 +461,14 @@ def test_close_looks_rebind_to_classified_track(
     monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: coarse)
     classes = iter(("washer_m33", "bolt_m24x70"))
     viewed = []
+    clock = SimpleNamespace(now=0.0)
+    if slow_first:
+        monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
 
     def classify(wrist, camera, xy):
         viewed.append(xy)
+        if slow_first and len(viewed) == 1:
+            clock.now += ACT_CALL_LIMIT_S + 0.25
         return PartEstimate("", next(classes), (*xy, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
 
     def look(ep, xy, height):
@@ -271,14 +477,18 @@ def test_close_looks_rebind_to_classified_track(
 
     monkeypatch.setattr("policy.perception.parts_classify.classify_part", classify)
     monkeypatch.setattr(policy, "_queue_look", look)
-    obs = sample_obs(0, "look-rebind")
+    obs = sample_obs(0, f"look-rebind-{slow_first}")
     action = policy.act(obs)
     assert not is_hold(action)
     assert policy.act(obs) == action and not viewed
     assert is_hold(policy.act(dict(obs, step=1))) and not viewed
-    assert not is_hold(policy.act(dict(obs, step=1 + LOOK_SETTLE_STEPS)))
+    second_look = 1 + LOOK_SETTLE_STEPS
+    if slow_first:
+        assert is_hold(policy.act(dict(obs, step=second_look)))
+        second_look += 1
+    assert not is_hold(policy.act(dict(obs, step=second_look)))
     assert policy.episode.spec is None
-    assert_well_formed(policy.act(dict(obs, step=2 + 2 * LOOK_SETTLE_STEPS)))
+    assert_well_formed(policy.act(dict(obs, step=second_look + 1 + LOOK_SETTLE_STEPS)))
     assert viewed == [p.position[:2] for p in coarse]
     assert policy.episode.scene.part("p1").part_id == "bolt_m24x70"
     assert policy.episode.spec.placements[0].part_track_id == "p1"
@@ -310,6 +520,80 @@ def test_fixture_recovery_retries_after_wrist_move(
     assert_well_formed(policy.act(dict(obs, step=max(FIXTURE_RETRY_STEPS, 1 + LOOK_SETTLE_STEPS))))
     assert len(cameras) == 2 and list(cameras[0]) != list(cameras[1])
     assert policy.episode.scene.fixture == detected_fixture
+
+
+def test_survey_path_respects_motion_limits_and_eases_to_rest(policy: TeamPolicy) -> None:
+    import numpy as np
+
+    from policy.common.config import CONTROL_HZ, ELBOW_INDEX
+    from policy.config import DEFAULT_PARAMS
+    from policy.entry import EpisodeContext
+    from policy.entry_config import FIXTURE_LOOK_HEIGHT_M
+    from policy.safety import FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD
+
+    ep = EpisodeContext("safe-look")
+    policy.state.begin_step(ep.episode_id, 0)
+    q = policy.state.target.copy()
+    assert policy._queue_look(ep, (0.58, 0.04), FIXTURE_LOOK_HEIGHT_M)
+    steps = []
+    for action in ep.look_actions:
+        delta = np.array(action["values"])
+        next_q = q + delta
+        assert np.max(np.abs(delta)) <= DEFAULT_PARAMS.max_joint_step_rad
+        assert (np.linalg.norm(policy.kin.flange_position(next_q) - policy.kin.flange_position(q))
+                * CONTROL_HZ <= FLANGE_SPEED_PLAN_MPS)
+        for index, (lo, hi) in ((0, J1_RANGE), (ELBOW_INDEX, J3_RANGE)):
+            assert lo + SAFETY_JOINT_MARGIN_RAD <= next_q[index] <= hi - SAFETY_JOINT_MARGIN_RAD
+        assert policy.kin.safety_box_margin(next_q) >= SAFETY_BOX_MARGIN_M
+        steps.append(float(np.max(np.abs(delta))))
+        q = next_q
+    assert 0 < steps[0] < max(steps) / 10
+    assert 0 < steps[-1] < steps[-2] < max(steps)
+
+
+@pytest.mark.parametrize("limit", ["joint", "box"])
+def test_survey_rejects_unsafe_path_without_queueing(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, limit: str,
+) -> None:
+    from types import SimpleNamespace
+
+    from policy.common.config import ELBOW_INDEX
+    from policy.entry import EpisodeContext
+    from policy.entry_config import FIXTURE_LOOK_HEIGHT_M
+    from policy.safety import J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD
+
+    ep = EpisodeContext("unsafe-look")
+    policy.state.begin_step(ep.episode_id, 0)
+    start = policy.state.target.copy()
+    end = start.copy()
+    end[0] += 0.1
+    if limit == "joint":
+        end[ELBOW_INDEX] = J3_RANGE[1] - SAFETY_JOINT_MARGIN_RAD / 2
+    else:
+        box_margin = policy.kin.safety_box_margin
+        monkeypatch.setattr(policy.kin, "safety_box_margin",
+                            lambda q: 0.0 if start[0] + 0.04 < q[0] < start[0] + 0.06
+                            else max(box_margin(q), SAFETY_BOX_MARGIN_M))
+    monkeypatch.setattr(policy.kin, "look_pose", lambda *_: SimpleNamespace(ok=True, q=end))
+    assert not policy._queue_look(ep, (0.58, 0.04), FIXTURE_LOOK_HEIGHT_M)
+    assert not ep.look_actions
+
+
+def test_survey_rejects_low_gripper_even_when_arm_clears_table(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.entry import EpisodeContext
+    from policy.entry_config import PART_LOOK_HEIGHT_M
+    from policy.kinematics import CLEARANCE_MARGIN_M
+
+    ep = EpisodeContext("low-gripper")
+    policy.state.begin_step(ep.episode_id, 0)
+    xy = (0.58, 0.04)
+    low = policy.kin.look_pose(xy, PART_LOOK_HEIGHT_M, policy.state.target)
+    assert low.ok and policy.kin.table_clearance(low.q)[0] >= CLEARANCE_MARGIN_M
+    monkeypatch.setattr(policy.kin, "look_pose", lambda *_: low)
+    assert not policy._queue_look(ep, xy, PART_LOOK_HEIGHT_M)
+    assert not ep.look_actions
 
 
 def test_step0_latency_and_steady_p95(policy: TeamPolicy) -> None:

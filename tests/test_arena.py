@@ -83,3 +83,11 @@ def test_paired_bootstrap_ignores_the_public_split():
     base = {("bolt_to_tray", 0, "public"): ep("bolt_to_tray", 0, "public", 0.0)}
     cand = {("bolt_to_tray", 0, "public"): ep("bolt_to_tray", 0, "public", 90.0)}
     assert arena.paired_bootstrap(cand, base)["n"] == 0
+
+
+def test_policy_failure_check_only_fails_on_a_significant_excess():
+    noise = arena.policy_failure_check({"policy_failures": 6, "n": 186}, {"policy_failures": 2, "n": 176})
+    assert noise["status"] == "WARN"
+    real = arena.policy_failure_check({"policy_failures": 30, "n": 186}, {"policy_failures": 2, "n": 176})
+    assert real["status"] == "FAIL"
+    assert arena.policy_failure_check({"policy_failures": 1, "n": 186}, {"policy_failures": 2, "n": 176})["status"] == "PASS"

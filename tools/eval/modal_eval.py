@@ -2,7 +2,7 @@
 
     MODAL_PROFILE=<you> modal run -m tools.eval.modal_eval --revision <model sha> \
         [--tasks default|public|extra|a,b] [--seeds 0-3] [--profile public|eval] [--room real_cell] \
-        [--pairs 4] [--shard-size 8] [--label nightly] [--record] [--note "..."]
+        [--pairs 4] [--shard-size 8] [--label nightly] [--record] [--note "..."] [--budget-usd 5]
 
 Each (task, seed) shard runs in one GPU container (L4, EGL; `RC_ENGINE_GPU` as in modal_engine.py) holding `--pairs`
 engine + policy-server pairs: the engine serves one episode at a time and the policy keeps one episode's state, so
@@ -35,7 +35,9 @@ except ImportError as exc:  # dev-only: Modal is not in the judged image, which 
     raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
 
 from tools.eval.modal_engine import GPU, EngineProcesses, gl_renderer
-from tools.eval.shards import Job, by_task, judged_pins, lanes, parse_seeds, resolve_tasks, shard_jobs
+from tools.run_meta import app_tags, max_gpus
+from tools.eval.shards import (Job, by_task, judged_pins, lanes, parse_seeds, planned_cost_usd, resolve_tasks,
+                               shard_jobs)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACK_DIR = Path(os.environ.get("RC_PACK_DIR", REPO_ROOT / "pack"))
@@ -47,7 +49,8 @@ WARMUP_ACTS = 3
 ENGINE_READY_S = 90.0  # engines are ready in seconds, but ~1 start in 4 hangs in warm-up: restart it in place
 ENGINE_RESTARTS = 2
 SHARD_RETRIES = 2  # infra errors only: a shard that raises (engine never ready, container lost) runs again
-MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS", "10"))
+# RC_EVAL_MAX_CONTAINERS (set per arm by gate/arena) wins; else the workspace-wide RC_MODAL_MAX_GPUS; else 10.
+MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS") or max_gpus(10))
 # GPU fallbacks in order: L4s alone queued 10-13 min, and any NVIDIA GPU renders through EGL. RC_ENGINE_GPU=none: CPU.
 GPUS: list[str] | None = None if GPU is None else [
     g.strip() for g in os.environ.get("RC_EVAL_GPUS", f"{GPU},A10G,L40S").split(",") if g.strip()]
@@ -96,7 +99,7 @@ eval_image = (
     .add_local_dir(REPO_ROOT / "tools", "/root/tools", ignore=SKIP)  # the harness itself: always this checkout
 )
 
-app = modal.App("rc-eval")
+app = modal.App("rc-eval", tags=app_tags("rc-eval"))
 
 
 def _run_lane(engine_url: str, policy_url: str, jobs: list[Job], settings: dict[str, Any]) -> tuple[list, list]:
@@ -159,7 +162,8 @@ def _local_meta(weights_repo: str, sha: str) -> dict[str, str]:
 @app.local_entrypoint()
 def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str = "default", seeds: str = "0-3",
          profile: str = "public", room: str = "", pairs: int = 4, shard_size: int = 8, act_budget: float = 60.0,
-         max_steps: int = 0, label: str = "modal-eval", record: bool = False, note: str = "") -> None:
+         max_steps: int = 0, label: str = "modal-eval", record: bool = False, note: str = "",
+         budget_usd: float = 5.0) -> None:
     from tools.eval.run_eval import EvalConfig, save_run
     from tools.hf_pull import resolve_repo_id
 
@@ -170,10 +174,15 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     repo = resolve_repo_id(weights_repo)
     config = EvalConfig(resolve_tasks(tasks), parse_seeds(seeds), profile, room or None, act_budget, max_steps or None)
     shards = shard_jobs(config.tasks, config.seeds, shard_size)
+    episodes = sum(map(len, shards))
+    planned = planned_cost_usd(episodes)
+    if planned > budget_usd:
+        raise SystemExit(f"planned ${planned:.2f} for {episodes} episodes is over --budget-usd {budget_usd:.2f}; "
+                         "cut tasks/seeds or raise the budget (and register it on BOARD)")
     settings = {"profile": config.profile, "room": config.room, "act_budget_s": config.act_budget_s,
                 "max_steps": config.max_steps, "pairs": pairs}
     print(f"[modal_eval] {len(config.tasks)} tasks x {len(config.seeds)} seeds = "
-          f"{sum(map(len, shards))} episodes in {len(shards)} containers ({pairs} pairs each, "
+          f"{episodes} episodes (planned <= ${planned:.2f}) in {len(shards)} containers ({pairs} pairs each, "
           f"GPU {' > '.join(GPUS) if GPUS else 'none'})", flush=True)
 
     rows: list[dict[str, Any]] = []

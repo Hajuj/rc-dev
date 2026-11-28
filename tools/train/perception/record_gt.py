@@ -83,6 +83,7 @@ def episode_metadata(task: dict, seed: int, reset: dict, frame_every: int,
 def step_label(response: dict, target: list[float], action: dict | None) -> dict:
     proprio = response["observation"]["proprio"]
     return {"step": response["step"], "joint_pos": proprio["joint_pos"], "target": target,
+            **({"joint_vel": proprio["joint_vel"]} if "joint_vel" in proprio else {}),
             "gripper": proprio["gripper"], "action": action, "bodies": get_render_pose(response)["bodies"]}
 
 
@@ -158,16 +159,17 @@ def look_action(observation: dict) -> dict:
 
 def record_episode(engine: str, out: Path, task: dict, seed: int, profile: str, room: str | None,
                    max_steps: int, frame_every: int, tracker: TargetTracker,
-                   action_source: ActionSource = look_action) -> dict:
+                   action_source: ActionSource = look_action, *, action_uses_response: bool = False,
+                   finish_metadata: Callable[[dict, dict, dict], None] | None = None) -> dict:
     """Drive one public episode, publish its folder, and return recording statistics."""
-    if not 1 <= max_steps <= MAX_STEPS or frame_every < 1:
-        raise ValueError(f"steps must be in [1, {MAX_STEPS}] and frame_every must be positive")
+    if not 0 <= max_steps <= MAX_STEPS or frame_every < 1:
+        raise ValueError(f"steps must be in [0, {MAX_STEPS}] and frame_every must be positive")
     start = time.perf_counter()
     options = {"profile": profile}
     if room is not None:
         options["room"] = room
     result = post(engine, "/reset", {"task_id": task["task_id"], "seed": seed, "options": options,
-                                     "max_steps": max_steps, "render_pose": True})
+                                     "max_steps": max(1, max_steps), "render_pose": True})
     meta = episode_metadata(task, seed, result, frame_every)
     if meta["profile"] != profile or (room is not None and meta["room"] != room):
         raise ValueError("engine did not apply the requested room/profile")
@@ -189,7 +191,7 @@ def record_episode(engine: str, out: Path, task: dict, seed: int, profile: str, 
     with tempfile.TemporaryDirectory(prefix=".recording-", dir=out) as scratch:
         folder = Path(scratch) / name
         write_views(folder / "goal", result["observation"]["goal"])
-        (folder / "meta.json").write_text(json.dumps(meta, indent=2, allow_nan=False) + "\n")
+        clamps: dict[str, int] = {}
         with (folder / "steps.jsonl").open("w") as labels:
             for step in range(max_steps + 1):
                 if (result["episode_id"] != episode_id or result["step"] != step
@@ -208,11 +210,17 @@ def record_episode(engine: str, out: Path, task: dict, seed: int, profile: str, 
                     write_views(folder / "frames", result["observation"]["images"], step)
                 if result["done"] or step == max_steps:
                     break
-                action = action_source(result["observation"])
+                action = action_source(result if action_uses_response else result["observation"])
                 values, _ = _single_delta(action)
                 result = post(engine, "/step", {"episode_id": episode_id, "step": step, "action": action,
                                                 "render_pose": True})
                 tracker.apply(values)
+                if finish_metadata is not None:
+                    for key, value in result.get("info", {}).get("speed_scaled", {}).items():
+                        clamps[key] = clamps.get(key, 0) + value
+        if finish_metadata is not None:
+            finish_metadata(meta, result, {"steps": step, "clamps": clamps, "max_target_error_rad": max_error})
+        (folder / "meta.json").write_text(json.dumps(meta, indent=2, allow_nan=False) + "\n")
         files = [path for path in folder.rglob("*") if path.is_file()]
         size = sum(path.stat().st_size for path in files)
         folder.rename(destination)

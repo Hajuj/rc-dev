@@ -88,3 +88,4 @@ class TaskSpec:
     instruction: str = ""
     confidence: float = 1.0
     notes: tuple[str, ...] = field(default_factory=tuple)
+    excluded: tuple[str, ...] = field(default_factory=tuple)

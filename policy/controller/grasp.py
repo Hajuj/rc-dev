@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from policy.common.config import TABLE_Z_M
-from policy.common.kit import TRAY_FLOOR_Z, TRAY_INNER_X, TRAY_INNER_Y, KitPart, PartKind
+from policy.common.kit import FIXTURE_TOP_Z, TRAY_FLOOR_Z, TRAY_INNER_X, TRAY_INNER_Y, KitPart, PartKind
 from policy.common.types import FixtureEstimate, PartEstimate, StartState
 from policy.config import ControllerParams
 from policy.kinematics import down_rotation
@@ -86,9 +86,10 @@ def tray_release(fixture: FixtureEstimate, drop_m: float, axial_grasp: bool,
                  params: ControllerParams) -> GraspCandidate:
     """TCP release position over the tray. A bolt held across its shank lies along the tray's long side."""
     centre, long_yaw = tray_center(fixture)
-    position = centre + np.array([0.0, 0.0, drop_m + params.release_clearance_m])
+    centre[2] = (TABLE_Z_M + FIXTURE_TOP_Z * MM + max(drop_m, params.fingertip_below_tcp_m)
+                 + params.release_clearance_m)
     yaws = (long_yaw, long_yaw + math.pi) if axial_grasp else free_yaws(long_yaw)
-    return GraspCandidate(position, yaws, drop_m)
+    return GraspCandidate(centre, yaws, drop_m)
 
 
 def tcp_rotation(yaw: float) -> np.ndarray:
