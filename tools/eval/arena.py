@@ -65,6 +65,8 @@ SUITE: dict[str, Any] = {
         "ex_two_nuts_ordered", "ex_washer_and_nut_to_tray", "ex_washer_on_standing_bolt", "ex_washer_over_bore_m30",
         "ex_washer_to_tray"],
     "seeds": [0, 1, 2],
+    # EE #114: proxy hidden 7.96 (v2) vs official hidden 0.00. True until a version reproduces that (v3).
+    "hidden_proxy_uncalibrated": True,
     "profiles": ["public", "eval"],
 }
 SPLITS = ("public", "proxy", "wider")
@@ -853,11 +855,19 @@ def select() -> dict[str, Any]:
         else:
             ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
             better = ci is None or (ci["lo"] is not None and ci["lo"] > 0)
+            # Until the suite is calibrated against official hidden scores, hidden-proxy gains alone never promote:
+            # the public split (which matched official to 0.2 pts on #114) must not get worse either.
+            public_ok = (not banked or not SUITE.get("hidden_proxy_uncalibrated")
+                         or res["metrics"]["public"]["mean_points"] >= banked["metrics"]["public"]["mean_points"] - 1e-9)
             decision.update(candidate=cand.name, sha=res["sha"], weights_repo=cand.weights_repo,
                             revision=cand.revision, ranked_points=score,
                             banked_points=banked["metrics"]["ranked"]["mean_points"] if banked else None, ci=ci,
                             on_origin=on_origin(res["sha"]))
-            if not better:
+            if better and not public_ok:
+                decision.update(action="keep", reason=f"{cand.name}: hidden-proxy gain but public split "
+                                f"{res['metrics']['public']['mean_points']:.1f} < banked "
+                                f"{banked['metrics']['public']['mean_points']:.1f} (proxy uncalibrated: #114 hidden 0.00)")
+            elif not better:
                 decision.update(action="keep", reason=f"{cand.name} not better than banked beyond seed noise "
                                                        f"(Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, {ci['hi']:+.2f}])")
             elif not decision["on_origin"]:
