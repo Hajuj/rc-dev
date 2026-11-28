@@ -27,12 +27,24 @@ FAR_EE_POS = [-0.4, 0.9, 1.2]
 FAR_EE_QUAT = [0.0, 1.0, 0.0, 0.0]
 
 
+TREE_PACKAGES = ("policy", "rc_sdk")
+
+
+def use_tree(tree: Path) -> None:
+    """Put the candidate's packages first and drop the evaluator's copies already imported (tools.hf_pull imports
+    our policy.common.config): otherwise modules that only the candidate has, e.g. policy.learned.scene_policy,
+    resolve against the evaluator's checkout and are not found."""
+    for name in [m for m in sys.modules if m.split(".")[0] in TREE_PACKAGES]:
+        del sys.modules[name]
+    sys.path[:0] = [str(tree), str(tree / "rc_sdk"), str(tree / "scripts")]
+    importlib.invalidate_caches()
+
+
 def load_policy(tree: Path, weights: Path) -> Any:
     manifest = json.loads((tree / "manifest.json").read_text())
     entry = manifest["entry_point"]
     if ":" not in entry:
         raise SystemExit(f"entry point {entry!r} is a program, not a class: probe not applicable")
-    sys.path[:0] = [str(tree), str(tree / "rc_sdk")]
     os.environ["RC_WEIGHTS_DIR"] = str(weights)
     module, attr = entry.split(":")
     policy = getattr(importlib.import_module(module), attr)()
@@ -94,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
 
     weights, _ = pull(args.weights_repo, args.revision, out_dir=str(CACHE / f"{args.weights_repo.replace('/', '__')}"
                                                                          f"@{args.revision[:12]}"))
-    sys.path.insert(0, str(tree / "scripts"))
+    use_tree(tree)
     selftest = importlib.import_module("selftest")
     home_q = list(importlib.import_module("policy.common.config").HOME_Q) if (
         tree / "policy" / "common" / "config.py").is_file() else list(selftest.HOME_Q)

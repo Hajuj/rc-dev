@@ -590,7 +590,7 @@ def worktree(sha: str) -> Path:
 UV_TEST = ["uv", "run", "--no-project", "--python", "3.12", "--with", "pytest", "--with", "huggingface_hub>=1.0,<2",
            "--with", "numpy", "--with", "safetensors", "--with", "opencv-python-headless", "--with", "scipy",
            "--with", "mujoco==4.0.1", "--with", "pillow==13.0.0", "--with", "mink", "--with", "daqp",
-           "--with", "qpsolvers", "--with", "torch", "--with", "httpx==0.28.1"]
+           "--with", "qpsolvers", "--with", "torch", "--with", "torchvision", "--with", "httpx==0.28.1"]
 
 
 NOISE = ("Fetching ", "it/s]", "Installed ", "Downloading", "Resolved ")

@@ -1,0 +1,8 @@
+name: main-6d8dd84
+owner: Matteo
+branch: main
+sha: 6d8dd84f45a2fd5ed5f14f85308793c88520abb1
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: main after #46 + #50 squash (= gated cand-1900-force 669cd71 policy tree); submitted for the 19:00 slot
