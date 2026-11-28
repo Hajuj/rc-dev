@@ -6,23 +6,25 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 CONFIG_FILE = "config.json"
 CONFIG_SECTION = "entry"
+PART_LOOK_HEIGHT_M = 0.20
+FIXTURE_LOOK_HEIGHT_M = 0.42
+FIXTURE_LOOK_OFFSETS_M = ((0.0, 0.0), (0.08, 0.0), (0.0, 0.08))
+LOOK_JOINT_STEP_RAD = 0.025
+LOOK_SETTLE_STEPS = 8
+LOOK_ASSOCIATION_M = 0.035
+FIXTURE_RETRY_STEPS = 12
 
 
 @dataclass(frozen=True)
 class EntryConfig:
     # Gripper target before the first action: the runner starts with the gripper open (api.md example: 1.0).
     gripper_open: float = 1.0
-    # Fixture pose assumed when the step-0 wrist view does not find it (public tasks' nominal pose).
-    nominal_fixture_xy: tuple[float, float] = (0.594, 0.009)
-    nominal_fixture_z: float = -0.187
-    nominal_fixture_yaw: float = -math.pi / 2
     # Step-0 perception + parse should finish well inside this; slower calls are logged.
     step0_warn_s: float = 1.0
     # A steady-state call slower than this is logged.
@@ -48,8 +50,7 @@ def load_entry_config(directory: Path | None = None) -> EntryConfig:
             if key not in known:
                 print(f"[entry] config.json: ignoring unknown key {key!r}", flush=True)
                 continue
-            default = getattr(cfg, key)
-            updates[key] = tuple(float(v) for v in value) if isinstance(default, tuple) else float(value)
+            updates[key] = float(value)
         return replace(cfg, **updates)
     except Exception as exc:  # noqa: BLE001 - a bad config must not stop the policy
         print(f"[entry] config.json unreadable ({exc!r}); using defaults", flush=True)

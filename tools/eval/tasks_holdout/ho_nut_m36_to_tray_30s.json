@@ -1,0 +1,53 @@
+{
+  "task_id": "ho_nut_m36_to_tray_30s",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Put the nut in the tray.",
+    "The nut goes in the tray.",
+    "Nut to the tray.",
+    "Move the nut into the tray."
+  ],
+  "clutter": [
+    {
+      "part": "washer_m12"
+    },
+    {
+      "part": "washer_m16"
+    },
+    {
+      "part": "washer_m20"
+    }
+  ],
+  "description": "An M36 nut into the tray with a 30 s episode (600 steps).",
+  "parts": [
+    {
+      "id": "nut",
+      "part": "nut_m36",
+      "spawn": {
+        "xy": [
+          0.56,
+          -0.3
+        ],
+        "jitter": [
+          0.04,
+          0.025
+        ],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30,
+        "pose": {
+          "lying": 1,
+          "on_edge": 1
+        }
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "nut",
+      "seat": "tray"
+    }
+  ],
+  "ordered": false,
+  "episode_seconds": 30
+}
