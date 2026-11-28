@@ -138,7 +138,9 @@ def _missing_instructed_part(instruction: str, scene: SceneEstimate) -> bool:
         if not part_ref.pronoun and part_ref.kind is not None:
             if part_ref.metric is not None and by_kind_metric[(part_ref.kind, part_ref.metric)] == 0:
                 return True
-            if (part_ref.plural or part_ref.size) and by_task_kind[part_ref.kind] < 2:
+            if part_ref.size == "mid" and by_task_kind[part_ref.kind] < 3:
+                return True
+            if (part_ref.plural or part_ref.size or part_ref.near) and by_task_kind[part_ref.kind] < 2:
                 return True
             if part_ref.metric is None:
                 required_kind[part_ref.kind] += 1
