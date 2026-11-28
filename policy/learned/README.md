@@ -39,8 +39,10 @@ offsets and gripper commands; the first 8 are returned as an `action_chunk`.
 - Train: `tools/train/act/` (`record.py` demonstrations from the privileged expert, clean or perturbed;
   `train.py`; `modal_app.py`). Score: `tools/eval/act_eval.py` (the pack's runner) and
   `tools/train/act/rollout.py` (in-process, with how far each repetition got). Latency: `tools/train/act/bench.py`.
-- Measured on pack `a4979fcf`: see `docs/results.md` / the B23 report. It finishes about half of the tray tasks
-  it was trained on and almost no pocket or held-out task: weaker than the scripted hybrid, as expected.
+- Measured on pack `a4979fcf` (v1: 2,067 clean demonstrations, 40k steps; seeds 0-4, public profile): about
+  half of the tray repetitions of the tasks it was trained on (bolt, nut or washer into the tray), almost no
+  nut-to-pocket repetition and no held-out task. Weaker than the scripted hybrid, as expected; contact forces
+  are higher than the expert's. The lane is parked after v1.
 
 ## Other end-to-end policies (SmolVLA / FLUX 3 Action)
 
