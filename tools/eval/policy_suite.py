@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.eval.expert_suite import (
-    MAX_STEPS, PUBLIC_TASKS, Episode, goal_shape, parse_seeds, record_peaks, report)
+    MAX_STEPS, PUBLIC_TASKS, Episode, goal_shape, parse_seeds, record_goals, record_peaks, record_phase, report)
 from tools.eval.packs import build_task_packs
 
 JPEG_QUALITY = 90
@@ -165,6 +165,7 @@ def _drive(episode: PolicyEpisode) -> None:
         episode.act_max_s = max(episode.act_max_s, elapsed)
         if not reported and getattr(getattr(_policy, "episode", None), "spec", None) is not None:
             episode.perception, reported = _scene_report(env, _policy), True
+        record_phase(episode, getattr(getattr(_policy, "episode", None), "controller", None), step)
         scene = getattr(getattr(_policy, "episode", None), "scene", None)
         if reported and scene is not None and scene is not last_scene:
             episode.perception.setdefault("refreshes", []).extend(_refresh_report(env, scene, last_scene, step))
@@ -184,8 +185,9 @@ def _drive(episode: PolicyEpisode) -> None:
         env.render = True
     episode.steps = step
     record_peaks(episode, result)
+    record_goals(episode, env)
     controller = getattr(getattr(_policy, "episode", None), "controller", None)
-    episode.notes = list(getattr(getattr(controller, "state", None), "notes", []))[:4]
+    episode.notes = list(getattr(getattr(controller, "state", None), "notes", []))[:6]
     episode.act_seconds, episode.act_max_s = round(episode.act_seconds, 3), round(episode.act_max_s, 3)
     if result is not None:
         episode.success, episode.points = bool(result.success), float(result.score)

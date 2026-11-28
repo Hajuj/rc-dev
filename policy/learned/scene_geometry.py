@@ -112,6 +112,7 @@ def symmetry_order(kit_id: str, state: str) -> int:
     return 1 if state in (StartState.LYING.value, *STANDING_STATES) else 0
 
 
+LYING_SINK_MM = 0.15                      # the engine's lying bolts sit this much lower than the rigid geometry
 STANDING_STATES = (StartState.ON_HEAD.value, StartState.LEANING.value)
 MIN_TILT_RAD = math.radians(5.0)          # below this a standing bolt counts as upright (no heading)
 ON_HEAD_MIN_COS = 0.8                     # policy.controller.grasp.classify_bolt: on its head while cos(tilt) > 0.8
@@ -135,8 +136,11 @@ def rest_height(kit_id: str, state: str, tilt: float = 0.0) -> float:
     full = (kit.length + kit.height) * MM
     if state in STANDING_STATES or state == StartState.HEAD_UP.value:
         return 0.5 * full * math.cos(tilt) + 0.5 * kit.across_flats * MM * math.sin(abs(tilt))
-    # Lying: the head rests on a hex flat, the shank end on the table, the origin halfway along.
-    return 0.25 * (kit.across_flats + kit.shank_diameter) * MM
+    # Lying: the shank end rests on the table, the head on a hex flat, so the axis climbs from the shank radius
+    # at the tip by `lying_bolt_rise`; the origin sits half the overall length from the tip. (Engine scenes:
+    # 10.2 / 15.5 / 19.6 mm for M16x50 / M24x70 / M30x100; a millimetre here decides whether a regrasp plans.)
+    return (0.5 * kit.shank_diameter + math.sin(lying_bolt_rise(kit)) * 0.5 * (kit.length + kit.height)
+            - LYING_SINK_MM) * MM
 
 
 def lying_bolt_rise(kit: Any) -> float:

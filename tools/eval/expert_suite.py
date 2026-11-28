@@ -53,6 +53,9 @@ class Episode:
     peak_force_n: float = 0.0            # engine safety peaks (control-step means): measured, not enforced in sim;
     peak_momentum: float = 0.0           # the arena gate fails a rep at 150 N / 25 kg m/s / 300 W
     peak_power_w: float = 0.0
+    goals: list = field(default_factory=list)     # per goal at the end: part, seat, met, pose_ok, distance, ...
+    timeline: list = field(default_factory=list)  # (step, placement index, controller phase) at every change
+    violations: list = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     error: str | None = None
     seconds: float = 0.0
@@ -123,6 +126,7 @@ def _drive(episode: Episode) -> None:
         state.begin_step("suite", step)
         actions = _controller.plan(scene_from_engine(env, step), spec, tuple(state.target), state.gripper,
                                    observed_gripper=float(obs.gripper))
+        record_phase(episode, _controller, step)
         action = actions[0] if len(actions) == 1 else {"type": "action_chunk", "actions": actions}
         for values, gripper in validate_action(state.commit("suite", step, action)):
             result = env.step(joint_delta(tuple(values), gripper))
@@ -136,6 +140,7 @@ def _drive(episode: Episode) -> None:
                 break
     episode.steps = step
     record_peaks(episode, result)
+    record_goals(episode, env)
     episode.notes = list(_controller.state.notes)[:4]
     if result is not None:
         episode.success, episode.points = bool(result.success), float(result.score)
@@ -152,6 +157,28 @@ def record_peaks(episode: Episode, result: Any) -> None:
     episode.peak_force_n = round(float(peaks.get("tcp_force_n", 0.0)), 1)
     episode.peak_momentum = round(float(peaks.get("momentum_kg_m_s", 0.0)), 2)
     episode.peak_power_w = round(float(peaks.get("power_w", 0.0)), 1)
+
+
+def record_goals(episode: Episode, env: Any) -> None:
+    """Where every goal stands when the episode ends (the engine's own evaluation of the last step)."""
+    evaluation = getattr(env, "last_eval", None)
+    if evaluation is None:
+        return
+    episode.goals = [{"part": g.goal.part, "seat": g.goal.seat or f"on {g.goal.on}", "met": bool(g.met),
+                      "pose_ok": bool(g.pose_ok), "released": bool(g.released), "at_rest": bool(g.at_rest),
+                      "wrong_seat": g.wrong_seat, "distance_mm": round(1000 * float(g.distance), 1),
+                      "doneness": round(float(g.doneness), 2), "limit": g.quality_limit} for g in evaluation.goals]
+    episode.violations = [str(v) for v in evaluation.violations]
+
+
+def record_phase(episode: Episode, controller: Any, step: int) -> None:
+    """Append (step, placement index, phase) when the controller moved on since the last call."""
+    state = getattr(controller, "state", None)
+    if state is None:
+        return
+    entry = [step, int(state.placement_index), state.phase.value]
+    if not episode.timeline or episode.timeline[-1][1:] != entry[1:]:
+        episode.timeline.append(entry)
 
 
 def over_limits(episode: Episode) -> bool:
