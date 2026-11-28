@@ -340,3 +340,4 @@
 {"text":"Transfer the nut farther from the arm to the dish and leave the other nut alone.","scene":{"r1":["nut_m24",0.752,-0.13],"r2":["washer_m12",0.902,-0.33],"r7":["nut_m36",0.532,-0.34]},"expected":[["r1","tray","",""]],"ordered":false}
 {"text":"Don't move the nut until later; put the bolt in the tray.","scene":{"nut":["nut_m24",0.75,-0.13],"bolt":["bolt_m24x70",0.53,-0.34]},"expected":[["bolt","tray","",""]],"ordered":false}
 {"text":"Move the farther nut to the tray.","scene":{"nut":["nut_m24",0.75,-0.13]},"expected":[["nut","tray","",""]],"ordered":false}
+{"text":"With the bolt upright in the tray, place the washer over the largest hole.","scene":{"bolt":["bolt_m30x100",0.75,-0.13],"washer":["washer_m33",0.53,-0.34]},"expected":[["washer","bore_m30","",""]],"ordered":false}
