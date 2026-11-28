@@ -16,7 +16,8 @@ python -m tools.eval.arena register --name cosmos3-b42 --owner Devin \
 ```
 
 `--entrypoint` records the selection; it does not override the manifest.
-Run `python -m tools.eval.arena eval cosmos3-b42 --image v13-learned --gpus 4`
-in the registered Modal workspace. The opt-in uses the judged v13 dependencies
-and one policy per GPU; the scripted-policy image remains the default. Compare
-with `pr32-on-main` on the same suite.
+From the ARENA checkout with the v13 opt-in, run
+`python -m tools.eval.arena eval cosmos3-b42 --image v13-learned --gpus 4`
+on `hajuj` within the dedicated ARENA allowance. The opt-in uses the judged
+v13 dependencies and one policy per GPU. Compare with `pr32-on-main` on the
+same suite.

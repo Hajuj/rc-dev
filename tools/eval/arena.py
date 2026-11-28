@@ -384,8 +384,7 @@ def on_origin(sha: str) -> list[str]:
 
 # ---------------------------------------------------------------- eval
 
-def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
-             image: str = "scripted") -> dict[str, Any]:
+def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) -> dict[str, Any]:
     """Score the candidate on every suite profile (cached runs reused), save arena/results/<name>.json."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -403,17 +402,15 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
     todo = []
     for profile in SUITE["profiles"]:
         hit = cached_run(arm, tasks, seeds, profile, pack) or same_tree_run(sha, cand, tasks, seeds, profile, pack)
-        if hit is not None and _same_weights_repo(hit, cand, image):
+        if hit is not None and _same_weights_repo(hit, cand):
             sources[profile] = hit
             print(f"[arena] {cand.name}/{profile}: reusing {hit.relative_to(REPO_ROOT)}", flush=True)
         else:
             todo.append(profile)
     if todo:
-        if image == "v13-learned":
-            pairs = 1
         per_arm = max(1, gpus // len(todo))
         args = argparse.Namespace(per_arm_gpus=per_arm, weights_repo=cand.weights_repo, tasks=",".join(tasks),
-                                  seeds=",".join(map(str, seeds)), pairs=pairs, shard_size=shard_size, image=image)
+                                  seeds=",".join(map(str, seeds)), pairs=pairs, shard_size=shard_size)
         stamp = time.strftime("%H%M%S")
         print(f"[arena] {cand.tag}: running {', '.join(todo)} ({len(tasks) * len(seeds)} episodes each, "
               f"{per_arm} GPUs each)", flush=True)
@@ -479,10 +476,9 @@ def same_tree_run(sha: str, cand: Candidate, tasks: list[str], seeds: list[int],
     return None
 
 
-def _same_weights_repo(run: Path, cand: Candidate, image: str = "scripted") -> bool:
+def _same_weights_repo(run: Path, cand: Candidate) -> bool:
     meta = json.loads((run / "episodes.json").read_text()).get("meta", {})
-    return (str(meta.get("weights", "")).split("@")[0].lower() == cand.weights_repo.lower()
-            and meta.get("image", "scripted") == image)
+    return str(meta.get("weights", "")).split("@")[0].lower() == cand.weights_repo.lower()
 
 
 SOFTWARE_GL = ("llvmpipe", "softpipe", "osmesa", "swrast", "no gl")
@@ -880,8 +876,6 @@ def main(argv: list[str] | None = None) -> int:
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
     ev.add_argument("--gpus", type=int, default=max_gpus(20))
-    ev.add_argument("--image", choices=("scripted", "v13-learned"), default="scripted",
-                    help="v13-learned uses the judged v13 policy dependencies and one policy per GPU")
     gt = sub.add_parser("gate")
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
@@ -906,7 +900,7 @@ def main(argv: list[str] | None = None) -> int:
         register(args)
     elif args.cmd == "eval":
         for cand in [by_name(n) for n in args.names] or [c for c in candidates() if load_result(c) is None]:
-            evaluate(cand, args.gpus, image=args.image)
+            evaluate(cand, args.gpus)
         board()
     elif args.cmd == "gate":
         verdict = gate(by_name(args.name), skip_tests=args.skip_tests)["verdict"]
