@@ -3,10 +3,21 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from urllib.request import Request, urlopen
 
-from tools.hf_push import PushResult, list_files
+from tools.hf_push import PushResult, check_write_access, ensure_repo, list_files
 
 GENERATED_PREFIXES = ("b35/", "data/", "videos/", "meta/")
+
+
+def preflight_write(api, repo_id: str, token: str) -> None:
+    check_write_access(api, token, repo_id.split("/", 1)[0])
+    ensure_repo(api, repo_id, "dataset", False, token)
+    # LeRobot pins huggingface_hub 0.35, before auth_check(write=True) was added.
+    request = Request(f"{api.endpoint}/api/datasets/{repo_id}/auth-check/write",
+                      headers={"Authorization": f"Bearer {token}"})
+    with urlopen(request, timeout=30):
+        pass
 
 
 def remove_stale_files(api, result: PushResult, folder: Path, token: str) -> PushResult:
