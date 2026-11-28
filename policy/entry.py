@@ -81,6 +81,7 @@ class _FixtureFrame:
     step: int
     wrist: Any
     camera: Any
+    side_images: tuple[Any, Any] | None = None
     learned: FixtureEstimate | None = None
     classical: FixtureEstimate | None = None
     learned_done: bool = False
@@ -368,7 +369,8 @@ class TeamPolicy(Policy):
             wrist, camera = self._wrist(obs)
             if wrist is None:
                 return
-            frame = ep.fixture_frame = _FixtureFrame(obs["step"], wrist, camera)
+            side_images = None if ep.coarse_parts else (_view(obs, "images", "left"), _view(obs, "images", "right"))
+            frame = ep.fixture_frame = _FixtureFrame(obs["step"], wrist, camera, side_images=side_images)
         if not frame.learned_done:
             if self.fixture_estimator is not None:
                 try:
@@ -386,17 +388,21 @@ class TeamPolicy(Policy):
                 except Exception as exc:  # noqa: BLE001
                     _log(f"fixture estimate failed: {exc!r}")
             frame.classical_done = True
+        learned, classical = frame.learned, frame.classical
+        fixture = learned if learned is not None else classical
         if frame.parts is None:
             with self._act_stage(ep, "parts"):
                 try:
-                    frame.parts = tuple(detect_parts(frame.wrist, frame.camera, frame.step))
+                    side = {}
+                    if frame.side_images is not None:
+                        left, right = frame.side_images
+                        side = {"left_bgr": decode_jpeg(left), "right_bgr": decode_jpeg(right), "fixture": fixture}
+                    frame.parts = tuple(detect_parts(frame.wrist, frame.camera, frame.step, **side))
                 except Exception as exc:  # noqa: BLE001
                     _log(f"part detection failed: {exc!r}")
                     frame.parts = ()
         if not ep.coarse_parts:
             ep.coarse_parts = frame.parts
-        learned, classical = frame.learned, frame.classical
-        fixture = learned if learned is not None else classical
         if fixture is None or (
             learned is not None and classical is not None and _fixture_estimates_disagree(learned, classical)
         ):
