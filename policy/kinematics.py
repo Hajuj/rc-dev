@@ -16,6 +16,9 @@ import mujoco
 import numpy as np
 
 from policy.common.config import ELBOW_INDEX, ELBOW_LIMIT_RAD, HOME_Q, JOINT_LIMIT_RAD, TABLE_Z_M
+from policy.safety import (
+    J1_RANGE, J3_RANGE, SAFETY_BOX_BODIES, SAFETY_BOX_MARGIN_M, SAFETY_BOX_MAX, SAFETY_BOX_MIN,
+    SAFETY_JOINT_MARGIN_RAD)
 
 MODEL_XML = Path(__file__).with_name("kinematics_model.xml")
 
@@ -43,6 +46,11 @@ TCP_SITE = "gripperframe"  # 2F-140 palm TCP: +z approach, +y finger-open (engin
 TOOL0_BODY = "tool0"
 WRIST_CAMERA = "wrist"
 ELBOW_BODY = "forearm_link"  # its origin is the elbow joint (engine arm_limits.py)
+# Plain ints: a numpy int32 compares unequal to a mjtGeom enum on Linux (C long is 64-bit there), so
+# `model.geom_type[g] == mujoco.mjtGeom.X` silently fails off Windows.
+GEOM_CAPSULE = int(mujoco.mjtGeom.mjGEOM_CAPSULE)
+GEOM_CYLINDER = int(mujoco.mjtGeom.mjGEOM_CYLINDER)
+GEOM_BOX = int(mujoco.mjtGeom.mjGEOM_BOX)
 
 
 @dataclass(frozen=True)
@@ -83,17 +91,26 @@ def _rot_error(current: np.ndarray, target: np.ndarray) -> np.ndarray:
 
 
 def _within_limits(q: np.ndarray) -> np.ndarray:
-    """Clamp to the runner's joint target limits (±2π; elbow ±160°)."""
+    """Clamp to the runner's joint target limits (±2π; elbow ±160°) and the safety ranges (J1 HOME ± 90°,
+    J3 in [-160°, -30°]) with a small margin."""
     q = np.clip(q, -JOINT_LIMIT_RAD, JOINT_LIMIT_RAD)
     q[ELBOW_INDEX] = np.clip(q[ELBOW_INDEX], -ELBOW_LIMIT_RAD, ELBOW_LIMIT_RAD)
+    m = SAFETY_JOINT_MARGIN_RAD
+    q[0] = np.clip(q[0], J1_RANGE[0] + m, J1_RANGE[1] - m)
+    q[ELBOW_INDEX] = np.clip(q[ELBOW_INDEX], J3_RANGE[0] + m, J3_RANGE[1] - m)
     return q
 
 
+def joints_in_safety_ranges(q: Sequence[float]) -> bool:
+    return J1_RANGE[0] <= q[0] <= J1_RANGE[1] and J3_RANGE[0] <= q[ELBOW_INDEX] <= J3_RANGE[1]
+
+
 def nearest_equivalent(q: np.ndarray, reference: np.ndarray) -> np.ndarray:
-    """Shift each non-elbow joint by multiples of 2π toward `reference`, staying within ±2π."""
+    """Shift each wrist joint by multiples of 2π toward `reference`, staying within ±2π. J1 (HOME ± 90°) and
+    the elbow ([-160°, -30°]) have no equivalent inside their safety ranges; J2 is left as solved."""
     out = np.array(q, dtype=float)
     for j in range(len(out)):
-        if j == ELBOW_INDEX:
+        if j in (0, 1, ELBOW_INDEX):
             continue
         k = round((reference[j] - out[j]) / (2 * math.pi))
         shifted = out[j] + 2 * math.pi * k
@@ -115,13 +132,14 @@ class Kinematics:
         self._tool0 = self.model.body(TOOL0_BODY).id
         self._camera = self.model.camera(WRIST_CAMERA).id
         self._elbow = self.model.body(ELBOW_BODY).id
+        self._flange = self.model.body("flange").id
+        self._box_bodies = [self.model.body(name).id for name in SAFETY_BOX_BODIES]
         # Collision primitives of the arm and the wrist mount; the gripper's own geoms are excluded
         # because the fingers reach the table by design.
         self._clearance_geoms = [
             g for g in range(self.model.ngeom)
             if self.model.geom_contype[g] and not self.model.body(self.model.geom_bodyid[g]).name.startswith("gripper/")
-            and self.model.geom_type[g] in (mujoco.mjtGeom.mjGEOM_CAPSULE, mujoco.mjtGeom.mjGEOM_CYLINDER,
-                                             mujoco.mjtGeom.mjGEOM_BOX)
+            and int(self.model.geom_type[g]) in (GEOM_CAPSULE, GEOM_CYLINDER, GEOM_BOX)
         ]
         rng = np.random.default_rng(0)
         home = np.array(HOME_Q)
@@ -200,16 +218,29 @@ class Kinematics:
             z = self.data.geom_xpos[g][2]
             rot = self.data.geom_xmat[g].reshape(3, 3)
             size = self.model.geom_size[g]
-            gtype = self.model.geom_type[g]
-            if gtype == mujoco.mjtGeom.mjGEOM_CAPSULE:
+            gtype = int(self.model.geom_type[g])
+            if gtype == GEOM_CAPSULE:
                 bottom = z - abs(rot[2, 2]) * size[1] - size[0]
-            elif gtype == mujoco.mjtGeom.mjGEOM_CYLINDER:
+            elif gtype == GEOM_CYLINDER:
                 bottom = z - abs(rot[2, 2]) * size[1] - size[0] * math.sqrt(max(0.0, 1 - rot[2, 2] ** 2))
             else:
                 bottom = z - float(np.abs(rot[2, :]) @ size)
             if bottom - TABLE_Z_M < lowest:
                 lowest, name = bottom - TABLE_Z_M, self.model.geom(g).name
         return lowest, name
+
+    # -------------------------------------------------------------- safety box
+
+    def safety_box_margin(self, q: Sequence[float]) -> float:
+        """Smallest distance (m) of any shoulder..tool0 joint origin inside the safety box; negative outside."""
+        self._forward(q)
+        lo, hi = np.array(SAFETY_BOX_MIN), np.array(SAFETY_BOX_MAX)
+        pos = self.data.xpos[self._box_bodies]
+        return float(np.min(np.minimum(pos - lo, hi - pos)))
+
+    def flange_position(self, q: Sequence[float]) -> np.ndarray:
+        self._forward(q)
+        return self.data.xpos[self._flange].copy()
 
     # -------------------------------------------------------------- IK
 
@@ -249,7 +280,12 @@ class Kinematics:
             q = nearest_equivalent(q, seed)
             clearance, geom = self.table_clearance(q)
             converged = pos_err < IK_POS_TOL_M * 10 and rot_err < IK_ROT_TOL_RAD * 10
-            ok = converged and clearance >= CLEARANCE_MARGIN_M
+            box = self.safety_box_margin(q)
+            ok = (converged and clearance >= CLEARANCE_MARGIN_M and box >= SAFETY_BOX_MARGIN_M
+                  and joints_in_safety_ranges(q))
+            if box < SAFETY_BOX_MARGIN_M:
+                geom = f"safety box ({box:+.3f} m)"
+                clearance = min(clearance, box)
             result = IKResult(q, ok, pos_err, rot_err, clearance, geom)
             # ok solutions first, then the smallest largest joint move; failures ranked by error.
             key = (0.0, float(np.max(np.abs(q - seed)))) if ok else (1.0, pos_err + rot_err - min(clearance, 0.0))
