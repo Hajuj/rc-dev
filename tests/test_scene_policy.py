@@ -1,0 +1,144 @@
+"""ScenePolicy contract (policy/learned/scene_policy.py): never raises, well-formed actions under garbage
+observations and missing weights, per-episode caching/reset, and the look -> bind -> control flow."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_sdk/rc_sdk
+    sys.path.insert(0, str(ROOT / "rc_sdk"))
+
+from policy.common.config import HOME_Q, TABLE_Z_M  # noqa: E402
+from policy.common.types import FixtureEstimate  # noqa: E402
+from policy.learned.scene_geometry import rest_height  # noqa: E402
+from policy.learned.scene_policy import ScenePolicy  # noqa: E402
+from policy.learned.scene_reader import PartDetection, ViewReading  # noqa: E402
+from tests.test_entry import _fuzz_cases, assert_well_formed, is_hold, sample_obs  # noqa: E402
+
+
+def test_unloaded_policy_holds() -> None:
+    action = ScenePolicy().act(sample_obs())
+    assert_well_formed(action)
+    assert is_hold(action) and action["gripper"] == 1.0
+
+
+@pytest.mark.parametrize("obs", [None, {}, {"episode_id": "x"}, {"episode_id": "x", "step": "zero"},
+                                 {"episode_id": "x", "step": -3, "proprio": "bad"}, "text", 7])
+def test_garbage_requests_hold_when_unloaded(obs) -> None:
+    action = ScenePolicy().act(obs)
+    assert_well_formed(action)
+    assert is_hold(action)
+
+
+@pytest.fixture(scope="module")
+def policy(tmp_path_factory) -> ScenePolicy:
+    """Loaded against an empty weights folder: both readers are missing, everything else works."""
+    pytest.importorskip("mujoco")
+    pytest.importorskip("cv2")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("RC_WEIGHTS_DIR", str(tmp_path_factory.mktemp("weights")))
+        p = ScenePolicy()
+        p.load()
+    assert p.scene_reader is None and p.goal_reader is None and p.survey_q is not None
+    return p
+
+
+@pytest.mark.parametrize("obs", [None, {}, {"episode_id": "x"}, {"episode_id": "x", "step": "zero"},
+                                 {"episode_id": "x", "step": -3, "proprio": "bad"}, "text", 7])
+def test_garbage_requests_hold_when_loaded(policy: ScenePolicy, obs) -> None:
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert is_hold(action)
+
+
+@pytest.mark.parametrize("label,obs", _fuzz_cases(), ids=[c[0] for c in _fuzz_cases()])
+def test_fuzzed_observations_give_well_formed_actions(policy: ScenePolicy, label: str, obs: dict) -> None:
+    for step in (0, 1, 2, 40, 41):
+        assert_well_formed(policy.act(dict(obs, step=step)))
+
+
+def test_missing_weights_never_grasp(policy: ScenePolicy) -> None:
+    """Without a scene reader the policy surveys, finds nothing, and holds with the gripper open."""
+    step, moved = 0, False
+    while step < 120:
+        action = policy.act(sample_obs(step, "no-weights"))
+        assert_well_formed(action)
+        items = action["actions"] if action["type"] == "action_chunk" else [action]
+        assert all(item["gripper"] == 1.0 for item in items)
+        moved = moved or any(any(item["values"]) for item in items)
+        step += len(items)
+    assert moved and is_hold(policy.act(sample_obs(step, "no-weights")))
+    assert policy.episode.scene is None and policy.episode.spec is None
+
+
+def test_repeated_step_returns_identical_action(policy: ScenePolicy) -> None:
+    first = policy.act(sample_obs(0, "repeat"))
+    assert policy.act(sample_obs(0, "repeat")) == first
+    target = policy.state.target.copy()
+    policy.act(sample_obs(0, "repeat"))
+    assert (policy.state.target == target).all()
+
+
+def test_new_episode_resets_state(policy: ScenePolicy) -> None:
+    policy.act(sample_obs(0, "ep-a"))
+    policy.act(sample_obs(16, "ep-a"))
+    assert not (policy.state.target == HOME_Q).all()
+    policy.act(sample_obs(0, "ep-b"))
+    assert policy.episode.episode_id == "ep-b" and policy.episode.stage != "start"
+    assert (policy.state.target == HOME_Q).all() and policy.state.gripper == 1.0
+
+
+class _StubReader:
+    """A scene reader that always sees the fixture and one lying bolt (stands in for trained weights)."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def read(self, image, camera) -> ViewReading:
+        self.calls += 1
+        bolt = PartDetection("bolt_m24x70", "lying", 0.9,
+                             (0.62, -0.30, TABLE_Z_M + rest_height("bolt_m24x70", "lying")), 0.5, (300.0, 100.0))
+        return ViewReading(FixtureEstimate((0.56, 0.02, TABLE_Z_M), -1.34, 0.95), 8, 0.0005, (bolt,))
+
+
+def test_looks_then_binds_then_controls(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOME read -> survey move -> second read -> TaskSpec -> the controller's plan, all well-formed and tracked."""
+    reader = _StubReader()
+    monkeypatch.setattr(policy, "scene_reader", reader)
+    step, bound_at = 0, None
+    while step < 200 and bound_at is None:
+        obs = sample_obs(step, "flow")
+        obs["proprio"]["joint_pos"] = [float(v) for v in policy.state.target] if step else list(HOME_Q)
+        action = policy.act(obs)
+        assert_well_formed(action)
+        step += len(action["actions"]) if action["type"] == "action_chunk" else 1
+        if policy.episode.spec is not None:
+            bound_at = step
+    ep = policy.episode
+    assert bound_at is not None and reader.calls == 2 and ep.stage == "run"
+    assert [p.part_id for p in ep.scene.parts] == ["bolt_m24x70"]            # the two views merged into one part
+    assert [(p.part_track_id, p.seat) for p in ep.spec.placements] == [("part0", "tray")]
+    assert not is_hold(action) or ep.controller.state.notes == []
+
+
+def test_relook_only_when_the_same_pick_restarts(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    from policy.controller.state_machine import Phase
+
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    step = 0
+    while policy.episode is None or policy.episode.episode_id != "relook" or policy.episode.spec is None:
+        action = policy.act(sample_obs(step, "relook"))
+        step += len(action["actions"]) if action["type"] == "action_chunk" else 1
+    ep = policy.episode
+    controller = ep.controller
+    controller._queue.clear()                                                   # noqa: SLF001
+    controller.state.phase = Phase.PREGRASP
+    ep.pick_key = policy._pick_key(controller)                                  # noqa: SLF001
+    assert not policy._needs_relook(ep)                                         # noqa: SLF001 - nothing changed
+    controller.state.retries += 1                                               # a grasp came up empty
+    assert policy._needs_relook(ep)                                             # noqa: SLF001
+    controller.state.placement_index += 1                                       # next placement: no look
+    assert not policy._needs_relook(ep)                                         # noqa: SLF001

@@ -219,12 +219,17 @@ class Engine:
         return env
 
 
-def capture(env: Any, seed: int, profile: str, room: str | None = None) -> tuple[dict, dict[str, bytes]]:
-    """Reset once and return (label, {view name: JPEG bytes})."""
+def capture(env: Any, seed: int, profile: str, room: str | None = None, scene: bool = False,
+            keep: tuple[str, ...] | None = None) -> tuple[dict, dict[str, bytes]]:
+    """Reset once and return (label, {view name: JPEG bytes}). `scene` adds the scene reader's label
+    (`tools/datagen/scene_labels.py`: part poses, fixture keypoints, wrist camera) under "scene"; `keep` limits
+    the stored views (e.g. ("live_wrist",)) to keep scene shards small."""
     options = {k: v for k, v in (("profile", profile), ("room", room)) if v and v != "public"}
     obs = env.reset(seed=seed, options=options or None)
     goal = env.episode_goal.frames()
-    frames = {**{f"live_{v}": _jpeg(obs.images[v]) for v in VIEWS}, **{f"goal_{v}": _jpeg(goal[v]) for v in VIEWS}}
+    frames = {name: _jpeg(image) for name, image in (
+        *((f"live_{v}", obs.images[v]) for v in VIEWS), *((f"goal_{v}", goal[v]) for v in VIEWS))
+        if keep is None or name in keep}
     kit = {name: part.part.part_id for name, part in env._parts.items()}  # noqa: SLF001 - no public part table
     fixture = env.model.body("fixture").id
     xmat = env.data.xmat[fixture]
@@ -237,6 +242,11 @@ def capture(env: Any, seed: int, profile: str, room: str | None = None) -> tuple
                                  float(math.atan2(xmat[3], xmat[0]))],
         "goal_wrist_joint_pos": [float(v) for v in env.episode_goal.capture.get("wrist_joint_pos", [])],
     }
+    if scene:
+        from tools.datagen.scene_labels import scene_views
+
+        label["scene"], looks = scene_views(env, obs, random.Random(seed))
+        frames.update({name: _jpeg(image) for name, image in looks.items()})
     return label, frames
 
 
@@ -261,8 +271,10 @@ class ShardWriter:
 
 
 def generate(out: Path, n_tasks: int, seeds_per_task: int, seed: int, eval_share: float = 0.5,
-             fixed_tasks: list[dict] | None = None) -> int:
-    """Write one shard. `fixed_tasks` (task JSON docs) replaces random sampling, for test sets from task files."""
+             fixed_tasks: list[dict] | None = None, scene: bool = False, keep: tuple[str, ...] | None = None,
+             fixed_profile: str | None = None) -> int:
+    """Write one shard. `fixed_tasks` (task JSON docs) replaces random sampling, for test sets from task files
+    (seeds 0..seeds_per_task-1; `fixed_profile` then fixes the profile instead of drawing it)."""
     rng = random.Random(seed)
     engine = Engine()
     writer = ShardWriter(out)
@@ -281,10 +293,11 @@ def generate(out: Path, n_tasks: int, seeds_per_task: int, seed: int, eval_share
             continue
         try:
             for k in range(seeds_per_task):
-                profile = "eval" if rng.random() < eval_share else "public"
-                episode_seed = rng.randrange(1_000_000) if fixed_tasks is None else k
+                profile = fixed_profile or ("eval" if rng.random() < eval_share else "public")
+                # Random tasks draw seeds from 1000 up, so no training scene shares a seed with the evals (0-59).
+                episode_seed = rng.randrange(1000, 1_000_000) if fixed_tasks is None else k
                 try:
-                    writer.add(*capture(env, episode_seed, profile))
+                    writer.add(*capture(env, episode_seed, profile, scene=scene, keep=keep))
                 except Exception as exc:  # noqa: BLE001 - an unreachable layout for one seed: skip it
                     print(f"[goal_scenes] skip {doc['task_id']} seed {episode_seed}: {exc!r}"[:300], flush=True)
         finally:
@@ -303,12 +316,16 @@ def main() -> int:
     ap.add_argument("--seeds-per-task", type=int, default=6)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--task-files", default=None, help="directories of task JSONs (comma-separated) instead of random")
+    ap.add_argument("--scene", action="store_true", help="add the scene reader's label (part poses, keypoints)")
+    ap.add_argument("--keep", default=None, help="comma-separated views to store, e.g. live_wrist (default: all six)")
+    ap.add_argument("--profile", default=None, help="fix the profile (public or eval) instead of drawing it")
     args = ap.parse_args()
     fixed = None
     if args.task_files:
         fixed = [json.loads(p.read_text()) for d in args.task_files.split(",") for p in sorted(Path(d).glob("*.json"))]
         fixed = [doc for doc in fixed if doc.get("kind") == "tabletop"]
-    generate(args.out, args.tasks, args.seeds_per_task, args.seed, fixed_tasks=fixed)
+    generate(args.out, args.tasks, args.seeds_per_task, args.seed, fixed_tasks=fixed, scene=args.scene,
+             keep=tuple(args.keep.split(",")) if args.keep else None, fixed_profile=args.profile)
     return 0
 
 
