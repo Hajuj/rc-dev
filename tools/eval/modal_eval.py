@@ -44,8 +44,9 @@ REMOTE_PACK = "/opt/pack"  # rc_runner + rc_checks inside the container (run_eva
 REMOTE_ENGINE = "/opt/engine"  # modal_engine.ENGINE_DIR: the engine processes run from here
 POLICY_BASE_PORT = 8080
 WARMUP_ACTS = 3
-ENGINE_READY_S = 180.0  # engines are ready in seconds; one stuck container then fails fast and is retried
-SHARD_RETRIES = 1  # infra errors only: a shard that raises (engine never ready, container lost) runs again
+ENGINE_READY_S = 90.0  # engines are ready in seconds, but ~1 start in 4 hangs in warm-up: restart it in place
+ENGINE_RESTARTS = 2
+SHARD_RETRIES = 2  # infra errors only: a shard that raises (engine never ready, container lost) runs again
 MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS", "10"))
 # GPU fallbacks in order: L4s alone queued 10-13 min, and any NVIDIA GPU renders through EGL. RC_ENGINE_GPU=none: CPU.
 GPUS: list[str] | None = None if GPU is None else [
@@ -127,7 +128,7 @@ def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, setting
     packs = build_task_packs("/tmp/rc-packs")
     work = lanes([tuple(job) for job in jobs], settings["pairs"])
     with EngineProcesses(len(work), extra_args=("--task-packs", str(packs)), log_dir=Path("/tmp"),
-                         health_timeout_s=ENGINE_READY_S) as engines, ExitStack() as stack:
+                         health_timeout_s=ENGINE_READY_S, restarts=ENGINE_RESTARTS) as engines, ExitStack() as stack:
         servers = [stack.enter_context(PolicyServer(weights, port=POLICY_BASE_PORT + i,
                                                     log_path=Path(f"/tmp/policy-{i}.log"))) for i in range(len(work))]
         with ThreadPoolExecutor(max_workers=len(work)) as pool:
