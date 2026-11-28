@@ -3,6 +3,7 @@
     modal volume put rc-scene runs/<dir>/weights/goal_reader /weights/<name>/goal_reader      # once per snapshot
     modal run -m tools.eval.policy_suite_modal::run --weights weights/<name> --profile public --seeds 0-4 \
         --out runs/<dir>/suite-public
+    modal run -m tools.eval.policy_suite_modal::ceiling --profile public --seeds 0-4 --out runs/<dir>/ceiling-public
 
 `--weights` is a folder on the volume `rc-scene` laid out like `/weights` (`scene_reader/`, `goal_reader/`);
 `--scene out/v2` overlays a training run's `scene_reader` output without copying it. Episodes run in-process in
@@ -54,6 +55,51 @@ def suite_remote(jobs: list[tuple[str, int, str]], weights: str, scene: str, pol
             shutil.copy2(Path("/vol") / scene / name, snapshot / "scene_reader" / name)
     os.environ["RC_WEIGHTS_DIR"] = str(snapshot)
     return [asdict(row) for row in run_jobs(jobs, policy, workers, threads=1)]
+
+
+@app.function(image=image, cpu=8, memory=16384, timeout=3600)
+def ceiling_remote(jobs: list[tuple[str, int, str, str | None]], workers: int) -> list[dict]:
+    """The privileged controller (`tools/eval/expert_suite.py`: engine ground truth, rendering off) on `jobs`."""
+    import tempfile
+    from concurrent.futures import ProcessPoolExecutor
+    from dataclasses import asdict
+
+    from tools.eval import expert_suite
+    from tools.eval.packs import build_task_packs
+
+    with tempfile.TemporaryDirectory(prefix="rc-packs-") as packs_dir:
+        build_task_packs(packs_dir, with_tasks=True, with_holdout=True)
+        with ProcessPoolExecutor(max_workers=workers, initializer=expert_suite._init_worker,  # noqa: SLF001
+                                 initargs=(packs_dir, None)) as pool:
+            return [asdict(row) for row in pool.map(expert_suite._run, jobs, chunksize=1)]  # noqa: SLF001
+
+
+@app.local_entrypoint()
+def ceiling(profile: str = "public", seeds: str = "0-4", suite: str = "all", tasks: str = "", containers: int = 4,
+            workers: int = 8, out: str = "", label: str = "privileged controller") -> None:
+    """The privileged ceiling of this tree's controller, with the same tasks and table as `run`."""
+    import json
+    import time
+
+    from tools.eval.expert_suite import Episode, parse_seeds, report
+    from tools.eval.policy_suite import suite_jobs
+
+    started = time.perf_counter()
+    jobs = [(task, seed, prof, None) for task, seed, prof in
+            suite_jobs(tasks.split(",") if tasks else None, parse_seeds(seeds), profile, suite)]
+    parts = [jobs[i::containers] for i in range(containers) if jobs[i::containers]]
+    rows = [Episode(**row) for chunk in ceiling_remote.starmap([(part, workers) for part in parts]) for row in chunk]
+    rows.sort(key=lambda r: (r.task, r.seed))
+    text = report(rows, f"{label} · suite {suite} · profile {profile} · seeds {seeds} · {len(rows)} episodes · "
+                        f"{time.perf_counter() - started:.0f} s on Modal")
+    print(text)
+    for row in rows:
+        if row.error:
+            print(f"ERROR {row.task} seed {row.seed}: {row.error}")
+    if out:
+        Path(out).mkdir(parents=True, exist_ok=True)
+        (Path(out) / "episodes.json").write_text(json.dumps([row.__dict__ for row in rows], indent=1))
+        (Path(out) / "report.md").write_text(text + "\n")
 
 
 @app.local_entrypoint()

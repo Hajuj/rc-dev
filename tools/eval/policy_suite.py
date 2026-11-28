@@ -27,7 +27,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tools.eval.expert_suite import MAX_STEPS, PUBLIC_TASKS, Episode, goal_shape, parse_seeds, report
+from tools.eval.expert_suite import (
+    MAX_STEPS, PUBLIC_TASKS, Episode, goal_shape, parse_seeds, record_peaks, report)
 from tools.eval.packs import build_task_packs
 
 JPEG_QUALITY = 90
@@ -149,6 +150,7 @@ def _drive(episode: PolicyEpisode) -> None:
                 break
         env.render = True
     episode.steps = step
+    record_peaks(episode, result)
     controller = getattr(getattr(_policy, "episode", None), "controller", None)
     episode.notes = list(getattr(getattr(controller, "state", None), "notes", []))[:4]
     episode.act_seconds, episode.act_max_s = round(episode.act_seconds, 3), round(episode.act_max_s, 3)
