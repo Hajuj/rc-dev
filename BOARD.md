@@ -675,6 +675,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 
+- 20:42 **B42 calibration allocation:** move the one-GPU scripted telemetry replay to `hajuj` (no additional Sean GPU launch), where this plus the live two-GPU control and remaining ARENA allocations fit the ≤10 split. Training stays in Sean's workspace.
+
 - 20:41 **B42 lead calibration check:** all 2,067 demo manifest `tracker_error_rad` fields are zero, so don't interpret the metadata as measured servo tracking. Raw NPZ FK check is running. Reserve one short 1×L40S diagnostic on Sean to replay PR #32 successful seeds with measured-vs-commanded tracing (separate from the ARENA score and no engine-source edits).
 
 - 20:40 **B42 step-7775 matched control launched** at 20:39 on `hajuj`, 1 L40S/profile (2 total to stay within current shared headroom): public `ap-NsIWjzkFoeA7Yfzs6RkQvn`, eval `ap-tQsLI5H1pRycSK8Z51nI4Q`. Contact replay app `ap-Esa3zwwqaes43mQyrWl2fK` on Sean (1×L40S) traces gripper contact geoms in three prior guarded high-force reps; no engine files changed. The step-7775 revision replaces step 600 as the release tracker's watermark.
