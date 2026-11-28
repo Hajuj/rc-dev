@@ -160,6 +160,11 @@ class ControllerParams:
     bolt_through_washer_by_insert: int = 1
     approach_transit_lift_m: float = 0.06        # extra height of an overhead approach above carry height
     max_empty_bolt_grasps: int = 2               # re-picks of a bolt for a hole after closing on nothing
+    # A part a re-look finds against the fixture (visual recovery, policy/learned/scene_policy.py).
+    fixture_keepout_m: float = 0.045          # closer than this to the fixture's footprint counts as against it
+    refresh_beside_fixture: int = 1           # 1: its new pose is kept and the planner decides (a washer is left
+                                              # alone, other parts need a grasp clear of the fixture through the
+                                              # whole closure); 0: the re-look is refused and the old pose stays
     # A bolt standing on its head into the tray, still standing (policy/controller/standing_tray.py).
     standing_fingertip_margin_m: float = 0.004   # fingertips this far above the bolt's lowest point
     standing_release_gap_m: float = 0.003        # head this far above the tray floor at release

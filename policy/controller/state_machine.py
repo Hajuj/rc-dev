@@ -114,11 +114,22 @@ class Controller:
         self._bolt_clearance: BoltClearance | None = None
         self.state = ControllerState()
         self._queue: deque[tuple[np.ndarray, float]] = deque()
+        self._beside_fixture: set[str] = set()   # parts a re-look found against the fixture (visual recovery)
         self._plan_start = np.array(HOME_Q, dtype=float)
 
     def reset(self) -> None:
         self.state = ControllerState()
         self._queue.clear()
+        self._beside_fixture.clear()
+
+    def set_beside_fixture(self, track_id: str, beside: bool) -> None:
+        """A re-look found this part against the fixture (or away from it again). Its new pose is in the scene;
+        here the pick is made safe: a washer there leans on the fixture and is left alone, any other part is
+        picked only by a grasp whose descent and whole closing sweep clear the fixture."""
+        if beside:
+            self._beside_fixture.add(track_id)
+        else:
+            self._beside_fixture.discard(track_id)
 
     @property
     def done(self) -> bool:
@@ -238,6 +249,11 @@ class Controller:
         placement = spec.placements[st.placement_index]
         part = scene.part(placement.part_track_id)
         washer = part is not None and part.kit is not None and part.kit.kind == PartKind.WASHER
+        if washer and st.phase == Phase.PREGRASP and placement.part_track_id in self._beside_fixture:
+            # Closing the fingers on a washer that leans on the fixture presses them on it (hundreds of newtons).
+            st.notes.append(f"skipped {placement.part_track_id}: it lies against the fixture")
+            self._finish_placement()
+            return
         washer_bore = washer and supports_bore(placement)
         base = scene.part(placement.on) if placement.on else None
         stacking = stack_kind(part, base, placement) if part is not None and base is not None else None
@@ -629,6 +645,8 @@ class Controller:
             if not result.ok or not down.ok:
                 continue
             try:
+                if part.track_id in self._beside_fixture:
+                    self._check_grasp_beside_fixture(scene, result.q, Pose(grasp.position, rotation))
                 path = self._checked_approach(scene, target, result.q, self._pregrasp_opening(),
                                               self._into_hex(placement))
             except PlanningError:
@@ -639,6 +657,14 @@ class Controller:
             st.phase = Phase.DESCEND
             return
         raise PlanningError(f"no reachable grasp for {part.track_id}")
+
+    def _check_grasp_beside_fixture(self, scene: SceneEstimate, above: np.ndarray, grasp: Pose) -> None:
+        """Raises PlanningError unless the straight descent and every stage of the closure clear the fixture."""
+        opening = self._pregrasp_opening()
+        descent = cartesian_line(self.kin, above, grasp, self.params.cart_speed_mps, self._joint_step())
+        self._check_bolt_path(scene, [above, *descent], opening)
+        for closing in np.linspace(opening, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]:
+            self._check_bolt_path(scene, [descent[-1]], float(closing))
 
     def _checked_approach(self, scene: SceneEstimate, target: np.ndarray, goal: np.ndarray, opening: float,
                           check: bool, tail: list[np.ndarray] | None = None) -> list[np.ndarray]:
