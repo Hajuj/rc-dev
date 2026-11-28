@@ -54,6 +54,10 @@ MODAL_PROFILE=<you> modal run -m tools.eval.modal_eval --revision <model sha> \
   `RC_EVAL_GPUS` sets the GPU fallback order (default L4,A10G,L40S); `RC_ENGINE_GPU=none` runs on CPU.
 - Infra errors (a shard or task group that crashed) are listed at the end and noted in the ledger row; they never
   count as failures in the table.
+- `--budget-usd` (default 5) refuses a launch whose planned cost is over it: episodes × $0.008 (measured) × 1.5 margin,
+  i.e. ~$0.012 per episode. Register anything above the default on BOARD first.
+- Each episode row keeps the engine's `protective_stop` {limit, value, step} (pack `a4979fcf`+); the table's
+  "ended by" column shows e.g. `protective_stop:speed:tcp ×3`.
 - L4s can queue 10-13 min before the first container starts.
 
 ## Local

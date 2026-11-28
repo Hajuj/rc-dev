@@ -13,6 +13,7 @@ import json
 import math
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
@@ -26,6 +27,20 @@ from policy.kinematics import Kinematics
 
 BASE_Z = 0.187          # base_link origin above the world origin (engine cell.json table_z_in_base)
 PARKED_Z = -0.1         # engine parks unused clutter below the table
+EXTRA_PACK = Path(__file__).resolve().parents[1] / "tasks_extra"
+_CATALOG: Any = None
+
+
+def make_task_env(task_id: str) -> Any:
+    """An engine env (rendering off) for a public task or one of tools/tasks_extra (`ex_*`)."""
+    global _CATALOG
+    if _CATALOG is None:
+        tasks = importlib.import_module("rc_engine.tasks")
+        _CATALOG = tasks.builtin_catalog()
+        importlib.import_module("rc_engine.packs").load_packs(EXTRA_PACK, _CATALOG)
+    env = _CATALOG.make(task_id)
+    env.render = False
+    return env
 
 
 def _matrix_to_quat(rot: np.ndarray) -> tuple[float, float, float, float]:
@@ -85,9 +100,8 @@ def run_episode(
 
     # Dev-only engine (pack/engine on PYTHONPATH), never in the judged image: import by name.
     JointDelta = importlib.import_module("rc_engine.schema").JointDelta
-    make_env = env_factory or importlib.import_module("rc_engine.tasks").make_env
 
-    env = make_env(task_id)
+    env = env_factory(task_id) if env_factory else make_task_env(task_id)
     env.render = False
     obs = env.reset(seed=seed)
     controller.reset()

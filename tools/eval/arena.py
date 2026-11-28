@@ -1,7 +1,7 @@
 """Arena: the team's evaluate -> select -> submit pipeline over registered candidates (B22, extended).
 
     python -m tools.eval.arena list                      # registered candidates and their state on the current suite
-    python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--notes ..]
+    python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--merge-main]
     MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 20]   # score on the fixed suite
     python -m tools.eval.arena gate NAME [--skip-tests]  # pytest + prepare_submission (selftest) + ee probe + safety
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
@@ -33,6 +33,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+try:  # tools/run_meta.py (per-workspace GPU cap) may not be on this commit yet
+    from tools.run_meta import max_gpus
+except ImportError:
+    def max_gpus(default: int) -> int:
+        return default
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ARENA = REPO_ROOT / "arena"
 CANDIDATES = ARENA / "candidates"
@@ -63,10 +69,15 @@ SPLITS = ("public", "proxy", "wider")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
 ACT_BUDGET_S = 60.0  # the judge's cumulative /act seconds per repetition (EngineExchange dashboard, BOARD 16:10)
+MEMORY_LIMIT_GIB: float | None = None  # combined CPU+GPU cap: not on the dashboard yet (EE #93 ran 64.2 GiB fine)
+MEMORY_MARGIN = 0.85
+FAILURE_P = 0.05  # policy-failure excess over banked must be this significant to fail the gate
 ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
+# Rep-ending failures on the policy's side (the judge shows them per hidden task: EE #38/#93 had policy_timeout).
+POLICY_FAILURES = ("policy_timeout", "policy_crashed", "policy_error", "act_budget_exceeded")
 SAFE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
@@ -214,6 +225,7 @@ def split_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "median_steps": statistics.median(r["steps"] for r in done) if done else None,
         "median_seconds": statistics.median(r["steps"] for r in done) / 20.0 if done else None,  # 20 Hz control
         "protective_stops": sum(1 for r in rows if r.get("end") == "protective_stop"),
+        "policy_failures": sum(1 for r in rows if r.get("failure") in POLICY_FAILURES),
         "over_safety_peaks": over,
         "clamped_reps": sum(1 for r in rows if r.get("clamps")),
         "act_p95_ms": max(p95s) if p95s else None,  # worst episode's p95: conservative
@@ -308,6 +320,62 @@ def full_sha(cand: Candidate) -> str:
     return sha
 
 
+def check_manifest(cand: Candidate, sha: str) -> None:
+    """The commit must run the entry point the candidate claims (a PR branch cut before the manifest switch still runs
+    the starter example: PR #24 at 16:03)."""
+    try:
+        entry = json.loads(git("show", f"{sha}:manifest.json")).get("entry_point", "")
+    except (subprocess.CalledProcessError, ValueError) as exc:
+        raise SystemExit(f"[arena] {cand.name}: no readable manifest.json at {sha[:10]}") from exc
+    if cand.entrypoint not in ("", "example") and entry != cand.entrypoint:
+        raise SystemExit(f"[arena] {cand.name}: manifest at {sha[:10]} runs {entry!r}, candidate says "
+                         f"{cand.entrypoint!r} (register it with --merge-main to score the PR on top of main)")
+
+
+RUNTIME_PATHS = ("policy/", "rc_sdk/", "manifest.json", "scripts/", "tests/", "tools/")
+
+
+def merged_on_main(name: str, branch: str) -> str:
+    """origin/main + the branch, merged in a throwaway worktree and pushed as arena/<name>: what would ship.
+    Conflicts in ledgers/docs (docs/results.md, BOARD.md) take main's side; any runtime conflict stops it."""
+    branches = [b for b in branch.split("+") if b]  # "a+b": several PRs merged on main in order
+    git("fetch", "--quiet", "origin", "main", *branches)
+    main_sha = git("rev-parse", "origin/main")
+    heads = [git("rev-parse", f"origin/{b}") for b in branches]
+    tmp = RUNS / "wt" / f"arena-merge-{name}"
+    if tmp.exists():
+        git("worktree", "remove", "--force", str(tmp), check=False)
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "--detach", str(tmp), main_sha)
+    try:
+        def in_tmp(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["git", *args], cwd=tmp, capture_output=True, text=True, check=check)
+        for b, head in zip(branches, heads):
+            msg = f"[Mohamad] arena: {b} merged on main {main_sha[:7]} (scoring tree, not for merging)"
+            if in_tmp("merge", "--no-ff", "--no-edit", "-m", msg, head, check=False).returncode != 0:
+                conflicts = in_tmp("diff", "--name-only", "--diff-filter=U").stdout.split()
+                runtime = [f for f in conflicts if f.startswith(RUNTIME_PATHS)]
+                if runtime or not conflicts:
+                    raise SystemExit(f"[arena] {b} conflicts in {runtime or 'the merge'}: ask the owner to rebase")
+                in_tmp("checkout", "--ours", "--", *conflicts)
+                in_tmp("add", "--", *conflicts)
+                in_tmp("commit", "--no-edit", "-m", msg)
+        merged = in_tmp("rev-parse", "HEAD").stdout.strip()
+    finally:
+        git("worktree", "remove", "--force", str(tmp), check=False)
+    # arena/<name> is a scoring branch the arena owns: re-registering moves it (never main). Other sessions' syncs
+    # can hold ref locks for a moment, so retry.
+    for _ in range(3):
+        out = subprocess.run(["git", "push", "--quiet", "--force", "origin", f"{merged}:refs/heads/arena/{name}"],
+                             cwd=REPO_ROOT, capture_output=True, text=True)
+        if out.returncode == 0:
+            break
+        time.sleep(5)
+    else:
+        raise SystemExit(f"[arena] could not push arena/{name}: {out.stderr.strip()[-300:]}")
+    return merged
+
+
 def on_origin(sha: str) -> list[str]:
     """Remote branches containing the commit: the judge fetches the commit from the public repo."""
     out = git("branch", "-r", "--contains", sha, check=False)
@@ -327,6 +395,7 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) ->
     if pack != SUITE["pack"]:
         raise SystemExit(f"[arena] local pack is {pack}, suite v{SUITE['version']} needs {SUITE['pack']}")
     sha = full_sha(cand)
+    check_manifest(cand, sha)
     arm = Arm(cand.name, sha, cand.revision)
     tasks, seeds = all_tasks(), SUITE["seeds"]
     sources: dict[str, Path] = {}
@@ -524,12 +593,33 @@ def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
         "act_budget": {"status": "PASS" if m["act_s_max_rep"] <= ACT_GATE_S else "FAIL",
                        "detail": f"max {m['act_s_max_rep']:.1f} s /act per rep (gate {ACT_GATE_S:.0f} s, judge "
                                  f"{ACT_BUDGET_S:.0f} s); worst-episode p95 {m['act_p95_ms']} ms"},
+        "policy_failures": policy_failure_check(m, base),
         "complete": {"status": "PASS" if result.get("complete") else "FAIL",
                      "detail": f"{m['n']} of {result['expected']} episodes"},
     }
     if stops:
         out["stops"]["detail"] += " (WARN: any stop is a stop on the real arm)"
     return out
+
+
+def fisher_greater(a: int, n1: int, b: int, n2: int) -> float:
+    """One-sided Fisher exact p-value that the first rate (a/n1) is above the second (b/n2)."""
+    total, k = n1 + n2, a + b
+    if n1 <= 0 or n2 <= 0:
+        return 1.0
+    denom = math.comb(total, k)
+    return sum(math.comb(n1, x) * math.comb(n2, k - x) for x in range(a, min(n1, k) + 1)) / denom
+
+
+def policy_failure_check(m: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
+    """Reps ended by a policy timeout/crash/error/budget. The serving path stalls in ~1% of reps even for the starter
+    (3 ms acts; EE #38/#93 too), so only an excess that is significant (one-sided Fisher p < 0.05) fails."""
+    a, n1 = m.get("policy_failures", 0), m.get("n", 0)
+    b, n2 = base.get("policy_failures", 0), base.get("n", 0)
+    p = fisher_greater(a, n1, b, n2) if a > b and n2 else 1.0
+    status = "FAIL" if p < FAILURE_P else ("WARN" if a > b else "PASS")
+    return {"status": status, "detail": f"{a}/{n1} reps ended by policy timeout/crash/error/budget (banked {b}/{n2}; "
+                                         f"excess p={p:.2f}, fails at p<{FAILURE_P})"}
 
 
 def judged_image_check(cand: Candidate, sha: str, run_if_missing: bool = True) -> dict[str, Any]:
@@ -735,7 +825,12 @@ def register(args: argparse.Namespace) -> Path:
     if not SAFE_NAME.match(args.name):
         raise SystemExit("name: lowercase letters, digits, . _ -")
     git("fetch", "--quiet", "origin", args.branch, check=False)
-    sha = args.sha or git("rev-parse", f"origin/{args.branch}", check=False) or git("rev-parse", args.branch)
+    if args.merge_main:
+        sha = merged_on_main(args.name, args.branch)
+        args.notes = f"{args.notes} [{args.branch} merged on main]".strip()
+        args.branch = f"arena/{args.name}"
+    else:
+        sha = args.sha or git("rev-parse", f"origin/{args.branch}", check=False) or git("rev-parse", args.branch)
     revision = args.revision
     if not SHA.fullmatch(revision) or len(revision) < 40:
         try:
@@ -776,9 +871,11 @@ def main(argv: list[str] | None = None) -> int:
     reg.add_argument("--revision", required=True)
     reg.add_argument("--entrypoint", default="policy.entry:TeamPolicy")
     reg.add_argument("--notes", default="")
+    reg.add_argument("--merge-main", action="store_true",
+                     help="score the branch merged onto origin/main (pushed as arena/<name>): what would be submitted")
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
-    ev.add_argument("--gpus", type=int, default=20)
+    ev.add_argument("--gpus", type=int, default=max_gpus(20))
     gt = sub.add_parser("gate")
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
@@ -794,7 +891,7 @@ def main(argv: list[str] | None = None) -> int:
     bk.add_argument("--official", type=float, default=None)
     bk.add_argument("--id", default="")
     cy = sub.add_parser("cycle")
-    cy.add_argument("--gpus", type=int, default=20)
+    cy.add_argument("--gpus", type=int, default=max_gpus(20))
     args = ap.parse_args(argv)
 
     if args.cmd == "list":
