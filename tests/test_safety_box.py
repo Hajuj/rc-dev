@@ -72,6 +72,45 @@ def test_flux_rollout_governs_absolute_targets_on_the_commanded_path(kin: Kinema
     assert governed_chunk(kin, q, 0.5, plan) == hold(0.5)
 
 
+def test_flux_probe_counts_engine_force_events_and_pairs_http_timings():
+    import io
+
+    from tools.train.flux.rollout_engine import capture_repetitions, install_trajectory_capture
+
+    class Meter:
+        def measure(self, force):
+            return force, 0, 0
+
+    class Manager:
+        def response(self, step):
+            return {"episode_id": "probe", "step": step, "simulator_state": {"target": [0.0] * 6},
+                    "observation": {"proprio": {"ee_pos": [0.1, 0.2, 0.3]}}}
+
+        def reset(self, body):
+            return self.response(0)
+
+        def step(self, body):
+            for sample in body["samples"]:
+                Meter().measure(sample)
+            return {**self.response(body["step"]), "info": {"applied": 1}}
+
+    stream = io.StringIO()
+    install_trajectory_capture(Manager, Meter, stream)
+    engine = Manager()
+    engine.reset({"task_id": "tray", "seed": 1})
+    for step, samples in enumerate(([190, 130], [180, 150], [100, 200], [170, 170]), 1):
+        engine.step({"step": step, "samples": samples})
+    row = {"task": "tray", "seed": 1, "steps": 4, "safety_peaks": {"tcp_force_n": 170.0}}
+    artifact, = capture_repetitions([row], stream.getvalue(), {("probe", 0): 10.5},
+                                    {("probe", 0): {"policy_ms": 9, "model_ms": 8}})
+    assert row["force_events_gt_150_n"] == 2
+    assert row["force_steps_gt_150_n"] == 3
+    assert row["force_steps_ge_150_n"] == 4
+    assert row["stage_p95_ms"]["http_overhead_ms"] == 1.5
+    assert [step["tcp_force_n"] for step in artifact["trajectory"]] == [None, 160, 165, 150, 170]
+    assert artifact["trajectory"][-1]["tcp_m"] == [0.1, 0.2, 0.3]
+
+
 @pytest.mark.parametrize("task", ["bolt_to_tray", "ex_nut_m30_to_pocket"])
 def test_expert_stays_inside_safety_box(kin: Kinematics, engine_path, task: str) -> None:
     import importlib

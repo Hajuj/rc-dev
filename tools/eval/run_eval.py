@@ -24,6 +24,7 @@ import sys
 import time
 import urllib.request
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -67,12 +68,22 @@ class EvalConfig:
         return options or None
 
 
-def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_acts: int = 3) -> list[dict[str, Any]]:
+def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_acts: int = 3, *,
+                 record_act: Callable[[str, int, float], None] | None = None) -> list[dict[str, Any]]:
     """Every (task, seed) through rc_runner.practice in judged mode; one row per episode (runner fields + raw act_ms)."""
     practice, episode, engine_client, policy_client = _runner()
     engine = engine_client.EngineClient(engine_url)
     stops = record_protective_stops(engine)
     policy = policy_client.PolicyClient(policy_url, act_timeout=10.0, connect_timeout=5.0, retries=0)
+    if record_act is not None:
+        act = policy.act
+
+        def recording_act(body, *, episode_id, step, **kwargs):
+            result = act(body, episode_id=episode_id, step=step, **kwargs)
+            record_act(episode_id, step, result.total_ms)
+            return result
+
+        policy.act = recording_act
     settings = episode.EpisodeSettings(episode_timeout=config.act_budget_s, judged=True, max_steps=config.max_steps)
     try:
         practice.wait_for_engine(engine, READY_TIMEOUT_S, engine_url)
