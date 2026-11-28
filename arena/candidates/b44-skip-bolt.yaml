@@ -1,0 +1,8 @@
+name: b44-skip-bolt
+owner: Mohamad
+branch: mohamad/b44-skip-failed-bolt
+sha: 459166a3670e4fdff870ebbee8d1f59c6e3c72f8
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: B44 on 7f2acfc: after a failed bolt, still place the next independent part even with 'then'; log controller notes
