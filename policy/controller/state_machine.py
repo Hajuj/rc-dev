@@ -328,7 +328,7 @@ class Controller:
 
     def _missed_grasp(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
         if not self.state.bolt_hole:
-            self._retry(target)
+            self._retry(target, empty=True)
         elif not self._skip_failed_bolt(scene, spec, target, gripper, empty=True):
             self.state.notes.append("no safe independent placement after empty bolt grasp")
             self.state.phase = Phase.DONE
@@ -950,9 +950,9 @@ class Controller:
             if self.kin.table_clearance(q)[0] < CLEARANCE_MARGIN_M:
                 raise PlanningError("bolt motion would leave the table clearance margin")
 
-    def _retry(self, target: np.ndarray) -> None:
+    def _retry(self, target: np.ndarray, *, empty: bool = False) -> None:
         st = self.state
-        if (st.bolt_hole or st.bolt_standing) and st.phase != Phase.PREGRASP:
+        if (st.bolt_hole or (st.bolt_standing and not empty)) and st.phase != Phase.PREGRASP:
             st.notes.append("not retrying bolt pickup from a loaded pose")
             st.phase = Phase.DONE
             return
