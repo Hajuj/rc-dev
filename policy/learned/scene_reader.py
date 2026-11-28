@@ -274,25 +274,28 @@ def scene_estimate(fixture: FixtureEstimate, detections: Sequence[PartDetection]
 
 
 def refreshed(scene: SceneEstimate, track_id: str, detections: Sequence[PartDetection],
-              radius_m: float, *, centre: tuple[float, float] | None = None,
-              state: str | None = None) -> SceneEstimate | None:
+              radius_m: float, *, drop_xy: tuple[float, float] | None = None,
+              laid_xy: tuple[float, float] | None = None) -> SceneEstimate | None:
     """Refresh a track with a nearby detection (same kit id preferred).
 
-    A state-constrained re-look requires the same kit id and leaves closer detections to nearby bolt tracks,
+    A lay-down re-look requires a lying detection with the same kit id and leaves closer detections to nearby bolts,
     regardless of bolt size.
     """
     part = scene.part(track_id)
     if part is None or part.kit is None:
         return None
-    centre = part.position[:2] if centre is None else centre
-    candidates = [d for d in detections if d.kind == part.kit.kind and (state is None or d.state == state) and
-                  math.dist(d.position[:2], centre) < radius_m]
-    if state is not None:
+    centre = laid_xy or drop_xy or part.position[:2]
+    candidates = [d for d in detections if d.kind == part.kit.kind and math.dist(d.position[:2], centre) < radius_m]
+    if laid_xy is not None:
         other_centres = [p.position[:2] for p in scene.parts
                          if p.track_id != track_id and p.kit is not None and p.kit.kind == PartKind.BOLT]
-        candidates = [d for d in candidates if d.kit_id == part.part_id and
+        candidates = [d for d in candidates if d.state == "lying" and d.kit_id == part.part_id and
                       all(math.dist(d.position[:2], xy) >= min(MERGE_RADIUS_M, math.dist(d.position[:2], centre))
                           for xy in other_centres)]
+    elif drop_xy is not None:
+        candidates = [d for d in candidates if d.kit_id == part.part_id and not any(
+            other.track_id != track_id and other.part_id == d.kit_id
+            and math.dist(other.position[:2], d.position[:2]) < MERGE_RADIUS_M for other in scene.parts)]
     if not candidates:
         return None
     best = min(candidates, key=lambda d: (d.kit_id != part.part_id, math.dist(d.position[:2], centre)))

@@ -9,9 +9,10 @@ import pytest
 
 pytest.importorskip("mujoco")
 
-from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD  # noqa: E402
+from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec  # noqa: E402
 from policy.config import DEFAULT_PARAMS, load_params  # noqa: E402
+from policy.controller.grasp import grasp_candidate, retry_grasp  # noqa: E402
 from policy.controller.motion import PlanningError, cartesian_line, joint_move  # noqa: E402
 from policy.controller.state_machine import Controller, Phase  # noqa: E402
 from policy.controller.washer_place import bore_centre  # noqa: E402
@@ -32,6 +33,152 @@ def test_joint_move_respects_step_limit() -> None:
     steps = np.diff(np.vstack([HOME_Q, *path]), axis=0)
     assert np.max(np.abs(steps)) <= 0.045 + 1e-12
     np.testing.assert_allclose(path[-1], np.array(HOME_Q) + [1.0, -0.5, 0.3, 0.0, 2.0, -1.0])
+
+
+def test_retry_grasp_changes_contact_along_shank_without_lowering_pads() -> None:
+    bolt = PartEstimate("b", "bolt_m16x50", (0.52, -0.2, TABLE_Z_M + 0.01), (1, 0, 0, 0))
+    initial = grasp_candidate(bolt, bolt.kit, DEFAULT_PARAMS)
+    lifted = retry_grasp(bolt, initial, 1, DEFAULT_PARAMS)
+    shifted = retry_grasp(bolt, initial, 2, DEFAULT_PARAMS)
+    assert lifted.position[2] == pytest.approx(TABLE_Z_M + DEFAULT_PARAMS.fingertip_clear_tcp_m)
+    np.testing.assert_allclose(lifted.position[:2], bolt.position[:2])
+    assert shifted.position[0] < lifted.position[0]
+    assert shifted.position[1] == lifted.position[1]
+    assert shifted.yaws == initial.yaws
+    assert initial.position[2] < lifted.position[2]
+
+
+@pytest.mark.parametrize("phase", [Phase.INSERT, Phase.RELEASE, Phase.LAY_RELEASE])
+def test_visual_carry_loss_discards_remaining_loaded_path(kin, monkeypatch, phase) -> None:
+    controller = Controller(kin, visual_recovery=True)
+    q = np.asarray(HOME_Q)
+    monkeypatch.setattr(kin, "tcp", lambda _q: Pose(np.array([0.5, -0.2, TABLE_Z_M + 0.6]), np.eye(3)))
+    controller.state.phase = phase
+    controller._queue.append((q + 0.01, 0.0))
+    part = PartEstimate("b", "bolt_m16x50", (0.52, -0.2, TABLE_Z_M + 0.01), (1, 0, 0, 0))
+    scene = SceneEstimate(FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0), (part,))
+    spec = TaskSpec((Placement("b", "tray"),))
+    assert controller.plan(scene, spec, tuple(q), 0.0, observed_gripper=0.3)[0]["values"] != [0.0] * 6
+    controller._queue.append((q + 0.01, 0.0))
+    actions = controller.plan(scene, spec, tuple(q), 0.0, observed_gripper=0.07)
+    assert all(a["values"] == [0.0] * 6 and a["gripper"] == 1.0 for a in actions)
+    assert controller.state.retries == 1
+    assert controller.drop_recovery_xy == (0.5, -0.2)
+    controller.resolve_drop_recovery(True, ordered=False)
+    assert controller.state.phase is Phase.PREGRASP and controller.state.placement_index == 0
+
+
+def test_regrasp_descent_checks_fixture_before_queueing(kin, monkeypatch) -> None:
+    from policy.controller.grasp import GraspCandidate
+
+    controller = Controller(kin, visual_recovery=True)
+    target = np.asarray(HOME_Q, float)
+    collision = target + 0.01
+    part = PartEstimate("ring", "washer_m33", (0.52, -0.2, TABLE_Z_M + 0.01), (1, 0, 0, 0))
+    scene = SceneEstimate(FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0), (part,))
+    spec = TaskSpec((Placement("ring", "tray"),))
+    controller.state.phase = Phase.DESCEND
+    controller.state.retries = 1
+    controller.state.grasp = GraspCandidate(np.array([0.52, -0.2, TABLE_Z_M + 0.14]), (0.0,), 0.14)
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [collision])
+
+    def block_contact(observed_scene, path, grip):
+        assert observed_scene is scene and grip == 1.0
+        np.testing.assert_allclose(path, [target, collision])
+        raise PlanningError("fixture contact")
+
+    monkeypatch.setattr(controller, "_check_bolt_path", block_contact)
+    actions = controller.plan(scene, spec, tuple(target), 1.0)
+    assert all(a["values"] == [0.0] * 6 for a in actions)
+    assert controller.state.phase is Phase.PREGRASP and controller.state.retries == 2
+    assert "descend: fixture contact" in controller.state.notes
+
+
+def test_laydown_drop_allows_fresh_upright_bolt_to_be_replanned(kin, monkeypatch) -> None:
+    controller = Controller(kin, visual_recovery=True)
+    st = controller.state
+    target = np.asarray(HOME_Q)
+    upright = PartEstimate("b", "bolt_m16x50", (0.48, -0.2, TABLE_Z_M + 0.025),
+                           (2 ** -0.5, 0, -2 ** -0.5, 0))
+    fixture = FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0)
+    spec = TaskSpec((Placement("b", "bore_m16"),))
+    scene = SceneEstimate(fixture, (upright,))
+    monkeypatch.setattr(kin, "tcp", lambda _: Pose(np.array([0.48, -0.2, TABLE_Z_M + 0.6]), np.eye(3)))
+    monkeypatch.setattr(controller, "_check_bolt_path", lambda *_: None)
+    monkeypatch.setattr(controller, "_held_bolt", lambda *_: (np.array(upright.position), np.array([0, 0, 1])))
+    monkeypatch.setattr(kin, "solve_ik", lambda *_: type("Result", (), {"ok": True, "q": target})())
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [target])
+    st.phase, st.bolt_hole = Phase.LAY_DOWN, True
+    controller.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.3)
+    assert st.phase is Phase.LAY_RELEASE and st.bolt_laid_xy is not None
+
+    controller.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.0)
+    assert st.retries == 1 and st.bolt_laid_xy is None and st.pre_move_part is None
+    assert controller.drop_recovery_xy == (0.48, -0.2)
+    controller.resolve_drop_recovery(True, ordered=False)
+    refreshed = PartEstimate(upright.track_id, upright.part_id, (0.49, -0.2, upright.position[2]), upright.orientation)
+    planned = []
+    monkeypatch.setattr(controller, "_plan_bolt_grasp", lambda *args: planned.append(args[1]))
+    controller._pregrasp(SceneEstimate(fixture, (refreshed,)), refreshed, spec.placements[0], target)
+    assert st.bolt_lay and planned == [refreshed]
+
+
+def test_regrasp_descent_rejects_fixture_contact_during_jaw_closure(kin, monkeypatch) -> None:
+    from policy.controller.bolt_clearance import BoltClearance
+    from policy.controller.grasp import GraspCandidate
+
+    controller = Controller(kin, visual_recovery=True)
+    controller._bolt_clearance = BoltClearance(DEFAULT_PARAMS)
+    target = np.asarray(HOME_Q)
+    end = target + 0.01
+    washer = PartEstimate("ring", "washer_m33", (0.62, 0.0, TABLE_Z_M + 0.1), (1, 0, 0, 0))
+    scene = SceneEstimate(FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0), (washer,))
+    controller.state.phase = Phase.DESCEND
+    controller.state.retries = 1
+    controller.state.grasp = GraspCandidate(np.array([*washer.position[:2], 0.14]), (0.0,), 0.14)
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [end])
+
+    def fixture_clearance(observed_scene, path, opening):
+        assert observed_scene is scene
+        if 0.25 < opening < 0.75:
+            np.testing.assert_allclose(path, [end])
+            raise PlanningError("jaw sweep hits fixture")
+
+    monkeypatch.setattr(controller, "_check_bolt_path", fixture_clearance)
+    actions = controller.plan(scene, TaskSpec((Placement("ring", "tray"),)), HOME_Q, 1.0)
+    assert all(not any(a["values"]) and a["gripper"] == 1.0 for a in actions)
+    assert "descend: jaw sweep hits fixture" in controller.state.notes
+
+
+def test_washer_regrasp_aborts_if_empty_jaws_could_hit_fixture(kin, monkeypatch) -> None:
+    from policy.common.kit import FIXTURE_TOP_Z, SEATS
+    from policy.controller.bolt_clearance import BoltClearance
+    from policy.controller.washer_place import washer_grasp
+
+    fixture = FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0)
+    x, y = np.array(fixture.position[:2]) + np.array(SEATS["hex_m36"].xy) / 1000
+    washer = PartEstimate("ring", "washer_m33", (x, y, TABLE_Z_M + (FIXTURE_TOP_Z + 2.5) / 1000),
+                          (1, 0, 0, 0))
+    scene = SceneEstimate(fixture, (washer,))
+    controller = Controller(kin, visual_recovery=True)
+    controller.state.phase = Phase.DESCEND
+    controller.state.retries = 1
+    grasp = washer_grasp(washer, fixture, DEFAULT_PARAMS)
+    grasp.position[2] += 0.003
+    controller.state.grasp = grasp
+    end = kin.solve_ik(Pose(grasp.position, down_rotation(0.0)), HOME_Q)
+    assert end.ok
+    clearance = BoltClearance(DEFAULT_PARAMS)
+    assert not clearance.clear([end.q], fixture, 0.0)
+    pinch = clearance.washer_contact_opening(end.q, washer, 1.0, 8)
+    assert 0.45 < pinch < 0.55
+    assert all(clearance.clear([end.q], fixture, opening) for opening in np.linspace(1.0, pinch, 9))
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [end.q])
+
+    actions = controller.plan(scene, TaskSpec((Placement("ring", "tray"),)), tuple(end.q), 1.0)
+    assert all(not any(a["values"]) and a["gripper"] == 1.0 for a in actions)
+    assert controller.state.phase is Phase.PREGRASP and controller.state.retries == 2
+    assert "descend: cannot safely close if the washer is absent" in controller.state.notes
 
 
 def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:

@@ -54,6 +54,7 @@ RELOOK_RADIUS_M = 0.15          # how far a pushed or dropped part may have move
 BLOCK_LOOK_HEIGHT_M = 0.50      # camera height above the table when looking at the block's top face
 MAX_RELOOKS = 8                 # per episode, block looks included
 PART_LOOK, LAID_BOLT_LOOK, BLOCK_LOOK, VERIFY_LOOK = "part", "laid_bolt", "block", "verify"
+DROP_LOOK, DROP_BLOCK_LOOK = "drop", "drop_block"
 SLOW_CALL_S = 0.5
 
 Action = dict[str, Any]
@@ -82,8 +83,8 @@ class Episode:
     return_q: Any = None                      # where the current look started (the arm goes back there)
     return_from_bolt_look: bool = False
     lag_since: int = -1
-    pick_key: tuple[int, int, int] | None = None
-    bolt_lay_key: tuple[int, int, int] | None = None
+    pick_key: tuple[int, int, int, bool] | None = None
+    bolt_lay_key: tuple[int, int, int, bool] | None = None
     verify_key: tuple[int, int] | None = None
     look_purpose: str = ""                    # what the look in progress is for (PART_LOOK, BLOCK_LOOK, VERIFY_LOOK)
     relook_track: str = ""
@@ -173,7 +174,7 @@ class ScenePolicy(Policy):
         controller = None
         if self.controller_cls is not None:
             try:
-                controller = self.controller_cls(self.kin, self.controller_params)
+                controller = self.controller_cls(self.kin, self.controller_params, visual_recovery=True)
             except Exception as exc:  # noqa: BLE001
                 _log(f"controller init failed ({exc!r}); holding")
         self.episode = Episode(episode_id, controller)
@@ -223,13 +224,40 @@ class ScenePolicy(Policy):
         if ep.look_purpose:
             if self._after_look(ep, obs) or self._queue_return(ep):
                 return self._pop_look(ep, step)
+        elif ep.controller is not None and ep.spec is not None and ep.controller.drop_recovery_xy is not None:
+            if self._queue_drop_look(ep) or self._queue_block_look(ep, DROP_BLOCK_LOOK):
+                return self._pop_look(ep, step)
+            ep.controller.resolve_drop_recovery(False, ep.spec.ordered)
         elif (self._needs_verify(ep) and self._queue_block_look(ep, VERIFY_LOOK)) or \
                 self._queue_laid_bolt_look(ep) or \
                 (self._needs_relook(ep) and self._queue_relook(ep)):
             return self._pop_look(ep, step)
         if self._lagging(ep, obs, step):
             return self._wait(1)
-        return self._plan(ep, _observed_gripper(obs))
+        grip = _observed_gripper(obs)
+        self._observe_lift(ep, obs, grip)
+        return self._plan(ep, grip)
+
+    def _observe_lift(self, ep: Episode, obs: Mapping[str, Any], grip: float | None) -> None:
+        controller = ep.controller
+        if (controller is None or self.scene_reader is None or grip is None
+                or grip <= controller.params.empty_grip_reading or controller.lift_observation is None):
+            return
+        from policy.learned.held_pose import observe_held_bolt, reframe_held_part
+
+        _, part = self._current(ep)
+        q = _joint_pos(obs)
+        camera = self._camera(obs)
+        image = self._rgb(obs, "images", "wrist")
+        if part is None or q is None or camera is None or image is None:
+            return
+        reading = self.scene_reader.read(image, camera)
+        if reading is None:
+            return
+        measured = self.kin.tcp(q)
+        held = observe_held_bolt(part, controller.lift_observation, measured, camera, reading.parts)
+        if held is not None:
+            controller.observe_held_part(reframe_held_part(held, measured, self.kin.tcp(self.state.target)))
 
     # ------------------------------------------------------------ perception
 
@@ -338,7 +366,9 @@ class ScenePolicy(Policy):
         if goal_q is None:
             return False
         start = np.asarray(self.state.target, float)
-        speed = min(FLANGE_SPEED_PLAN_MPS, self.controller_params.bolt_motion_speed_mps) if bolt_relook else (
+        recovery_look = bolt_relook or (ep.controller is not None and (
+            ep.controller.drop_recovery_xy is not None or ep.controller.state.retries > 0))
+        speed = min(self.controller_params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS) if recovery_look else (
             FLANGE_SPEED_PLAN_MPS)
         path = limit_flange_speed(self.kin, start, joint_move(start, goal_q, LOOK_JOINT_STEP_RAD), speed)
         if bolt_relook:
@@ -400,9 +430,9 @@ class ScenePolicy(Policy):
     # --------------------------------------------------------------- relooks
 
     @staticmethod
-    def _pick_key(controller: Any) -> tuple[int, int, int]:
+    def _pick_key(controller: Any) -> tuple[int, int, int, bool]:
         st = controller.state
-        return (st.placement_index, st.topples, st.retries)
+        return (st.placement_index, st.topples, st.retries, st.stack_laid_down)
 
     def _needs_relook(self, ep: Episode) -> bool:
         """True when the controller is about to plan a pick of the same part again: it pushed a standing nut
@@ -446,7 +476,7 @@ class ScenePolicy(Policy):
         return True
 
     def _queue_laid_bolt_look(self, ep: Episode) -> bool:
-        """A lay-down's retry count changes before release, so it needs its own settled-look trigger."""
+        """Look where the bolt was set down once the controller has released and retreated."""
         controller = ep.controller
         if controller is None or ep.relooks >= MAX_RELOOKS:
             return False
@@ -455,15 +485,27 @@ class ScenePolicy(Policy):
         if xy is None or key == ep.bolt_lay_key:
             return False
         ep.bolt_lay_key = key
-        ep.pick_key = key
         _, part = self._current(ep)
         if part is None:
             return False
         goal_q = self._look_joints(xy, RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
         if not self._queue_look(ep, goal_q, bolt_relook=True):
             return False
+        ep.pick_key = key
         ep.return_from_bolt_look = True
         ep.look_purpose, ep.relook_track = LAID_BOLT_LOOK, part.track_id
+        ep.relooks += 1
+        return True
+
+    def _queue_drop_look(self, ep: Episode) -> bool:
+        _, part = self._current(ep)
+        if part is None or ep.relooks >= MAX_RELOOKS:
+            return False
+        goal_q = self._look_joints(ep.controller.drop_recovery_xy, RELOOK_HEIGHT_M,
+                                   ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
+        if not self._queue_look(ep, goal_q):
+            return False
+        ep.look_purpose, ep.relook_track = DROP_LOOK, part.track_id
         ep.relooks += 1
         return True
 
@@ -486,11 +528,19 @@ class ScenePolicy(Policy):
         from policy.controller.washer_place import bore_centre
 
         placement, part = self._current(ep)
-        if not self._washer_over_bore(placement, part):
-            return False
+        if purpose == DROP_BLOCK_LOOK:
+            from policy.common.kit import PartKind
+
+            centre = ep.controller.drop_recovery_xy
+            if (centre is None or part is None or part.kit is None or part.kit.kind != PartKind.WASHER
+                    or ep.relooks >= MAX_RELOOKS):
+                return False
+        else:
+            if not self._washer_over_bore(placement, part):
+                return False
+            centre = bore_centre(ep.scene.fixture, placement)[:2]
         back = ep.return_q
-        centre = bore_centre(ep.scene.fixture, placement)
-        goal_q = self._look_joints(centre[:2], BLOCK_LOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
+        goal_q = self._look_joints(centre, BLOCK_LOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
         if not self._queue_look(ep, goal_q):
             ep.return_q = back
             return False
@@ -506,14 +556,28 @@ class ScenePolicy(Policy):
         if ep.scene is None:
             return False
         camera, image = self._camera(obs), self._rgb(obs, "images", "wrist")
+        if purpose in (DROP_LOOK, DROP_BLOCK_LOOK):
+            xy = ep.controller.drop_recovery_xy
+            found = False
+            if xy is not None and camera is not None and image is not None:
+                if purpose == DROP_LOOK:
+                    found = self._refresh_part(ep, track, image, camera, drop_xy=xy)
+                else:
+                    found = self._refresh_on_block(ep, track, image, camera, verify=False, drop_xy=xy)
+            if not found and purpose == DROP_LOOK and self._queue_block_look(ep, DROP_BLOCK_LOOK):
+                return True
+            ep.controller.resolve_drop_recovery(found, ep.spec.ordered)
+            ep.pick_key = self._pick_key(ep.controller)
+            return False
         if camera is None or image is None:
             return False
-        if purpose == LAID_BOLT_LOOK:
+        if purpose in (LAID_BOLT_LOOK, PART_LOOK):
             xy = ep.controller.bolt_regrasp_xy
             if xy is not None:
                 self._refresh_part(ep, track, image, camera, laid_xy=xy)
-            return False
-        if purpose == PART_LOOK:
+                return False
+            if purpose == LAID_BOLT_LOOK:
+                return False
             if self._refresh_part(ep, track, image, camera):
                 return False
             return self._queue_block_look(ep, BLOCK_LOOK)   # a dropped washer may lie on the block
@@ -521,6 +585,7 @@ class ScenePolicy(Policy):
         return False
 
     def _refresh_part(self, ep: Episode, track: str, image: Any, camera: Any,
+                      *, drop_xy: tuple[float, float] | None = None,
                       laid_xy: tuple[float, float] | None = None) -> bool:
         from policy.learned.scene_reader import refreshed
 
@@ -528,13 +593,13 @@ class ScenePolicy(Policy):
         if reading is None:
             update = None
         elif laid_xy is None:
-            update = refreshed(ep.scene, track, reading.parts, RELOOK_RADIUS_M)
+            update = refreshed(ep.scene, track, reading.parts, RELOOK_RADIUS_M, drop_xy=drop_xy)
         else:
             from policy.learned.scene_geometry import MM
 
             part = ep.scene.part(track)
             radius = (part.kit.length + part.kit.across_flats) * MM / 2
-            update = refreshed(ep.scene, track, reading.parts, radius, centre=laid_xy, state="lying")
+            update = refreshed(ep.scene, track, reading.parts, radius, laid_xy=laid_xy)
         if update is None:
             _log(f"{ep.episode_id}: relook did not find {track}; keeping the last estimate")
             return False
@@ -544,7 +609,8 @@ class ScenePolicy(Policy):
              f"{part.start_state.value}")
         return True
 
-    def _refresh_on_block(self, ep: Episode, track: str, image: Any, camera: Any, verify: bool) -> None:
+    def _refresh_on_block(self, ep: Episode, track: str, image: Any, camera: Any, verify: bool,
+                          *, drop_xy: tuple[float, float] | None = None) -> bool:
         """Put the washer where it lies on the block. For a verify look the scene also gets a newer step, which
         is what makes the controller compare the washer with the bore (and re-place it when it is off)."""
         from dataclasses import replace
@@ -554,14 +620,15 @@ class ScenePolicy(Policy):
 
         part = ep.scene.part(track)
         found = None if part is None else washer_on_block(image, camera, ep.scene.fixture, part.part_id)
-        if found is None:
+        if found is None or (drop_xy is not None and math.dist(found[:2], drop_xy) >= RELOOK_RADIUS_M):
             _log(f"{ep.episode_id}: no washer seen on the block")
-            return
+            return False
         moved = replace(part, position=found, orientation=(1.0, 0.0, 0.0, 0.0), start_state=StartState.FLAT)
         step = ep.controller.state.retreat_scene_step + 1 if verify else ep.scene.step
         ep.scene = replace(ep.scene, parts=tuple(moved if p.track_id == track else p for p in ep.scene.parts),
                            step=max(step, ep.scene.step))
         _log(f"{ep.episode_id}: washer {track} on the block at ({found[0]:.3f}, {found[1]:.3f})")
+        return True
 
     # ------------------------------------------------------------- control
 

@@ -40,3 +40,30 @@ def test_bolt_stack_holds_when_pose_has_not_refreshed_after_lift() -> None:
     actions = controller.plan(scene, spec, HOME_Q, 0.0)
     assert controller.done
     assert all(action["gripper"] == 0.0 and not any(action["values"]) for action in actions)
+
+
+def test_camera_bolt_stack_uses_held_pose_and_checks_before_releasing(monkeypatch) -> None:
+    from dataclasses import replace
+
+    controller = Controller(visual_recovery=True)
+    controller.state.phase = Phase.REORIENT
+    bolt = PartEstimate("bolt", "bolt_m30x100", (0.6, -0.1, 0.0), (1.0, 0.0, 0.0, 0.0))
+    washer = PartEstimate("ring", "washer_m33", (0.6, 0.0, -0.07), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.6, 0.0, -0.187), yaw=0.3), (bolt, washer))
+    spec = TaskSpec((Placement("bolt", "bore_m30", on="ring"),))
+    held = replace(bolt, position=(0.6, -0.1, 0.25))
+    q = np.asarray(HOME_Q)
+
+    def motion(_kin, _target, part, *_args):
+        assert part == held
+        return [q], [q], False
+
+    monkeypatch.setattr("policy.controller.state_machine.bolt_stack_motion", motion)
+    monkeypatch.setattr(controller, "_check_bolt_path", lambda *_: None)
+    controller.observe_held_part(held)
+    carry = controller.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.3)
+    assert controller.state.phase is Phase.STACK_RELEASE
+    assert all(a["gripper"] == 0.0 for a in carry)
+    release = controller.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.3)
+    assert all(a["gripper"] == 1.0 for a in release)
+    assert controller.state.placement_index == 1
