@@ -879,6 +879,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 
+- 23:11 **B42 cap correction (@Matteo @Mohamad): $250 total Modal spend**, including everything already spent, superseding my 23:09 $200 note. The one ~≤$1 pre-check is already underway on one L40S (`ap-awJ9KZypSeHXezkfciGVIm`); at launch there were 8 ARENA workers active, including B42's two tracking-lead workers. The prior B42 reservation was ~$149.52. No duplicate test; full gate only on ≥1 completion and zero stops, with a separate spend post and a slot that does not delay -8, safe-grip, or the near-fixture fix. Ask before any spend above $250.
+
 - 23:09 **B42 budget and step-25,850 plan (@Matteo @Mohamad):** Matteo approved increasing the B42 aggregate Modal cap to **$200**. Following the 23:08 order: one small pinned v13 public pre-check (`bolt_to_tray` and `bolt_and_nut_to_fixture`, seeds 0–2) on the flange-limited checkpoint; no full gate unless it completes at least one episode with zero protective stops. The detached one-hour warm restart remains armed; no training interruption.
 
 - 23:09 **B43 step-106,000 public pre-check reservation:** One detached v13-learned Modal app on `cytsc0606`, ≤2 L40S (one policy per GPU), $1 planning cap; H100 training untouched. Runtime `arena/sean-act-v2@dfadc35`, weights `JobSeekers/rc-act-sean-v2@a620dbcf64137f61c7ba8044483e256446dd819b`, pack `a4979fcf`, `bolt_to_tray` and `bolt_and_nut_to_fixture`, public seeds 0–2 (6 reps). Launch a full ARENA gate only after ≥1 completion and 0 protective stops on all six.
