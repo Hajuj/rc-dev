@@ -120,8 +120,9 @@ class Kinematics:
         self._clearance_geoms = [
             g for g in range(self.model.ngeom)
             if self.model.geom_contype[g] and not self.model.body(self.model.geom_bodyid[g]).name.startswith("gripper/")
-            and self.model.geom_type[g] in (mujoco.mjtGeom.mjGEOM_CAPSULE, mujoco.mjtGeom.mjGEOM_CYLINDER,
-                                             mujoco.mjtGeom.mjGEOM_BOX)
+            and self.model.geom_type[g] in (int(mujoco.mjtGeom.mjGEOM_CAPSULE),
+                                            int(mujoco.mjtGeom.mjGEOM_CYLINDER),
+                                            int(mujoco.mjtGeom.mjGEOM_BOX))
         ]
         rng = np.random.default_rng(0)
         home = np.array(HOME_Q)
@@ -201,9 +202,9 @@ class Kinematics:
             rot = self.data.geom_xmat[g].reshape(3, 3)
             size = self.model.geom_size[g]
             gtype = self.model.geom_type[g]
-            if gtype == mujoco.mjtGeom.mjGEOM_CAPSULE:
+            if gtype == int(mujoco.mjtGeom.mjGEOM_CAPSULE):
                 bottom = z - abs(rot[2, 2]) * size[1] - size[0]
-            elif gtype == mujoco.mjtGeom.mjGEOM_CYLINDER:
+            elif gtype == int(mujoco.mjtGeom.mjGEOM_CYLINDER):
                 bottom = z - abs(rot[2, 2]) * size[1] - size[0] * math.sqrt(max(0.0, 1 - rot[2, 2] ** 2))
             else:
                 bottom = z - float(np.abs(rot[2, :]) @ size)
