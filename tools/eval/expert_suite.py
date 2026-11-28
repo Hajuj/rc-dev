@@ -19,7 +19,7 @@ import json
 import statistics
 import tempfile
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -49,6 +49,7 @@ class Episode:
     limited_by: str | None = None
     doneness: float = 0.0
     speed_scaled_steps: int = 0
+    protective_stop: str | None = None   # the limit that ended the rep (pack a4979fcf: always enforced)
     notes: list[str] = field(default_factory=list)
     error: str | None = None
     seconds: float = 0.0
@@ -125,6 +126,9 @@ def _drive(episode: Episode) -> None:
             obs, step = result.obs, step + 1
             scaled = ((result.limits or {}).get("speed_scaled") or {})
             episode.speed_scaled_steps += int(bool(scaled.get("tcp_speed") or scaled.get("elbow_speed")))
+            stop = (result.limits or {}).get("protective_stop")
+            if stop and episode.protective_stop is None:
+                episode.protective_stop = str(stop.get("limit"))
             if result.done or step >= max_steps:
                 break
     episode.steps = step
@@ -148,18 +152,20 @@ def summarise(rows: list[Episode]) -> dict[str, float | int | str]:
         "median_steps": int(statistics.median(r.steps for r in done)) if done else 0,
         "limited_by": ", ".join(f"{k}×{v}" for k, v in sorted(limits.items(), key=lambda kv: -kv[1])[:2]),
         "speed_scaled_reps": sum(1 for r in rows if r.speed_scaled_steps),
+        "protective_stops": ", ".join(f"{k}×{v}" for k, v in Counter(
+            r.protective_stop for r in rows if r.protective_stop).most_common(3)),
         "errors": sum(1 for r in rows if r.error),
     }
 
 
 def table(groups: dict[str, list[Episode]], first: str) -> str:
-    head = f"| {first} | N | completed | mean pts | mean Q | median steps | limited by | speed-scaled reps | errors |"
-    lines = [head, "|---|---|---|---|---|---|---|---|---|"]
+    head = f"| {first} | N | completed | mean pts | mean Q | median steps | limited by | speed-scaled reps | protective stops | errors |"
+    lines = [head, "|---|---|---|---|---|---|---|---|---|---|"]
     for name, rows in groups.items():
         s = summarise(rows)
         lines.append(f"| {name} | {s['n']} | {s['completed']} ({s['completion']:.0%}) | {s['mean_points']:.1f} | "
                      f"{s['mean_q']:.2f} | {s['median_steps'] or '–'} | {s['limited_by'] or '–'} | "
-                     f"{s['speed_scaled_reps']} | {s['errors']} |")
+                     f"{s['speed_scaled_reps']} | {s['protective_stops'] or '–'} | {s['errors']} |")
     return "\n".join(lines)
 
 
