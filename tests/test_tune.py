@@ -4,8 +4,9 @@ import pytest
 from policy.config import DEFAULT_PARAMS, load_params
 from tools.expert.expert import EpisodeResult
 from tools.tune.cem import BOUNDS, CEM, Outcome, scenario_split, summarize
+from tools.tune.diagnose import jobs_for_diagnosis, supported_tasks, yaw_delta_deg
 from tools.tune.rollout import Batch
-from tools.tune.search import SearchSpec, tune
+from tools.tune.search import SearchSpec, held_out_gate, tune
 
 
 def test_lexicographic_objective():
@@ -52,7 +53,8 @@ def test_search_validates_only_training_winner_and_exports_only_on_win(
             q = 0.5 if job.params == DEFAULT_PARAMS else job.params.cart_speed_mps + 0.5
             if is_held_out and not held_out_win and job.params != DEFAULT_PARAMS:
                 q = 0.4
-            yield Batch([EpisodeResult(case.seed, True, 100, q, [], 0.01)
+            steps = 100 if job.params == DEFAULT_PARAMS else 90
+            yield Batch([EpisodeResult(case.seed, True, steps, q, [], 0.01)
                          for case in job.scenarios], 0.01)
 
     spec = SearchSpec(tasks="ex_bolt_m16_to_tray")
@@ -64,5 +66,48 @@ def test_search_validates_only_training_winner_and_exports_only_on_win(
     assert seen[-2:] == [(DEFAULT_PARAMS, True), (winner, True)]
     path = out / "config.json"
     assert path.is_file() == report["exported_config"] == held_out_win
+    assert report["held_out_paired"] == {"wins": 0, "losses": 0}
     if held_out_win:
         assert load_params(path) == winner
+
+
+def test_diagnosis_jobs_pair_tasks_and_seeds_across_packs():
+    venue = jobs_for_diagnosis("f864e36a", 512)
+    old = jobs_for_diagnosis("d2d6c871", 512)
+    assert [(j.task, j.profile, j.seeds) for j in venue] == [(j.task, j.profile, j.seeds) for j in old]
+    assert {j.task for j in venue} == set(supported_tasks())
+    assert {j.task for j in venue} >= {"bolt_to_tray", "ex_washer_to_tray", "ex_nut_m24_to_tray"}
+    assert not {"ex_bolt_standing_in_tray", "ex_nut_m24_to_pocket"} & {j.task for j in venue}
+    assert {s for j in venue if j.profile == "public" for s in j.seeds} == set(range(256))
+    assert {s for j in venue if j.profile == "eval" for s in j.seeds} == set(range(256, 512))
+    with pytest.raises(ValueError, match="even"):
+        jobs_for_diagnosis("f864e36a", 511)
+
+
+@pytest.mark.parametrize(("cmd", "actual", "delta"), [(179, -179, -2), (-179, 179, 2), (90, 80, 10)])
+def test_diagnosis_yaw_error_wraps(cmd, actual, delta):
+    assert yaw_delta_deg(cmd, actual) == delta
+
+
+@pytest.mark.parametrize(("wins", "losses", "q", "steps", "allowed"), [
+    (3, 1, 0.4, 200, True),  # Exactly +2 percentage points, with exactly 1% paired losses.
+    (4, 2, 0.6, 90, False),
+    (2, 1, 0.6, 90, False),  # +1 point isn't enough, even with improved quality and speed.
+    (1, 1, 0.5, 95, True),
+    (1, 1, 0.5, 96, False),
+    (1, 1, 0.4, 90, False),
+    (0, 1, 0.6, 90, False),
+])
+def test_held_out_export_thresholds(wins, losses, q, steps, allowed):
+    default = [seed < 50 for seed in range(100)]
+    tuned = [losses <= seed < 50 + wins for seed in range(100)]
+
+    def metrics(successes, quality, step_count):
+        return summarize(Outcome(done, quality if done else None, step_count) for done in successes)
+
+    def rows(successes):
+        return [{"task": "a", "seed": seed, "success": done} for seed, done in enumerate(successes)]
+
+    assert held_out_gate(metrics(default, 0.5, 100), metrics(tuned, q, steps), rows(default), rows(tuned)) == (
+        allowed, {"wins": wins, "losses": losses},
+    )

@@ -66,6 +66,28 @@ def _score(
             [rows[i:i + size] for i in range(0, len(rows), size)], worker_seconds)
 
 
+def held_out_gate(
+    default: Metrics, tuned: Metrics, default_rows: list[dict], tuned_rows: list[dict],
+) -> tuple[bool, dict[str, int]]:
+    wins = losses = 0
+    for a, b in zip(default_rows, tuned_rows, strict=True):
+        if (a["task"], a["seed"]) != (b["task"], b["seed"]):
+            raise ValueError("held-out episodes must be paired by task and seed")
+        wins += int(not a["success"] and b["success"])
+        losses += int(a["success"] and not b["success"])
+    improvement = tuned.completed - default.completed
+    accepted = losses * 100 <= default.episodes and (
+        improvement * 100 >= 2 * default.episodes or (
+            improvement == 0
+            and tuned.mean_q is not None and default.mean_q is not None
+            and tuned.mean_q >= default.mean_q
+            and tuned.median_steps is not None and default.median_steps is not None
+            and tuned.median_steps * 100 <= default.median_steps * 95
+        )
+    )
+    return accepted, {"wins": wins, "losses": losses}
+
+
 def tune(
     spec: SearchSpec, dispatch: WorkerMap, out: Path, *, backend: str, app_id: str | None = None,
 ) -> dict:
@@ -98,7 +120,8 @@ def tune(
     worker_seconds += seconds
     elapsed = perf_counter() - start
     episode_count = len(train) * (1 + spec.iterations * spec.population) + 2 * len(held_out)
-    improved = best_train.rank > baseline.rank and tuned_val.rank > default_val.rank
+    held_out_improved, paired = held_out_gate(default_val, tuned_val, default_rows, tuned_rows)
+    improved = best_train.rank > baseline.rank and held_out_improved
     report = {
         "spec": asdict(spec), "profile": PROFILE, "pack_revision": revision,
         "backend": backend, "modal_app_id": app_id,
@@ -106,6 +129,7 @@ def tune(
         "episodes_per_second": episode_count / elapsed,
         "train_defaults": asdict(baseline), "train_best": asdict(best_train), "train_history": history,
         "held_out_defaults": asdict(default_val), "held_out_tuned": asdict(tuned_val),
+        "held_out_paired": paired,
         "held_out_default_episodes": default_rows, "held_out_tuned_episodes": tuned_rows,
         "candidate_params": asdict(best_params), "exported_config": improved,
     }
@@ -114,6 +138,6 @@ def tune(
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: report[key] for key in (
         "episodes", "elapsed_seconds", "worker_seconds", "episodes_per_second",
-        "train_defaults", "train_best", "held_out_defaults", "held_out_tuned", "exported_config",
+        "train_defaults", "train_best", "held_out_defaults", "held_out_tuned", "held_out_paired", "exported_config",
     )}, indent=2), flush=True)
     return report

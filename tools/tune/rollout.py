@@ -1,6 +1,7 @@
 """Worker adapter for the render-off privileged expert."""
 from __future__ import annotations
 
+import importlib
 import os
 from dataclasses import dataclass
 from functools import cache
@@ -48,10 +49,8 @@ def venue_revision() -> str:
 
 @cache
 def _catalog():
-    from rc_engine.packs import load_packs
-    from rc_engine.tasks import builtin_catalog
-
-    catalog = builtin_catalog()
+    load_packs = importlib.import_module("rc_engine.packs").load_packs
+    catalog = importlib.import_module("rc_engine.tasks").builtin_catalog()
     with TemporaryDirectory(prefix="rc-tune-packs-") as tmp:
         load_packs(build_task_packs(tmp), catalog)
     return catalog

@@ -12,7 +12,11 @@ rate, then mean engine Q on completions, then lower median steps on
 completions. The optimizer never sees the held-out outcomes. After search, it
 evaluates only defaults and the training winner on identical held-out pairs.
 It writes `report.json` every completed run and writes a loadable
-`config.json` only if the candidate strictly beats defaults on both splits.
+`config.json` only if the candidate beats defaults in training and passes
+the held-out gate: completion cannot fall, paired completion losses cannot
+exceed 1% of episodes, and either completion rises by at least two percentage
+points or it stays equal with no mean-Q loss and at least 5% lower median
+steps. The report counts paired completion wins and losses.
 Use a new output directory for each run.
 
 ## Run
@@ -85,3 +89,30 @@ speeds, seat-depth offsets, and verification waits where applicable. Current
 tray code also embeds the retry-yaw increment in `Controller._pregrasp`;
 consider exposing it if retry heading is a remaining failure mode. Keep joint,
 clearance, and real-arm safety limits out of the optimizer.
+
+## B07 diagnosis
+
+Run the baseline sweep with the verified pack root via `RC_PACK_DIR`:
+
+```sh
+RC_PACK_DIR=/path/to/unzipped-pack modal run -m tools.tune.diagnose_app \
+  --seed-count 512 --budget-usd 10 --out runs/b32-diagnosis
+```
+
+The separate diagnosis app reuses the CPU worker image. It runs unchanged
+controller defaults on `bolt_to_tray` and every `tasks_extra` task whose
+goals are all unconstrained tray placements. The public profile uses seeds
+0–255; wider eval uses 256–511. Rooms use the engine's seeded draw. Both
+profiles call the B07 expert in-process; it turns rendering off before reset.
+`tools.eval.packs.build_task_packs` stages the official team eval JSON for
+the engine catalog. Compare pack or controller variants with the same seeds,
+and exclude any previously tuned seeds from a held-out comparison.
+
+The tool accepts `f864e36a` and `d2d6c871`. It uses the embedded venue
+kinematics for the former and exports a matching model from the old engine
+for the latter. Each run has per-episode JSONL with completion, Q, steps,
+room, phase, and base-frame commanded/actual TCP and joint data at the
+last retry trigger (or final verification/timeout if there was no retry).
+The failure phase is where the controller detected the failure, not a causal
+classification. The last pre-close pose is logged separately to distinguish
+an approach miss from a grasp miss.
