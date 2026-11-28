@@ -117,3 +117,49 @@
 | When (London) | Code | Weights | Suite | Seeds | Completed | Mean Q | Median completed steps | Worst-rep /act p95 | Peak memory | Result |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Sat 22:01 | arena/sean-act-v2@dfadc35 (on 6d8dd84) | JobSeekers/rc-act-sean-v2@92ebdf17136c66a7297bec832e90a762f0b3855b | ARENA v2, 31 tasks, pack a4979fcf, public + eval | 0–2 | 4/186 (4 public, 0 eval) | 1.000 (4 completions) | 153 | 42.2 ms | Not measured | **NO PROMOTE:** 1.325 ranked vs 7.961 banked; 136 protective stops, 175 reps ≥150 N (peak 1,511.8 N), 0 clamped reps. Max /act 14.254 s/rep. Both banked safety counts were zero. No phase label in peak telemetry: 112/175 peaks had closed jaw and closed target (<0.2), 21 open/open (≥0.8), 21 open→close command, 7 closed→open command, 14 mixed. This is a gripper-state breakdown, not phase attribution. |
+
+### B28 — step-3900 waypoint/FLUX vs scripted ScenePolicy
+
+22:24 London, public-profile simulation, seeds 0–9 on both public tasks for each variant. Controller `arch/scene-cand@2aa5fd7`, reader weights `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25`, FLUX LoRA step 3900 `JobSeekers/flux-droid-ur12e-lora@e37ce3574eb342dca99fe996390f2cc61a621c07`, eval code `36b49f2`. Both ScenePolicy readers loaded in both arms; no fallback. Camera-only, force enforcement, 60 s /act budget, 60 mm / 250 mm learned guards, 0.25 m/s planned flange limit for waypoint and learned motion, two denoising steps, at most 16 actions per reply.
+
+| Public task | Variant | Complete | Points (sum) | Stops | Reps ≥150 N | Peak N | Learned actions | Waypoint actions | Max /act s | Worst-rep p95 ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| bolt_to_tray | Waypoint/FLUX | 10/10 | 978.515 | 0 | 0 | 83.852 | 60 | 364 | 0.827 | 484.6 |
+| bolt_to_tray | Scripted | 10/10 | 1,005.277 | 0 | 0 | 83.761 | 0 | 0 | 0.242 | 112.6 |
+| bolt_and_nut_to_fixture | Waypoint/FLUX | 7/10 | 579.688 | 0 | 0 | 28.937 | 148 | 327 | 3.964 | 148.4 |
+| bolt_and_nut_to_fixture | Scripted | 7/10 | 580.472 | 0 | 0 | 31.721 | 0 | 0 | 3.034 | 114.5 |
+
+Paired points are hybrid minus scripted. The overall two-sided Student-t 95% interval uses ten seed-blocked means (average the two task differences within each seed).
+
+| Seed | Tray Δ | Fixture Δ | Tray learned | Fixture learned |
+|---:|---:|---:|---:|---:|
+| 0 | −3.351842 | −0.381926 | 7 | 7 |
+| 1 | −2.630344 | −0.384854 | 7 | 7 |
+| 2 | −2.326608 | +0.613607 | 4 | 7 |
+| 3 | −3.379965 | 0 | 12 | 32 |
+| 4 | −2.488205 | −0.325201 | 5 | 7 |
+| 5 | −3.493343 | −1.716507 | 7 | 9 |
+| 6 | −2.783012 | 0 | 0 | 32 |
+| 7 | −2.758936 | +0.868812 | 7 | 9 |
+| 8 | 0 | 0 | 0 | 32 |
+| 9 | −3.549824 | +0.541737 | 11 | 6 |
+| **Mean [95% CI]** | **−2.676 [−3.420, −1.933]** | **−0.078 [−0.596, +0.439]** | **60 total** | **148 total** |
+
+**NO PROMOTION:** Both variants completed 17/20 with zero protective stops and zero reps at or above 150 N. Overall paired mean **−1.377 points/rep [−1.868, −0.887]**. This comparison measures the whole waypoint/FLUX change, not FLUX in isolation. The same three fixture seeds (3, 6, 8) failed to complete in either arm. FLUX loaded/warmed in 27.04/142.14 s; peaks were 110.99 GiB combined and 43.52 GiB GPU (one RTX PRO 6000); zero FLUX inference errors. Trajectories: `~/.local/rc-b28-continuation/contact-watcher/step-3900-at-4700-waypoint-trajectories.json.gz`.
+
+| Modal app (matteo-marelli122) | Purpose | Posted USD at report |
+|---|---|---:|
+| ap-M0VzIXEA5t46n2pPhsBLzO | Train 4300→4500 | 0.95525 |
+| ap-uqYWPpyTiT97oNEDIbaONZ | Publish 4500 | 0.00233 |
+| ap-yFNO6viHau2RPqUPimUvbm | Holdout 4500 (0.05365211 mean) | 0.08519 |
+| ap-Pa16dp7DyXxg1IS0vLNXvf | Detached train 4500→4700 | — |
+| ap-RHZId6BB85f0vT1cm42wb1 | Publish 4700 | 0.00311 |
+| ap-5S7KZuBAOCpXBceti7Bo4o | Holdout 4700 (0.05435716 mean) | 0.09124 |
+| ap-oCBITICppUHZdppSrFOmoe | Waypoint launch rejected before GPU rollout | No posted charge shown |
+| ap-89LQasQtxuPKTIaOt96eu6 | Detached train 4700→4900 | 0.89334 |
+| ap-wHzAI6uefGf3Nm2pEfXiCx | Publish 4900 | 0.00311 |
+| ap-MjC4ZlQVEFD5uzaOqoeNJP | Holdout 4900 | 0.06347 |
+| ap-WLDRTyBw7kPgERddToarCp | Detached train 4900→5100, started | No posted charge shown |
+| ap-oRArUqO7wofUlAKsjcICIs | Completed paired waypoint rollout | 0.48357 |
+
+Phase exposure at report: **$25.02046 posted + $21.71643 reserved = $46.73689 / $90**, leaving $43.26311. The detached two-B200 watcher remains running; no further manual polling.
