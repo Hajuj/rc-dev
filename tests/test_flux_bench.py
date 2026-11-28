@@ -420,11 +420,16 @@ def test_contact_continuation_stops_at_phase_budget_after_publishing(
         pytest.fail(f"unexpected {entry}")
 
     monkeypatch.setattr(contact, "run_job", run_job)
-    monkeypatch.setattr(contact, "posted_spend_breakdown", lambda _: (46., audit_posted))
+    def exposure(*args):
+        if len(calls) >= 2:
+            return (16.3 if any(entry == "launch" for entry, _ in calls) else 13.), 0.
+        return 10. + audit_posted, max(0., audit_reserve - audit_posted)
+
+    monkeypatch.setattr(contact, "phase_exposure", exposure)
     contact.run(SimpleNamespace(
         initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
         holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
-        initial_reserve=8., budget=budget, first_eval_in=1800, audit_reserve=audit_reserve,
+        budget=budget, first_eval_in=1800,
     ))
     assert sum(entry == "launch" for entry, _ in calls) == len(expected_steps) - 1
     assert [flags[-1] for entry, flags in calls if entry == "publish"] == expected_steps
@@ -459,13 +464,65 @@ def test_contact_continuation_prioritizes_checkpoint_over_due_rollout(tmp_path, 
         return {"revision": "rev", "scores": [{"mean_loss": 0.2}], "variants": {}}
 
     monkeypatch.setattr(contact, "run_job", run_job)
-    monkeypatch.setattr(contact, "posted_spend_breakdown", lambda _: (46., 0.))
+    monkeypatch.setattr(contact, "phase_exposure", lambda *args: (10., 1.5 if calls else 0.))
     contact.run(SimpleNamespace(
         initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
         holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
-        initial_reserve=8., budget=budget, first_eval_in=0, audit_reserve=0.,
+        budget=budget, first_eval_in=0,
     ))
     assert calls == entries
+
+
+def test_contact_releases_settled_reserves_but_covers_active_and_unbilled_apps(tmp_path, monkeypatch):
+    from tools.train.flux import contact_continuation as contact
+
+    apps = [
+        {"app_id": "ap-settled", "state": "stopped", "stopped_at": "2000-01-01T00:00:00+00:00"},
+        {"app_id": "ap-unbilled", "state": "stopped", "stopped_at": "2000-01-01T00:00:00+00:00"},
+        {"app_id": "ap-active", "state": "ephemeral"},
+    ]
+    billing = [
+        {"description": "rc-b28-flux-lora", "object_id": "ap-settled", "cost": "1.2"},
+        {"description": "rc-b28-flux-lora", "object_id": "ap-active", "cost": "0.25"},
+        {"description": "rc-b28-b23-force-audit", "object_id": "ap-audit", "cost": "0.3"},
+        {"description": "other", "object_id": "ap-other", "cost": "50"},
+    ]
+    for app in apps:
+        app["description"] = "rc-b28-flux-lora"
+        app_id = app["app_id"]
+        (tmp_path / f"{app_id}.log").write_text(f"https://modal.com/apps/{contact.WORKSPACE}/main/{app_id}")
+    monkeypatch.setattr(contact, "require_workspace", lambda: None)
+    monkeypatch.setattr(contact, "modal_json", lambda entry, *args: apps if entry == "app" else billing)
+    reserves = {"ap-settled": 4.8, "ap-unbilled": 1.4, "ap-active": 4.8, "queued": 0.1}
+    assert contact.phase_exposure("2026-11-28", 1., tmp_path, reserves) == pytest.approx((.75, 5. + 1.05))
+    assert contact.phase_exposure("2026-11-28", 1., tmp_path, reserves, ("ap-unbilled", "ap-active")) == (
+        pytest.approx((.75, 4.65))
+    )
+
+
+def test_contact_waits_for_posting_before_reusing_headroom(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from tools.train.flux import contact_continuation as contact
+
+    initial = tmp_path / "initial"
+    initial.write_text('{\n  "updates": 2100\n}')
+    exposure = iter(((10., 3.), (10., 3.), (10., 0.), (17., 0.), (17., 0.)))
+    calls = []
+
+    def run_job(name, entry, gpus, reserve, logs, *flags, **kwargs):
+        calls.append(entry)
+        return {"revision": "rev", "scores": [{"mean_loss": .2}], "updates": 2300, "world_size": 2}
+
+    monkeypatch.setattr(contact, "phase_exposure", lambda *args: next(exposure))
+    monkeypatch.setattr(contact, "sleep", lambda seconds: calls.append(seconds))
+    monkeypatch.setattr(contact, "run_job", run_job)
+    contact.run(SimpleNamespace(
+        initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
+        holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
+        budget=19., first_eval_in=1800, resume_published=True,
+    ))
+    assert calls == [60, "launch", "publish", "holdout_main"]
 
 
 def test_final_benchmark_does_not_launch_if_posted_spend_overtakes_reserve(tmp_path, monkeypatch, capsys):

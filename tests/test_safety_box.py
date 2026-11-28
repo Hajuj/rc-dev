@@ -198,6 +198,18 @@ def test_flux_hybrid_handoff_envelope_covers_fixture_other_parts_and_table():
     assert not approach_clear(tcp, replace(scene, parts=(other,)), grasp, drop)
 
 
+def test_flux_rollout_includes_scripted_only_control():
+    from tools.train.flux.modal_rollout import HybridRolloutPolicy, TeamPolicy, rollout_candidates
+
+    core = object()
+    candidates = dict(rollout_candidates(core))
+    assert tuple(candidates) == ("flux", "hybrid", "scripted")
+    assert candidates["flux"] is core
+    assert isinstance(candidates["hybrid"], HybridRolloutPolicy)
+    assert candidates["hybrid"].core is core
+    assert type(candidates["scripted"]) is TeamPolicy
+
+
 def test_flux_probe_counts_engine_force_events_and_pairs_http_timings():
     import io
 

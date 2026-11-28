@@ -299,6 +299,10 @@ class HybridRolloutPolicy(TeamPolicy):
         return super()._plan(ep, observed_gripper)
 
 
+def rollout_candidates(policy):
+    return (("flux", policy), ("hybrid", HybridRolloutPolicy(policy)), ("scripted", TeamPolicy()))
+
+
 if modal is not None:
     from tools.eval.modal_engine import ENGINE_DIR, ENGINE_SRC, EngineProcesses, gl_renderer
     from tools.run_meta import app_tags
@@ -355,8 +359,7 @@ if modal is not None:
             finally:
                 engine_client.close()
             policy = FluxRolloutPolicy(path, list(warmups.values()), denoising_steps)
-            hybrid = HybridRolloutPolicy(policy)
-            for name, candidate in (("flux", policy), ("hybrid", hybrid)):
+            for name, candidate in rollout_candidates(policy):
                 with PolicyServer(8080, candidate) as server:
                     server.start_load()
                     thread = Thread(target=server.serve_forever, daemon=True)
@@ -375,8 +378,8 @@ if modal is not None:
                               for rec in map(json.loads, trace.splitlines()) if rec["step"] == 0}
                     for row in rows:
                         ident = starts[row["task"], row["seed"]]
-                        row["handoff"] = hybrid.handoffs.get(ident)
-                        row["learned_actions_emitted"] = hybrid.learned_steps.get(ident, 0)
+                        row["handoff"] = candidate.handoffs.get(ident)
+                        row["learned_actions_emitted"] = candidate.learned_steps.get(ident, 0)
                 results[name] = rows
                 print(json.dumps({"variant": name, "steps": [r["steps"] for r in rows],
                                   "points": [r["score"] for r in rows]}), flush=True)
