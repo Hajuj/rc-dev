@@ -29,21 +29,46 @@ CYAN_HUE_MAX: int = 110
 CYAN_SAT_MIN: int = 90
 CYAN_VAL_MIN: int = 60
 
-# A bore opening seen from the home wrist pose spans ~10–25 px across; smaller holes are noise.
-BORE_MIN_AREA_PX: float = 12.0
-# Bore holes are solid blobs (area / convex-hull area near 1); hex-pocket outlines are thin rings (< 0.65).
-BORE_MIN_SOLIDITY: float = 0.8
-# Candidate holes considered when matching the three bores (spurious dark blobs can add a few).
-BORE_MAX_CANDIDATES: int = 6
-# A bore fit worse than this RMS (metres) is rejected (wrong holes or bad segmentation).
-FIT_RMS_REJECT_M: float = 0.006
-# Fixed-radius rim fit: Gauss-Newton iterations, and the fewest near-side points before using the whole rim.
-RIM_FIT_ITERATIONS: int = 20
-RIM_MIN_POINTS: int = 6
-# Each bore has an 8 mm mouth chamfer; its shading moves the visible near-side rim towards the camera.
-# Measured offset (towards the camera, metres) from the home wrist view, sim seeds 24-35 x 2 tasks x 4 rooms
-# (std 0.3 / 0.3 / 0.9 mm for m30 / m24 / m16). Valid for top-down views ~0.5 m away; re-check on real images.
-BORE_RIM_BIAS_TOWARDS_CAMERA_M: dict[str, float] = {"bore_m16": 0.0041, "bore_m24": 0.0037, "bore_m30": 0.0012}
+# Fixture registration (B12): fixture_v3.json geometry, fixture-local mm.
+FIXTURE_BLOCK_X_MM: tuple[float, float] = (-26.0, 125.0)
+FIXTURE_BLOCK_Y_MM: tuple[float, float] = (-115.0, 115.0)
+BORE_MOUTH_CHAMFER_MM: float = 8.0
+HEX_MOUTH_CHAMFER_MM: float = 4.0
+# Fewer cyan pixels than this: no fixture in view.
+FIXTURE_MIN_FACE_PX: int = 400
+# Opening (px) that cuts the thin tray rim off the block's top face.
+FIXTURE_OPEN_PX: int = 5
+# Edge points this close to the image border are where the fixture leaves the frame, not real edges.
+FIXTURE_BORDER_MARGIN_PX: int = 3
+FIXTURE_MAX_EDGE_POINTS: int = 1500
+FIXTURE_MAX_FACE_POINTS: int = 3000
+FIXTURE_MIN_EDGE_POINTS: int = 60
+# Robust loss scale and inlier threshold on the top plane (metres).
+FIXTURE_EDGE_SCALE_M: float = 0.001
+FIXTURE_INLIER_M: float = 0.003
+# Edge-inlier share that counts as full confidence (partly visible fixtures sit near 0.25).
+FIXTURE_FULL_CONFIDENCE_INLIERS: float = 0.25
+# Keep the edge refinement only if it loses < this much coarse score and moves < this far (m).
+FIXTURE_REFINE_TOLERANCE: float = 0.01
+FIXTURE_REFINE_MAX_MOVE_M: float = 0.006
+FIXTURE_MAX_EVALS: int = 200
+FIXTURE_YAW_GRID_DEG: int = 10
+# Region alignment: model grid step (mm), fewest model points in view, Nelder-Mead starts kept.
+FIXTURE_MODEL_GRID_MM: float = 4.0
+FIXTURE_MIN_MODEL_IN_VIEW: int = 200
+# Brute-force coarse grid: ±half (m) around the face centroid at step (m), then a fine step; model stride.
+FIXTURE_COARSE_HALF_M: float = 0.1
+FIXTURE_COARSE_STEP_M: float = 0.01
+FIXTURE_FINE_STEP_M: float = 0.002
+FIXTURE_COARSE_MODEL_STRIDE: int = 4
+# Weight of the bore-hole layout check against the region overlap in the coarse search.
+FIXTURE_BORE_WEIGHT: float = 1.0
+# Edge refinement gates (m): outline points this close to the coarse outline are kept, twice.
+FIXTURE_EDGE_GATES_M: tuple[float, ...] = (0.006, 0.003)
+# The block-top edge in the lit-face mask sits this far inside the true edge (2 mm edge chamfer + mask inset).
+FIXTURE_EDGE_INSET_MM: float = 2.0
+# At least this fraction of the visible seat centres must fall in holes of the face (resolves the 180° flip).
+FIXTURE_MIN_SEAT_SCORE: float = 0.5
 
 # Step-0 part detection (B13a). Grey PLA (0.60, 0.61, 0.62) ±4% under 0.85–1.15 light: unsaturated and bright.
 PART_SAT_MAX: int = 45
