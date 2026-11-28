@@ -224,3 +224,36 @@ def test_step0_latency_regression() -> None:
         detect_parts(wrist_img, wcam, left_bgr=left_img, right_bgr=right_img)
         times_ms.append((time.perf_counter() - t0) * 1000.0)
     assert float(np.median(times_ms)) < 100.0
+
+
+def test_gripper_mask_does_not_flood_dark_or_grey_table() -> None:
+    """Dark or desaturated tabletops must not let gripper_mask flood across the wrist frame."""
+    cam = _synthetic_wrist_camera()
+    # Dark desaturated tabletop (V=60, S=15) — previously flooded 81-96% of the frame.
+    img = np.full((cam.height, cam.width, 3), (60, 56, 54), dtype=np.uint8)
+    # Truly dark gripper linkage at the bottom edge.
+    img[270:, 200:440] = (18, 18, 18)
+    # Grey PLA nut in the upper-middle table.
+    p = np.array([0.55, -0.25, TABLE_Z_M + config.PART_ASSUMED_HEIGHT_M])
+    _draw_projected_part(img, cam, p, radius_m=0.018)
+
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    gmask = gripper_mask(hsv[..., 2], hsv[..., 1])
+    assert float(gmask.mean()) / 255.0 < 0.45
+
+    dets = detect_parts(img, cam, step=0)
+    assert len(dets) == 1
+    assert float(np.linalg.norm(np.array(dets[0].position[:2]) - p[:2])) * 1000.0 < 10.0
+
+def test_adaptive_brightness_recovers_dim_part() -> None:
+    """Dim scenes (table median V well below nominal) scale V/contrast thresholds proportionally."""
+    cam = _synthetic_wrist_camera()
+    # Dim brown wood table (V=58) with a dim grey PLA part (V=115, below fixed PART_PEAK_VAL_MIN=136).
+    img = np.full((cam.height, cam.width, 3), (32, 44, 58), dtype=np.uint8)
+    p = np.array([0.55, -0.25, TABLE_Z_M + config.PART_ASSUMED_HEIGHT_M])
+    uv = cam.project(p[None, :])[0]
+    cv2.circle(img, (int(round(uv[0])), int(round(uv[1]))), 14, (112, 114, 115), -1)
+
+    dets = detect_parts(img, cam, step=0)
+    assert len(dets) == 1
+    assert float(np.linalg.norm(np.array(dets[0].position[:2]) - p[:2])) * 1000.0 < 10.0
