@@ -273,15 +273,16 @@ def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.
     cool_shadow = ((sat <= _MAX_COOL_SATURATION) & (value >= _MIN_COOL_VALUE)
                    & (red_minus_blue <= _MAX_RED_MINUS_BLUE))
     best = fallback
-    previous = None
+    seen: list[np.ndarray] = []
     bright_area = 0
     bright_est = fallback
     masks = (bright, bright | cool_shadow,
              *(bright | ((sat <= s) & (value >= v)) for s, v in _SHADOW_THRESHOLDS))
     for idx, mask in enumerate(masks):
         foreground = _foreground(mask.astype(np.uint8), pixel)
-        if foreground is None or (previous is not None and np.array_equal(previous, foreground[0])):
+        if foreground is None or any(np.array_equal(prev, foreground[0]) for prev in seen):
             continue
+        seen.append(foreground[0])
         candidate = _fit(foreground, camera, prior, fallback)
         if idx == 0:
             bright_area = int(foreground[0].sum())
@@ -301,5 +302,4 @@ def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.
             best = candidate
         if best.confidence >= _STRONG_IOU:
             break
-        previous = foreground[0]
     return best
