@@ -53,7 +53,7 @@ RELOOK_AHEAD_PX = 70.0          # put the part this far above the image centre, 
 RELOOK_RADIUS_M = 0.15          # how far a pushed or dropped part may have moved
 BLOCK_LOOK_HEIGHT_M = 0.50      # camera height above the table when looking at the block's top face
 MAX_RELOOKS = 8                 # per episode, block looks included
-PART_LOOK, BLOCK_LOOK, VERIFY_LOOK = "part", "block", "verify"
+PART_LOOK, LAID_BOLT_LOOK, BLOCK_LOOK, VERIFY_LOOK = "part", "laid_bolt", "block", "verify"
 SLOW_CALL_S = 0.5
 
 Action = dict[str, Any]
@@ -80,8 +80,10 @@ class Episode:
     look_ready_step: int = 0
     look_deadline_step: int = 0
     return_q: Any = None                      # where the current look started (the arm goes back there)
+    return_from_bolt_look: bool = False
     lag_since: int = -1
     pick_key: tuple[int, int, int] | None = None
+    bolt_lay_key: tuple[int, int, int] | None = None
     verify_key: tuple[int, int] | None = None
     look_purpose: str = ""                    # what the look in progress is for (PART_LOOK, BLOCK_LOOK, VERIFY_LOOK)
     relook_track: str = ""
@@ -222,6 +224,7 @@ class ScenePolicy(Policy):
             if self._after_look(ep, obs) or self._queue_return(ep):
                 return self._pop_look(ep, step)
         elif (self._needs_verify(ep) and self._queue_block_look(ep, VERIFY_LOOK)) or \
+                self._queue_laid_bolt_look(ep) or \
                 (self._needs_relook(ep) and self._queue_relook(ep)):
             return self._pop_look(ep, step)
         if self._lagging(ep, obs, step):
@@ -323,20 +326,26 @@ class ScenePolicy(Policy):
                 best, best_cost = q, cost
         return best
 
-    def _queue_look(self, ep: Episode, goal_q: Any) -> bool:
+    def _queue_look(self, ep: Episode, goal_q: Any, *, bolt_relook: bool = False) -> bool:
         """Queue a joint-space move of the camera to `goal_q` (gripper target unchanged). False when the path
         would leave the table clearance, the safety box or the speed limits."""
         import numpy as np
 
-        from policy.controller.motion import joint_move, limit_flange_speed
+        from policy.controller.motion import PlanningError, joint_move, limit_flange_speed
         from policy.kinematics import CLEARANCE_MARGIN_M
         from policy.safety import FLANGE_SPEED_PLAN_MPS, SAFETY_BOX_MARGIN_M, joint_delta
 
         if goal_q is None:
             return False
         start = np.asarray(self.state.target, float)
-        path = limit_flange_speed(self.kin, start, joint_move(start, goal_q, LOOK_JOINT_STEP_RAD),
-                                  FLANGE_SPEED_PLAN_MPS)
+        speed = min(FLANGE_SPEED_PLAN_MPS, self.controller_params.bolt_motion_speed_mps) if bolt_relook else (
+            FLANGE_SPEED_PLAN_MPS)
+        path = limit_flange_speed(self.kin, start, joint_move(start, goal_q, LOOK_JOINT_STEP_RAD), speed)
+        if bolt_relook:
+            try:
+                ep.controller._check_bolt_path(ep.scene, [start, *path], self.state.gripper)
+            except PlanningError:
+                return False
         actions, previous = [], start
         for q in path:
             clearance, _ = self.kin.table_clearance(q)
@@ -355,7 +364,8 @@ class ScenePolicy(Policy):
         """After a look, go back to where the look started, so the controller plans from the pose it left (its
         IK picks the branch nearest the current target; from a look pose that can be a far, slow one)."""
         back, ep.return_q = ep.return_q, None
-        if back is None or not self._queue_look(ep, back):
+        bolt_relook, ep.return_from_bolt_look = ep.return_from_bolt_look, False
+        if back is None or not self._queue_look(ep, back, bolt_relook=bolt_relook):
             return False
         ep.return_q = None
         return True
@@ -435,6 +445,28 @@ class ScenePolicy(Policy):
         ep.relooks += 1
         return True
 
+    def _queue_laid_bolt_look(self, ep: Episode) -> bool:
+        """A lay-down's retry count changes before release, so it needs its own settled-look trigger."""
+        controller = ep.controller
+        if controller is None or ep.relooks >= MAX_RELOOKS:
+            return False
+        xy = controller.bolt_regrasp_xy
+        key = self._pick_key(controller)
+        if xy is None or key == ep.bolt_lay_key:
+            return False
+        ep.bolt_lay_key = key
+        ep.pick_key = key
+        _, part = self._current(ep)
+        if part is None:
+            return False
+        goal_q = self._look_joints(xy, RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
+        if not self._queue_look(ep, goal_q, bolt_relook=True):
+            return False
+        ep.return_from_bolt_look = True
+        ep.look_purpose, ep.relook_track = LAID_BOLT_LOOK, part.track_id
+        ep.relooks += 1
+        return True
+
     def _needs_verify(self, ep: Episode) -> bool:
         """True once per release of a washer over a bore: the controller is about to check where it lies."""
         from policy.controller.state_machine import Phase
@@ -476,6 +508,11 @@ class ScenePolicy(Policy):
         camera, image = self._camera(obs), self._rgb(obs, "images", "wrist")
         if camera is None or image is None:
             return False
+        if purpose == LAID_BOLT_LOOK:
+            xy = ep.controller.bolt_regrasp_xy
+            if xy is not None:
+                self._refresh_part(ep, track, image, camera, laid_xy=xy)
+            return False
         if purpose == PART_LOOK:
             if self._refresh_part(ep, track, image, camera):
                 return False
@@ -483,11 +520,21 @@ class ScenePolicy(Policy):
         self._refresh_on_block(ep, track, image, camera, verify=purpose == VERIFY_LOOK)
         return False
 
-    def _refresh_part(self, ep: Episode, track: str, image: Any, camera: Any) -> bool:
+    def _refresh_part(self, ep: Episode, track: str, image: Any, camera: Any,
+                      laid_xy: tuple[float, float] | None = None) -> bool:
         from policy.learned.scene_reader import refreshed
 
         reading = self.scene_reader.read(image, camera) if self.scene_reader is not None else None
-        update = None if reading is None else refreshed(ep.scene, track, reading.parts, RELOOK_RADIUS_M)
+        if reading is None:
+            update = None
+        elif laid_xy is None:
+            update = refreshed(ep.scene, track, reading.parts, RELOOK_RADIUS_M)
+        else:
+            from policy.learned.scene_geometry import MM
+
+            part = ep.scene.part(track)
+            radius = (part.kit.length + part.kit.across_flats) * MM / 2
+            update = refreshed(ep.scene, track, reading.parts, radius, centre=laid_xy, state="lying")
         if update is None:
             _log(f"{ep.episode_id}: relook did not find {track}; keeping the last estimate")
             return False
@@ -523,4 +570,3 @@ class ScenePolicy(Policy):
             return []
         return ep.controller.plan(ep.scene, ep.spec, tuple(float(v) for v in self.state.target),
                                   self.state.gripper, observed_gripper=observed_gripper)[:MAX_CHUNK]
-

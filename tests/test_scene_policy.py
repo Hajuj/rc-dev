@@ -144,6 +144,53 @@ def test_relook_only_when_the_same_pick_restarts(policy: ScenePolicy, monkeypatc
     assert not policy._needs_relook(ep)                                         # noqa: SLF001
 
 
+def test_laid_bolt_looks_at_set_down_site_before_regrasp(policy: ScenePolicy,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    from policy.common.types import Placement, StartState, TaskSpec
+    from policy.controller.motion import PlanningError
+    from policy.controller.state_machine import Controller, Phase
+    from policy.learned.scene_policy import Episode, LAID_BOLT_LOOK
+    from policy.learned.scene_reader import scene_estimate
+
+    fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
+    old = PartDetection("bolt_m24x70", "on_head", 0.9, (0.58, -0.25, TABLE_Z_M), 0.0, (300, 100))
+    laid = PartDetection("bolt_m24x70", "lying", 0.9, (0.60, 0.26, TABLE_Z_M), 0.5, (300, 100))
+    still_upright = PartDetection("bolt_m24x70", "on_head", 0.95, (0.60, 0.25, TABLE_Z_M), 0.0, (300, 100))
+    ctrl = Controller(policy.kin)
+    ep = Episode("bolt-look", controller=ctrl, scene=scene_estimate(fixture, [old]),
+                 spec=TaskSpec((Placement("part0", "bore_m24"),)))
+    ctrl.state.pre_move_part = ep.scene.part("part0")
+    ctrl.state.bolt_laid_xy = (0.60, 0.25)
+    ctrl.state.retries = 1
+    ep.pick_key = policy._pick_key(ctrl)
+    def fixture_obstructs(*args):
+        raise PlanningError("blocked fixture approach")
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(ctrl, "_check_bolt_path", fixture_obstructs)
+        assert not policy._queue_look(ep, policy.state.target, bolt_relook=True)
+        assert not ep.look_actions and ep.return_q is None
+
+    monkeypatch.setattr(policy, "_look_joints", lambda xy, *args, **kwargs: xy)
+    monkeypatch.setattr(policy, "_queue_look", lambda episode, q, *, bolt_relook: (
+        bolt_relook and q == ctrl.state.bolt_laid_xy))
+    monkeypatch.setattr(policy, "_camera", lambda obs: object())
+    monkeypatch.setattr(policy, "_rgb", lambda *args: object())
+    reader = _StubReader()
+    monkeypatch.setattr(reader, "read", lambda *args: ViewReading(fixture, 8, 0.001, (old, still_upright, laid)))
+    monkeypatch.setattr(policy, "scene_reader", reader)
+
+    ctrl.state.phase = Phase.LAY_RELEASE
+    assert not policy._queue_laid_bolt_look(ep)
+    ctrl.state.phase = Phase.PREGRASP
+    assert policy._queue_laid_bolt_look(ep) and ep.look_purpose == LAID_BOLT_LOOK
+    assert not policy._after_look(ep, {})
+    updated = ep.scene.part("part0")
+    assert updated.position[:2] == laid.position[:2] and updated.start_state == StartState.LYING
+    assert not policy._queue_laid_bolt_look(ep)
+    assert not policy._needs_relook(ep)
+
+
 def test_washer_over_bore_gets_a_block_look(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
     """After the release over a bore the policy looks at the block once, and what it sees there becomes the
     washer's pose with a newer scene step (the controller's cue to compare it with the bore)."""
