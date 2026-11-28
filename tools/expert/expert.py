@@ -12,8 +12,8 @@ import importlib
 import json
 import math
 import time
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, Callable
 
 import numpy as np
 
@@ -71,15 +71,20 @@ class EpisodeResult:
     quality: float | None
     notes: list[str]
     seconds: float
+    quality_limit: str | None = None
+    clamps: dict[str, int] = field(default_factory=dict)
 
 
-def run_episode(task_id: str, seed: int, controller: Controller, max_steps: int = 1200) -> EpisodeResult:
+def run_episode(
+    task_id: str, seed: int, controller: Controller, max_steps: int = 1200,
+    *, env_factory: Callable[[str], Any] | None = None,
+) -> EpisodeResult:
     """One episode: the controller drives the engine through EpisodeState, exactly as the policy would."""
     from policy.safety import validate_action
 
     # Dev-only engine (pack/engine on PYTHONPATH), never in the judged image: import by name.
     JointDelta = importlib.import_module("rc_engine.schema").JointDelta
-    make_env = importlib.import_module("rc_engine.tasks").make_env
+    make_env = env_factory or importlib.import_module("rc_engine.tasks").make_env
 
     env = make_env(task_id)
     env.render = False
@@ -88,6 +93,7 @@ def run_episode(task_id: str, seed: int, controller: Controller, max_steps: int 
     state = EpisodeState(controller.kin)
     spec = task_spec_from_engine(env.task)
     started, step, result = time.perf_counter(), 0, None
+    clamps: dict[str, int] = {}
     while step < max_steps:
         state.begin_step("expert", step)
         actions = controller.plan(scene_from_engine(env, step), spec, tuple(state.target), state.gripper,
@@ -96,6 +102,8 @@ def run_episode(task_id: str, seed: int, controller: Controller, max_steps: int 
         sent = state.commit("expert", step, action)
         for values, gripper in validate_action(sent):
             result = env.step(JointDelta(tuple(values), gripper))
+            for name, hits in (result.limits or {}).get("speed_scaled", {}).items():
+                clamps[name] = clamps.get(name, 0) + hits
             obs, step = result.obs, step + 1
             if result.done or step >= max_steps:
                 break
@@ -104,7 +112,8 @@ def run_episode(task_id: str, seed: int, controller: Controller, max_steps: int 
     success = bool(result is not None and result.success)
     quality = None if result is None else result.quality
     return EpisodeResult(seed, success, step, quality, list(controller.state.notes),
-                         round(time.perf_counter() - started, 2))
+                         round(time.perf_counter() - started, 2),
+                         result.quality_limit if success else None, clamps)
 
 
 def _seeds(text: str) -> list[int]:

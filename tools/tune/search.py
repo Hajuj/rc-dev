@@ -1,0 +1,119 @@
+"""Shared search driver; local and Modal workers evaluate identical job batches."""
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterable
+from dataclasses import asdict, dataclass
+from itertools import groupby
+from pathlib import Path
+from time import perf_counter
+
+from policy.config import DEFAULT_PARAMS, ControllerParams, dump_params
+from tools.eval.packs import TASKS_EXTRA
+from tools.tune.cem import CEM, Metrics, Outcome, Scenario, scenario_split, summarize
+from tools.tune.rollout import BATCH_SIZE, PROFILE, Batch, Job, venue_revision
+
+WorkerMap = Callable[[list[Job]], Iterable[Batch]]
+
+
+@dataclass(frozen=True)
+class SearchSpec:
+    tasks: str = "all"
+    train_start: int = 0
+    train_count: int = 2
+    held_out_start: int = 10000
+    held_out_count: int = 3
+    iterations: int = 2
+    population: int = 4
+    elite: int = 2
+    optimizer_seed: int = 32
+
+    def splits(self) -> tuple[tuple[Scenario, ...], tuple[Scenario, ...]]:
+        available = {path.stem for path in TASKS_EXTRA.glob("*.json")}
+        tasks = tuple(sorted(available)) if self.tasks == "all" else tuple(self.tasks.split(","))
+        if unknown := set(tasks) - available:
+            raise ValueError(f"not in tasks_extra: {', '.join(sorted(unknown))}")
+        if self.iterations < 1:
+            raise ValueError("iterations must be positive")
+        return scenario_split(tasks, range(self.train_start, self.train_start + self.train_count),
+                              range(self.held_out_start, self.held_out_start + self.held_out_count))
+
+
+def jobs_for(params: ControllerParams, cases: tuple[Scenario, ...]) -> list[Job]:
+    jobs = []
+    for _, cases_for_task in groupby(cases, key=lambda case: case.task):
+        block = tuple(cases_for_task)
+        jobs.extend(Job(params, block[i:i + BATCH_SIZE]) for i in range(0, len(block), BATCH_SIZE))
+    return jobs
+
+
+def _score(
+    candidates: list[ControllerParams], cases: tuple[Scenario, ...], dispatch: WorkerMap,
+) -> tuple[list[Metrics], list[list[dict]], float]:
+    jobs = [job for params in candidates for job in jobs_for(params, cases)]
+    rows: list[dict] = []
+    outcomes = []
+    worker_seconds = 0.0
+    for job, result in zip(jobs, dispatch(jobs), strict=True):
+        for case, row in zip(job.scenarios, result.rows, strict=True):
+            if case.seed != row.seed:
+                raise ValueError(f"worker returned seed {row.seed}, expected {case.seed}")
+            rows.append({"task": case.task, **asdict(row)})
+            outcomes.append(Outcome(row.success, row.quality, row.steps))
+        worker_seconds += result.seconds
+    size = len(cases)
+    return ([summarize(outcomes[i:i + size]) for i in range(0, len(rows), size)],
+            [rows[i:i + size] for i in range(0, len(rows), size)], worker_seconds)
+
+
+def tune(
+    spec: SearchSpec, dispatch: WorkerMap, out: Path, *, backend: str, app_id: str | None = None,
+) -> dict:
+    revision = venue_revision()
+    train, held_out = spec.splits()
+    search = CEM(spec.optimizer_seed, spec.population, spec.elite)
+    out.mkdir(parents=True)
+    start = perf_counter()
+    [baseline], _, worker_seconds = _score([DEFAULT_PARAMS], train, dispatch)
+    history = []
+    best_params, best_train = None, None
+    for i in range(spec.iterations):
+        samples = search.sample()
+        candidates = [search.decode(sample) for sample in samples]
+        scores, _, seconds = _score(candidates, train, dispatch)
+        worker_seconds += seconds
+        search.update(samples, scores)
+        winner = max(range(len(scores)), key=lambda j: scores[j].rank)
+        if best_train is None or scores[winner].rank > best_train.rank:
+            best_params, best_train = candidates[winner], scores[winner]
+        history.append({"iteration": i + 1, "scores": [
+            {"params": asdict(p), **asdict(s)} for p, s in zip(candidates, scores, strict=True)
+        ]})
+        print(f"iteration {i + 1}/{spec.iterations}: {scores[winner]}", flush=True)
+
+    assert best_params is not None and best_train is not None
+    [default_val, tuned_val], [default_rows, tuned_rows], seconds = _score(
+        [DEFAULT_PARAMS, best_params], held_out, dispatch,
+    )
+    worker_seconds += seconds
+    elapsed = perf_counter() - start
+    episode_count = len(train) * (1 + spec.iterations * spec.population) + 2 * len(held_out)
+    improved = best_train.rank > baseline.rank and tuned_val.rank > default_val.rank
+    report = {
+        "spec": asdict(spec), "profile": PROFILE, "pack_revision": revision,
+        "backend": backend, "modal_app_id": app_id,
+        "episodes": episode_count, "elapsed_seconds": elapsed, "worker_seconds": worker_seconds,
+        "episodes_per_second": episode_count / elapsed,
+        "train_defaults": asdict(baseline), "train_best": asdict(best_train), "train_history": history,
+        "held_out_defaults": asdict(default_val), "held_out_tuned": asdict(tuned_val),
+        "held_out_default_episodes": default_rows, "held_out_tuned_episodes": tuned_rows,
+        "candidate_params": asdict(best_params), "exported_config": improved,
+    }
+    if improved:
+        (out / "config.json").write_text(dump_params(best_params) + "\n", encoding="utf-8")
+    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({key: report[key] for key in (
+        "episodes", "elapsed_seconds", "worker_seconds", "episodes_per_second",
+        "train_defaults", "train_best", "held_out_defaults", "held_out_tuned", "exported_config",
+    )}, indent=2), flush=True)
+    return report
