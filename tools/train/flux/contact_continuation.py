@@ -38,16 +38,17 @@ def run(args) -> None:
     if step <= 700:
         raise ValueError("the initial continuation did not advance past step 700")
     next_eval = monotonic() + args.first_eval_in
+    best = getattr(args, "initial_best", None) or (float("inf"), step)
     run_flags = ("--run-id", args.run_id)
     args.logs.mkdir(parents=True, exist_ok=True)
 
     def job(name, entry, gpus, reserve, *flags, **kwargs):
         return run_job(name, entry, gpus, reserve, args.logs, *flags, **kwargs)
 
-    def eval_rollout(step: int) -> None:
-        paired = job(f"b28-contact-rollout-{step}", "main", 1, ROLLOUT_RESERVE_USD,
+    def eval_rollout(step: int, boundary: int) -> None:
+        paired = job(f"b28-contact-rollout-{step}-at-{boundary}", "main", 1, ROLLOUT_RESERVE_USD,
                      *run_flags, "--step", str(step), "--seeds", "0,1", "--denoising-steps", "2",
-                     "--artifact", str(args.logs / f"step-{step}-trajectories.json.gz"),
+                     "--artifact", str(args.logs / f"step-{step}-at-{boundary}-trajectories.json.gz"),
                      module="tools.train.flux.modal_rollout")
         print(json.dumps({"step": step, "variants": paired["variants"]}), flush=True)
 
@@ -68,20 +69,29 @@ def run(args) -> None:
             booked = booking
             booking = reserve_cost(booked, posted, TRAIN_RESERVE_USD, args.budget)
             train = None
-            if booking is not None:
+            cache_id = args.cache_id
+            ready = getattr(args, "cache_ready", None)
+            if ready is not None and ready.is_file():
+                filtered = terminal_result(ready.read_text())
+                if filtered["normalization_unchanged"] is not True or not filtered["excluded"]:
+                    raise ValueError("force-filtered cache was not validated")
+                cache_id = filtered["cache_id"]
+            if booking is not None and reserve_cost(booking, posted, EVALUATION_RESERVE_USD, args.budget) is not None:
                 booked = booking
                 train = pool.submit(job, f"b28-contact-train-{step}", "launch", 2, TRAIN_RESERVE_USD,
-                                    *train_args(step, args.manifest, args.run_id, args.cache_id))
+                                    *train_args(step, args.manifest, args.run_id, cache_id))
             print(f"Step {step}: phase posted=${posted:.2f}, reserved=${booked:.2f}, "
-                  f"train={train is not None}, paired rollout={rollout}", flush=True)
+                  f"train={train is not None}, cache={cache_id}, paired rollout={rollout}", flush=True)
             published = job(f"b28-contact-publish-{step}", "publish", 0, 0.10, *run_flags, "--step", str(step))
             heldout = job(f"b28-contact-holdout-{step}", "holdout_main", 1, EVALUATION_RESERVE_USD - 0.10,
                           *run_flags, "--cache-id", args.holdout_cache, "--steps", str(step))
-            print(json.dumps({"step": step, "revision": published["revision"],
-                              "holdout_mean": heldout["scores"][0]["mean_loss"]}), flush=True)
+            score = heldout["scores"][0]["mean_loss"]
+            best = min(best, (score, step))
+            print(json.dumps({"step": step, "revision": published["revision"], "holdout_mean": score,
+                              "best_step": best[1], "best_holdout_mean": best[0]}), flush=True)
             if rollout:
                 next_eval = monotonic() + EVAL_SECONDS
-                active_rollout = pool.submit(eval_rollout, step)
+                active_rollout = pool.submit(eval_rollout, best[1], step)
             if train is None:
                 if active_rollout is not None:
                     active_rollout.result()
@@ -105,9 +115,16 @@ def main() -> None:
     parser.add_argument("--initial-reserve", type=float, required=True)
     parser.add_argument("--budget", type=float, default=60.)
     parser.add_argument("--first-eval-in", type=float, default=EVAL_SECONDS)
+    parser.add_argument("--initial-best-step", type=int)
+    parser.add_argument("--initial-best-loss", type=float)
+    parser.add_argument("--cache-ready", type=Path)
     args = parser.parse_args()
     if not (0 <= args.baseline and 0 < args.initial_reserve < args.budget <= 60 and args.first_eval_in >= 0):
         parser.error("invalid phase reserve, budget, baseline or eval schedule")
+    if (args.initial_best_step is None) != (args.initial_best_loss is None):
+        parser.error("provide both initial best step and loss")
+    args.initial_best = ((args.initial_best_loss, args.initial_best_step)
+                         if args.initial_best_step is not None else None)
     run(args)
 
 

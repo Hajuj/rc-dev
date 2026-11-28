@@ -364,6 +364,33 @@ def tuple_action(values, gripper):
     return values, gripper
 
 
+def test_force_filtered_cache_keeps_partition_order_and_normalization(tmp_path):
+    from tools.train.flux.b23_force_audit import filtered_cache
+
+    files = [f"episodes/bolt__public__{seed}.npz" for seed in range(1001, 1005)]
+    source = dict(manifest={"b23_revision": "rev"}, windows=5, b23_files=files,
+                  b23_seeds=list(range(1001, 1005)), stats={"state_normalization": "unchanged"},
+                  window_groups=[[{"cache_id": "p0", "windows": 2}, {"cache_id": "p1", "windows": 2}],
+                                 [{"cache_id": "organiser", "windows": 1}]])
+    holdout = dict(manifest={"b23_revision": "rev"}, b23_files=[], b23_seeds=[1000])
+    audit = dict(revision="rev", records=[
+        dict(file=files[3], status="state_mismatch"),
+        dict(file=files[1], status="protective_stop", peak_force_n=150.),
+        dict(file=files[0], status="replayed", peak_force_n=80.),
+        dict(file=files[2], status="replayed", peak_force_n=115.),
+    ])
+    info = filtered_cache("previous", source, holdout, audit)
+    assert info["stats"] == source["stats"]
+    assert info["parent_cache_id"] == "previous"
+    assert info["b23_seeds"] == [1001, 1003, 1004]
+    assert [[str(p.relative_to(tmp_path)) for p in group]
+            for group in modal_lora.cache_windows_by_source(tmp_path, "filtered", info, 2)] == [
+        ["p0/00000.safetensors", "p1/00000.safetensors", "p1/00001.safetensors"], ["organiser/00000.safetensors"],
+    ]
+    with pytest.raises(ValueError, match="complete unfiltered"):
+        filtered_cache("previous", source, holdout, {**audit, "records": audit["records"][:-1]})
+
+
 def test_contact_continuation_stops_at_phase_budget_after_publishing(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

@@ -536,11 +536,16 @@ def warm_start_metadata(path: Path, stats: dict[str, Any], manifest: dict[str, A
 
 
 def cache_windows_by_source(root: Path, cache_id: str, info: dict[str, Any], sources: int) -> list[list[Path]]:
-    def paths(part_id, count):
-        return [root / part_id / f"{shard:05}.safetensors" for shard in range(count)]
+    def paths(part_id, count, excluded_shards=()):
+        excluded = set(excluded_shards)
+        if (len(excluded) != len(excluded_shards)
+                or any(type(shard) is not int or not 0 <= shard < count for shard in excluded)):
+            raise ValueError("cache partition has invalid excluded shard indices")
+        return [root / part_id / f"{shard:05}.safetensors" for shard in range(count) if shard not in excluded]
 
     if "window_groups" in info:
-        groups = [[path for part in group for path in paths(part["cache_id"], part["windows"])]
+        groups = [[path for part in group
+                   for path in paths(part["cache_id"], part["windows"], part.get("excluded_shards", ()))]
                   for group in info["window_groups"]]
     else:
         groups = [[] for _ in range(sources)]
@@ -602,7 +607,11 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
     rng = np.random.default_rng(seed if rank == 0 else np.random.SeedSequence([seed, rank]))
     torch.manual_seed(seed + rank)
     if resume:
-        if restore_trainer(policy, optimizer, rng, run / f"step-{resume:04d}", spec, rank) != resume:
+        restore_spec = spec
+        if (saved["cache_id"] != cache_id and info.get("parent_cache_id") == saved["cache_id"]
+                and checkpoint_normalization(saved) == info["stats"]):
+            restore_spec = {**spec, "cache_id": saved["cache_id"]}
+        if restore_trainer(policy, optimizer, rng, run / f"step-{resume:04d}", restore_spec, rank) != resume:
             raise ValueError("checkpoint metadata step does not match resume step")
     torch.cuda.reset_peak_memory_stats()
     started = perf_counter()
