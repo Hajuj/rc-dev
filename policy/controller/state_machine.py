@@ -838,23 +838,26 @@ class Controller:
 
     def _lay_spots(self, scene: SceneEstimate, part: PartEstimate) -> list[np.ndarray]:
         """Where a standing bolt may be laid down, first choice first: beside the fixture on the bolt's own side,
-        then round the fixture to either side of that. With a long bolt and the fixture turned, the first spot
+        then round the fixture to either side of that, nearest the robot first. With a long bolt and the fixture turned, the first spot
         can leave no heading that clears the fixture, the table and the safety box at once. Spots on another
         part are left out."""
         p = self.params
         fixture_xy = np.asarray(scene.fixture.position[:2])
         relative = np.asarray(part.position[:2]) - fixture_xy
         outward = relative / max(np.linalg.norm(relative), p.bolt_lay_drop_m)
-        spots = [fixture_xy + outward * p.bolt_lay_clearance_m]
+        first = fixture_xy + outward * p.bolt_lay_clearance_m
         bearing = np.arctan2(outward[1], outward[0])
         others = [np.asarray(o.position[:2]) for o in scene.parts if o.track_id != part.track_id]
+        more = []
         for turn in range(1, p.bolt_lay_spot_turns + 1):
             for side in (1.0, -1.0):
                 angle = bearing + side * turn * p.bolt_lay_spot_step_rad
                 xy = fixture_xy + p.bolt_lay_clearance_m * np.array([np.cos(angle), np.sin(angle)])
                 if all(np.linalg.norm(xy - other) >= p.bolt_lay_part_gap_m for other in others):
-                    spots.append(xy)
-        return spots
+                    more.append(xy)
+        # The other spots nearest the robot first: the bolt has to be picked up again where it comes to rest,
+        # and far out that pick runs into the safety box (ho_bolt_m16_far_spawn).
+        return [first, *sorted(more, key=lambda xy: float(np.linalg.norm(xy)))]
 
     def _in_hand_offset(self, part: PartEstimate | None, target: np.ndarray) -> tuple[np.ndarray, float | None]:
         """Where the held part sits relative to the TCP now: xy offset in the TCP's heading frame, and for a nut
