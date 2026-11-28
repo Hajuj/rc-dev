@@ -7,6 +7,7 @@ import pytest
 from policy.common.config import TABLE_Z_M
 from policy.common.kit import FIXTURE_TOP_Z, KIT, SEATS, SeatKind
 from policy.common.types import FixtureEstimate, PartEstimate, StartState
+from policy.perception import config
 from policy.perception.camera import Camera, rotation_z
 from policy.perception.refine import refine_part, refine_seat
 
@@ -16,8 +17,7 @@ def _fill(image, camera, xy, z, offsets, colour):
     cv2.fillConvexPoly(image, np.rint((points - 0.5) * 16).astype(np.int32), colour, shift=4)
 
 
-@pytest.mark.parametrize("seat_id", SEATS)
-def test_seat_refinement_recovers_centre_with_perturbed_fixture_prior(seat_id):
+def _seat_view(seat_id):
     seat = SEATS[seat_id]
     yaw = np.deg2rad(-33)
     origin = np.array([0.58, -0.07])
@@ -38,13 +38,48 @@ def test_seat_refinement_recovers_centre_with_perturbed_fixture_prior(seat_id):
     _fill(image, camera, centre, top, vertices * (apothem + chamfer), (217, 186, 70))
     _fill(image, camera, centre, top - chamfer, vertices * apothem, (115, 97, 38))
     _fill(image, camera, centre, top - seat.depth * 0.001, vertices * apothem, (190, 160, 60))
+    return image, camera, centre, top, origin, yaw
+
+
+@pytest.mark.parametrize("seat_id", SEATS)
+def test_seat_refinement_recovers_centre_with_perturbed_fixture_prior(seat_id):
+    image, camera, centre, top, origin, yaw = _seat_view(seat_id)
     prior = FixtureEstimate((origin[0] + 0.005, origin[1] - 0.005, TABLE_Z_M), yaw + np.deg2rad(3))
 
     refined = refine_seat(image, camera, seat_id, prior)
 
     assert refined is not None
-    assert refined[2] == pytest.approx(top)
-    assert np.linalg.norm(refined[:2] - centre) < 0.001
+    assert refined.position[2] == pytest.approx(top)
+    assert np.linalg.norm(refined.position[:2] - centre) < 0.001
+    assert 0.0 < refined.confidence <= 1.0
+    if SEATS[seat_id].kind == SeatKind.HEX_POCKET:
+        assert refined.yaw == pytest.approx(yaw, abs=np.deg2rad(2))
+    else:
+        assert refined.yaw is None
+
+
+def test_seat_refinement_rejects_coarse_peak_near_grid_boundary():
+    seat_id = "hex_m36"
+    image, camera, _, _, origin, yaw = _seat_view(seat_id)
+    edge = config.REFINE_SEAT_SEARCH_M - config.REFINE_SEAT_COARSE_STEP_M
+    outside = FixtureEstimate((origin[0] - edge, origin[1], TABLE_Z_M), yaw)
+    inside = FixtureEstimate((origin[0] - edge + 0.002, origin[1], TABLE_Z_M), yaw)
+
+    assert refine_seat(image, camera, seat_id, inside) is not None
+    assert refine_seat(image, camera, seat_id, outside) is None
+
+
+def test_seat_refinement_rejects_unprominent_peak(monkeypatch):
+    seat_id = "bore_m24"
+    _, camera, _, _, origin, yaw = _seat_view(seat_id)
+    prior = FixtureEstimate((*origin, TABLE_Z_M), yaw)
+    # Texture alone can satisfy the edge support check without a distinct rim.
+    noise = np.random.default_rng(17).normal(200, 8, (camera.height, camera.width))
+    image = np.repeat(noise.astype(np.uint8)[..., None], 3, axis=2)
+
+    assert refine_seat(image, camera, seat_id, prior) is None
+    monkeypatch.setattr(config, "REFINE_SEAT_MIN_PEAK_SHARPNESS", 0.0)
+    assert refine_seat(image, camera, seat_id, prior) is not None
 
 
 def test_seat_refinement_rejects_view_without_a_rim():

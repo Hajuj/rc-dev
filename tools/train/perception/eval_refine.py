@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 from policy.common.config import TABLE_Z_M
-from policy.common.kit import FIXTURE_TOP_Z, KIT, SEATS
+from policy.common.kit import FIXTURE_TOP_Z, KIT, SEATS, SeatKind
 from policy.common.types import FixtureEstimate, PartEstimate, StartState
 from policy.controller.motion import joint_move
 from policy.episode import TargetTracker
@@ -170,8 +170,13 @@ def _episode(env, kin: Kinematics, task: str, seed: int, profile: str, room: str
             row["protective_stop"] = stop
         if q is not None:
             camera, jpeg, captured = _capture(env, kin, q, schema)
-            truth = (_seat_xy(_fixture(captured, base_z), name) if kind == "seat"
-                     else body_pose(captured, name, base_z)[0][:2])
+            if kind == "seat":
+                fixture = _fixture(captured, base_z)
+                truth = _seat_xy(fixture, name)
+                if SEATS[name].kind == SeatKind.HEX_POCKET:
+                    row["hex_yaw_rad"] = fixture.yaw
+            else:
+                truth = body_pose(captured, name, base_z)[0][:2]
             row.update(xy=truth.tolist(), camera_position=camera.position.tolist(),
                        camera_rotation=camera.rotation.tolist(), fovy=float(env.model.camera("wrist").fovy[0]))
             if save:
@@ -194,12 +199,18 @@ def evaluate_row(row: dict, jpeg: bytes | None) -> dict:
     start = perf_counter()
     if row["kind"] == "seat":
         result = refine_seat(image, cam, row["name"], FixtureEstimate(**prior))
-        xy = None if result is None else result[:2]
     else:
         result = refine_part(image, cam, PartEstimate(**prior))
-        xy = None if result is None else result.position[:2]
     latency = (perf_counter() - start) * 1000
+    xy = None if result is None else result.position[:2]
     error = None if xy is None else 1000 * float(np.linalg.norm(np.asarray(xy) - row["xy"]))
+    if row["kind"] == "seat" and result is not None:
+        row = {**row, "confidence": result.confidence}
+        if result.yaw is not None:
+            row["refined_yaw_rad"] = result.yaw
+            if "hex_yaw_rad" in row:
+                yaw_delta = np.rad2deg(result.yaw - row["hex_yaw_rad"])
+                row["yaw_error_deg"] = float(abs((yaw_delta + 30.0) % 60.0 - 30.0))
     return {**row, "latency_ms": latency, "error_mm": error}
 
 

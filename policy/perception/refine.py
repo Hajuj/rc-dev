@@ -1,7 +1,7 @@
 """Metric wrist-camera refinement for the last look before an insert or a grasp."""
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -12,6 +12,15 @@ from policy.common.types import FixtureEstimate, PartEstimate, Vec3
 from . import config
 from .camera import Camera, rotation_z
 from .parts_classify import classify_part
+
+
+@dataclass(frozen=True)
+class SeatRefinement:
+    """Top opening in base-frame metres, hex yaw in radians modulo 60°, and confidence in [0, 1]."""
+
+    position: Vec3
+    yaw: float | None
+    confidence: float
 
 
 def _valid_image(bgr: np.ndarray, camera: Camera) -> bool:
@@ -76,10 +85,11 @@ _RIMS = {seat_id: _rim(seat) for seat_id, seat in SEATS.items()}
 
 
 def _seek(image: np.ndarray, border: float, translations: np.ndarray, yaws: np.ndarray,
-          planes: tuple, normals: np.ndarray) -> tuple[np.ndarray, float, float]:
+          planes: tuple, normals: np.ndarray) -> tuple[np.ndarray, float, float, float]:
     best = -np.inf
     centre, yaw, support = translations[0], yaws[0], 0.0
-    for candidate in yaws:
+    grid = np.empty((len(yaws), len(translations)), dtype=np.float32)
+    for i, candidate in enumerate(yaws):
         rot = rotation_z(candidate)[:2, :2]
         directions = normals @ rot.T
         scores, supports = 0.0, 0.0
@@ -87,18 +97,21 @@ def _seek(image: np.ndarray, border: float, translations: np.ndarray, yaws: np.n
             score, support_mask = _rim_scores(image, border, translations * parallax + shift, rim @ rot.T, directions)
             scores += weight * score
             supports += weight * support_mask
+        grid[i] = scores
         index = int(np.argmax(scores))
         if scores[index] > best:
             centre, yaw, support = translations[index], candidate, supports[index]
             best = scores[index]
-    return centre, float(yaw), float(support)
+    return centre, float(yaw), float(support), float(best - np.median(grid))
 
 
-def refine_seat(bgr: np.ndarray, camera: Camera, seat_id: str, fixture_prior: FixtureEstimate) -> Vec3 | None:
-    """Return the visible opening's centre at fixture-top Z in base-frame metres, or None on low support.
+def refine_seat(bgr: np.ndarray, camera: Camera, seat_id: str,
+                fixture_prior: FixtureEstimate) -> SeatRefinement | None:
+    """Fit the seat opening and its hex orientation, returning None for an unreliable fit.
 
     The caller aims the calibrated wrist down at the prior seat position and supplies current FK.
     The fit aligns the top rim and the more strongly shaded pocket floor in their own planes.
+    Confidence is the coarse peak's contrast above the grid median, divided by the contrast cap.
     """
     seat = SEATS.get(seat_id)
     if (seat is None or not _valid_image(bgr, camera)
@@ -118,17 +131,28 @@ def refine_seat(bgr: np.ndarray, camera: Camera, seat_id: str, fixture_prior: Fi
         return None
     parallax = height / (height + seat.depth * 0.001)
     floor_rim = rim * (1 - chamfer / (seat.size * 0.0005 + chamfer))
-    planes = ((floor_rim * parallax, parallax, (1 - parallax) * (camera.position[:2] - prior[:2]), 0.8),
-              (rim, 1.0, np.zeros(2), 0.2))
+    floor_weight, rim_weight = config.REFINE_SEAT_PLANE_WEIGHTS
+    planes = ((floor_rim * parallax, parallax, (1 - parallax) * (camera.position[:2] - prior[:2]), floor_weight),
+              (rim, 1.0, np.zeros(2), rim_weight))
     hex_pocket = seat.kind == SeatKind.HEX_POCKET
-    yaw_offsets = np.linspace(-config.REFINE_SEAT_YAW_SEARCH_DEG, config.REFINE_SEAT_YAW_SEARCH_DEG, 5)
-    yaws = fixture_prior.yaw + np.deg2rad(yaw_offsets if hex_pocket else np.zeros(1))
-    coarse, yaw, _ = _seek(image, border, _COARSE, yaws, planes, normals)
-    fine_yaws = yaw + np.deg2rad(np.linspace(-1.5, 1.5, 7) if hex_pocket else np.zeros(1))
-    fine, _, support = _seek(image, border, coarse + _FINE, fine_yaws, planes, normals)
+    coarse_range = config.REFINE_SEAT_YAW_SEARCH_DEG
+    coarse_yaws = np.linspace(-coarse_range, coarse_range, config.REFINE_SEAT_COARSE_YAW_SAMPLES)
+    yaws = fixture_prior.yaw + np.deg2rad(coarse_yaws if hex_pocket else np.zeros(1))
+    coarse, yaw, _, sharpness = _seek(image, border, _COARSE, yaws, planes, normals)
+    edge = config.REFINE_SEAT_SEARCH_M - config.REFINE_SEAT_COARSE_STEP_M
+    if np.max(np.abs(coarse)) >= edge or sharpness < config.REFINE_SEAT_MIN_PEAK_SHARPNESS:
+        return None
+    fine_range = config.REFINE_SEAT_FINE_YAW_SEARCH_DEG
+    fine_offsets = np.linspace(-fine_range, fine_range, config.REFINE_SEAT_FINE_YAW_SAMPLES)
+    fine_yaws = yaw + np.deg2rad(fine_offsets if hex_pocket else np.zeros(1))
+    fine, yaw, support, _ = _seek(image, border, coarse + _FINE, fine_yaws, planes, normals)
     if support < config.REFINE_SEAT_EDGE_MIN_SUPPORT:
         return None
-    return float(prior[0] + fine[0]), float(prior[1] + fine[1]), float(prior[2])
+    return SeatRefinement(
+        (float(prior[0] + fine[0]), float(prior[1] + fine[1]), float(prior[2])),
+        yaw if hex_pocket else None,
+        float(np.clip(sharpness / config.REFINE_SEAT_EDGE_CONTRAST_CAP, 0.0, 1.0)),
+    )
 
 
 def refine_part(bgr: np.ndarray, camera: Camera, part_prior: PartEstimate) -> PartEstimate | None:
