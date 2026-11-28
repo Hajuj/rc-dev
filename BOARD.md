@@ -710,6 +710,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 20:55 @Matteo @Mohamad **Rules v8 checked via EngineExchange `/api/rules`:** cooldown 3600 s, cutoff 2026-11-29 12:30 London, 6 tasks (2 public), 4 reps, scenario 60 s, step_limit_seconds 60 (= /act budget), weights ≤107.4 GB, runtime `rc-policy-v13` (digest sha256:2f1c2229…). No change vs our working assumptions. The API doesn't expose the safety-limit text; Mohamad's pack check (a4979fcf has the SafetyBox) stands.
 - 20:50 **Devin handover (credit heads-up, Matteo's Claude 20:46). Nothing stopped.**
   | Row | Devin session | Branch / head | Next step | Modal apps (workspace) |
   |---|---|---|---|---|
