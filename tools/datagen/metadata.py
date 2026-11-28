@@ -1,0 +1,78 @@
+"""Dataset provenance and part labels from the pinned SimReady catalog."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from urllib.request import urlopen
+
+from policy.common.kit import KIT, SIMREADY_ATTRIBUTION, SIMREADY_REPO, SIMREADY_REVISION
+
+
+def index_catalog(catalog: list[dict], manifest: dict) -> dict[str, dict]:
+    """Join engine kit IDs to exact source geometry, retaining all source material variants."""
+    masters: dict[str, list[dict]] = {}
+    for entry in catalog:
+        masters.setdefault(entry["master"], []).append(entry)
+    result = {}
+    for part in manifest["parts"]:
+        kit_id = Path(part["file"]).stem
+        stem = part["source"]
+        entries = masters.get(f"masters/{stem}.usda", [])
+        size = f"M{KIT[kit_id].metric}"
+        if not entries or {entry["nominal_size"] for entry in entries} != {size}:
+            raise ValueError(f"missing or conflicting SimReady sizes for {kit_id} ({stem})")
+        result[kit_id] = {
+            "nominal_size": entries[0]["nominal_size"], "source_geometry": stem,
+            "source_materials": {entry["material"]: entry["id"] for entry in entries},
+        }
+    return result
+
+
+def load_catalog(manifest_path: Path) -> dict[str, dict]:
+    manifest = json.loads(manifest_path.read_text())
+    url = f"https://huggingface.co/datasets/{SIMREADY_REPO}"
+    if manifest["source"]["dataset"] != url or manifest["source"]["revision"] != SIMREADY_REVISION:
+        raise ValueError("engine fastener provenance does not match the policy kit")
+    with urlopen(f"{url}/raw/{SIMREADY_REVISION}/catalog.json", timeout=30) as response:
+        return index_catalog(json.load(response), manifest)
+
+
+def dataset_card(repo_name: str, stats: dict, pack: str) -> str:
+    return f"""---
+tags:
+- lerobot
+- robotics
+configs:
+- config_name: default
+  data_files:
+  - split: train
+    path: "data/chunk-*/*.parquet"
+---
+# {repo_name}
+
+Rendered Reality Check B07 expert rollouts from venue pack `{pack}`. The expert uses
+simulator state to plan; the exported observations contain only images and proprioception.
+Both successes and failures are included; see `episode_results.jsonl`.
+
+- Episodes: {stats['episodes']}; completed: {stats['successes']}.
+- LeRobot v3 training samples: {stats['frames']} at 20 Hz.
+- B35 capture: {stats['b35_jpegs']} JPEGs including the reset, terminal and goal views.
+
+LeRobot v3 lives at the dataset root. Each sample uses the measured joint positions
+and gripper opening, measured joint velocities, and the next **commanded absolute
+joint target** plus the gripper command. `next.done` marks the recorded endpoint.
+Wrist, left and right video frames are 640 × 360. The feature schema matches
+the organisers' `w3joe/reality-check-dataset@v3.0`; no palm pose is used.
+
+Extract each `b35/*.tar` into one common directory to get the original B35
+`meta.json`, `steps.jsonl`, `frames/{{wrist,left,right}}/` and `goal/`.
+The archive number is also its LeRobot episode index. The B35 `parts` map
+keeps the rendered material (grey PLA); `simready_parts` names the nominal
+size and the catalog material variants of the source geometry per body.
+
+## SimReady attribution
+
+{SIMREADY_ATTRIBUTION} Source revision: `{SIMREADY_REVISION}`. The Reality Check
+team converted, decimated and added simulator colliders to the parts. This dataset
+contains simulated images and trajectories generated using those adapted parts.
+"""
