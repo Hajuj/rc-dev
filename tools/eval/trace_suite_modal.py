@@ -103,6 +103,7 @@ def _row(env: Any, action: Any, result: Any, controller: Any) -> dict:
         "fixture": [round(float(v), 5) for v in (*data.xpos[model.body("fixture").id][:2],
                                                  math.atan2(data.xmat[model.body("fixture").id][3],
                                                             data.xmat[model.body("fixture").id][0]))],
+        "peak_force": round(float(((result.limits or {}).get("safety_peaks") or {}).get("tcp_force_n", 0.0)), 1),
         "hold": int(env.hold), "parts": parts}
 
 
