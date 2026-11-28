@@ -288,24 +288,48 @@ def _fast_background(value: np.ndarray) -> np.ndarray:
 
 
 def gripper_mask(value: np.ndarray, sat: np.ndarray | None = None) -> np.ndarray:
-    """The gripper in the wrist view: dark linkage + connected neutral-grey finger pads touching the
-    bottom image edge, widened by margin (fast 4x downsampled morphology)."""
+    """The gripper in the wrist view: dark linkage touching the bottom edge (lower frame only)
+    plus neutral-grey finger pads within a bounded halo, widened by margin (4x downsampled)."""
     h, w = value.shape
     scale = 4
     sw, sh = max(w // scale, 16), max(h // scale, 16)
     v_s = cv2.resize(value, (sw, sh), interpolation=cv2.INTER_AREA)
-    if sat is not None:
-        s_s = cv2.resize(sat, (sw, sh), interpolation=cv2.INTER_AREA)
-        cand = ((v_s <= config.GRIPPER_VAL_MAX) | ((v_s <= config.GRIPPER_PAD_VAL_MAX) & (s_s <= config.GRIPPER_PAD_SAT_MAX))).astype(np.uint8)
-    else:
-        cand = (v_s <= config.GRIPPER_VAL_MAX).astype(np.uint8)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(cand, connectivity=8)
+    dark = (v_s <= config.GRIPPER_VAL_MAX).astype(np.uint8)
+    dark[: int(sh * config.GRIPPER_TOP_FRAC), :] = 0
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
     bottom = set(np.unique(labels[-1, :]).tolist()) - {0}
     min_a = max(1, config.GRIPPER_MIN_AREA_PX // (scale * scale))
     keep = np.isin(labels, [i for i in bottom if stats[i, cv2.CC_STAT_AREA] >= min_a]).astype(np.uint8) * 255
+    if sat is not None and np.any(keep):
+        s_s = cv2.resize(sat, (sw, sh), interpolation=cv2.INTER_AREA)
+        halo_r = max(1, int(round(config.GRIPPER_PAD_HALO_PX / scale)))
+        halo = cv2.dilate(keep, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * halo_r + 1, 2 * halo_r + 1)))
+        pads = ((v_s <= config.GRIPPER_PAD_VAL_MAX) & (s_s <= config.GRIPPER_PAD_SAT_MAX) & (halo > 0)).astype(np.uint8) * 255
+        keep = cv2.bitwise_or(keep, pads)
     r = max(1, int(round(config.GRIPPER_MARGIN_PX / scale)))
     dil = cv2.dilate(keep, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
     return cv2.resize(dil, (w, h), interpolation=cv2.INTER_NEAREST)
+
+
+def _brightness_scale(
+    background: np.ndarray,
+    workspace_mask: np.ndarray | None = None,
+    fixture_mask: np.ndarray | None = None,
+    grip_mask: np.ndarray | None = None,
+) -> float:
+    """Scale factor in [PART_ADAPTIVE_MIN_SCALE, 1.0] from the visible table's median V."""
+    valid = np.ones(background.shape, dtype=bool)
+    if workspace_mask is not None:
+        valid &= workspace_mask > 0
+    if fixture_mask is not None:
+        valid &= fixture_mask == 0
+    if grip_mask is not None:
+        valid &= grip_mask == 0
+    sample = background[valid]
+    if sample.size < 64:
+        sample = background.ravel()
+    table_v = float(np.median(sample))
+    return float(np.clip(table_v / config.PART_ADAPTIVE_REF_VAL, config.PART_ADAPTIVE_MIN_SCALE, 1.0))
 
 
 def _projected_fixture_mask(
@@ -334,23 +358,31 @@ def _grey_mask_from_hsv(
     fixture_mask: np.ndarray | None = None,
     workspace_mask: np.ndarray | None = None,
     background: np.ndarray | None = None,
+    v_scale: float | None = None,
+    grip_mask: np.ndarray | None = None,
 ) -> np.ndarray:
     value = hsv[..., 2]
     if background is None:
         background = _fast_background(value)
+    if exclude_gripper and grip_mask is None:
+        grip_mask = gripper_mask(value, hsv[..., 1])
+    if v_scale is None:
+        v_scale = _brightness_scale(background, workspace_mask, fixture_mask, grip_mask if exclude_gripper else None)
+    val_min = int(round(config.PART_VAL_MIN * v_scale))
+    contrast_min = int(round(config.PART_CONTRAST_MIN * v_scale))
     val16 = value.astype(np.int16)
     bg16 = background.astype(np.int16)
     ratio_num = int(round(config.PART_CONTRAST_RATIO_MIN * 100))
     mask = (
         (hsv[..., 1] <= config.PART_SAT_MAX)
-        & (value >= config.PART_VAL_MIN)
-        & ((val16 - bg16) >= config.PART_CONTRAST_MIN)
+        & (value >= val_min)
+        & ((val16 - bg16) >= contrast_min)
         & (val16 * 100 >= np.maximum(bg16, 10) * ratio_num)
     ).astype(np.uint8) * 255
     k = config.PART_CLOSE_KERNEL_PX
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
-    if exclude_gripper:
-        mask = cv2.bitwise_and(mask, cv2.bitwise_not(gripper_mask(value, hsv[..., 1])))
+    if exclude_gripper and grip_mask is not None:
+        mask = cv2.bitwise_and(mask, cv2.bitwise_not(grip_mask))
     if fixture_mask is not None:
         mask = cv2.bitwise_and(mask, cv2.bitwise_not(fixture_mask))
     if workspace_mask is not None:
@@ -386,11 +418,22 @@ def _extract_blobs(
     val = hsv[..., 2]
     bg = _fast_background(val)
     wmask = _table_workspace_mask(camera)
+    gmask = gripper_mask(val, hsv[..., 1]) if exclude_gripper else None
+    v_scale = _brightness_scale(bg, wmask, fmask, gmask)
     mask = _grey_mask_from_hsv(
-        hsv, exclude_gripper=exclude_gripper, fixture_mask=fmask, workspace_mask=wmask, background=bg
+        hsv,
+        exclude_gripper=exclude_gripper,
+        fixture_mask=fmask,
+        workspace_mask=wmask,
+        background=bg,
+        v_scale=v_scale,
+        grip_mask=gmask,
     )
 
-    bg_floor = np.maximum(bg.astype(np.int16), config.PART_BG_SHADOW_FLOOR)
+    bg_shadow_floor = int(round(config.PART_BG_SHADOW_FLOOR * v_scale))
+    peak_contrast_min = int(round(config.PART_PEAK_CONTRAST_MIN * v_scale))
+    peak_val_min = int(round(config.PART_PEAK_VAL_MIN * v_scale))
+    bg_floor = np.maximum(bg.astype(np.int16), bg_shadow_floor)
     clean_contrast = val.astype(np.int16) - bg_floor
 
     n, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -419,8 +462,8 @@ def _extract_blobs(
         v_vals = val[y0 : y0 + bh, x0 : x0 + bw][comp]
         k90 = max(0, int(0.9 * (len(c_vals) - 1)))
         if (
-            int(np.partition(c_vals, k90)[k90]) < config.PART_PEAK_CONTRAST_MIN
-            or int(np.partition(v_vals, k90)[k90]) < config.PART_PEAK_VAL_MIN
+            int(np.partition(c_vals, k90)[k90]) < peak_contrast_min
+            or int(np.partition(v_vals, k90)[k90]) < peak_val_min
         ):
             continue
         clipped = x0 <= margin or y0 <= margin or (x0 + bw) >= (w - margin) or (y0 + bh) >= (h - margin)
