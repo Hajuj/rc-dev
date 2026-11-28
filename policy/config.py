@@ -49,6 +49,8 @@ class ControllerParams:
     washer_carry_clearance_m: float = 0.025
     washer_tray_clearance_m: float = 0.034
     washer_bore_clearance_m: float = 0.008
+    washer_bore_position_tol_m: float = 0.005  # venue WASHER_CENTRE_TOL
+    washer_bore_max_retries: int = 2
 
 
 DEFAULT_PARAMS = ControllerParams()

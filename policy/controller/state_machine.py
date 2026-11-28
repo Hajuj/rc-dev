@@ -24,7 +24,7 @@ from policy.controller.grasp import (
     GraspCandidate, classify_nut, grasp_candidate, nut_grasp, pocket_release, quat_to_matrix, tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
-from policy.controller.washer_place import supports_bore, washer_grasp, washer_release
+from policy.controller.washer_place import bore_centre, supports_bore, washer_grasp, washer_release
 from policy.kinematics import Kinematics, Pose
 from policy.safety import FLANGE_SPEED_PLAN_MPS, joint_delta
 
@@ -42,6 +42,7 @@ class Phase(str, Enum):
     INSERT = "insert"
     RELEASE = "release"
     RETREAT = "retreat"
+    VERIFY = "verify"
     DONE = "done"
 
 
@@ -52,6 +53,8 @@ class ControllerState:
     placement_index: int = 0
     phase: Phase = Phase.PREGRASP
     retries: int = 0
+    bore_retries: int = 0
+    retreat_scene_step: int = -1
     notes: list[str] = field(default_factory=list)
     grasp: GraspCandidate | None = None
     grasp_yaw: float = 0.0
@@ -109,14 +112,26 @@ class Controller:
         placement = spec.placements[st.placement_index]
         part = scene.part(placement.part_track_id)
         washer = part is not None and part.kit is not None and part.kit.kind == PartKind.WASHER
+        washer_bore = washer and supports_bore(placement)
         speed = p.washer_cart_speed_mps if washer else p.cart_speed_mps
         try:
             if st.phase == Phase.DONE:
                 self._push(hold_for(target, MAX_CHUNK), gripper)
+            elif st.phase == Phase.VERIFY:
+                if washer_bore and scene.step > st.retreat_scene_step:
+                    offset = np.linalg.norm(np.asarray(part.position[:2]) - bore_centre(scene.fixture, placement)[:2])
+                    if offset > p.washer_bore_position_tol_m:
+                        if st.bore_retries < p.washer_bore_max_retries:
+                            st.bore_retries += 1
+                            st.retries = 0
+                            st.phase = Phase.PREGRASP
+                            return
+                        st.notes.append(f"washer still {offset * 1000:.1f} mm off bore after retries")
+                self._finish_placement()
             elif part is None or part.kit is None or not self._supported(placement, part):
                 st.notes.append(f"skipped unsupported placement {placement.part_track_id} -> {placement.seat}")
                 st.placement_index += 1
-                st.phase, st.retries = Phase.PREGRASP, 0
+                st.phase, st.retries, st.bore_retries = Phase.PREGRASP, 0, 0
             elif st.phase == Phase.PREGRASP:
                 if part.kit.kind == PartKind.NUT and classify_nut(quat_to_matrix(part.orientation)) == StartState.ON_EDGE:
                     self._topple(part, target)
@@ -159,10 +174,13 @@ class Controller:
                     # Clear the fixture and let the arm catch up before swinging toward the next part.
                     up[2] = max(up[2], TABLE_Z_M + FIXTURE_TOP_Z * MM
                                 + p.fingertip_below_tcp_m + p.carry_clearance_m)
-                self._line(target, up, st.release_yaw, OPEN, Phase.PREGRASP,
+                self._line(target, up, st.release_yaw, OPEN, Phase.VERIFY if washer_bore else Phase.PREGRASP,
                            settle=p.settle_over_seat_steps if between_placements else 0, speed=speed)
-                st.placement_index += 1
-                st.retries = st.topples = 0
+                if washer_bore:
+                    st.retreat_scene_step = scene.step
+                else:
+                    self._finish_placement()
+                    st.topples = 0
         except PlanningError as exc:
             st.notes.append(f"{st.phase.value}: {exc}")
             self._retry(target)
@@ -222,8 +240,9 @@ class Controller:
             grasp = grasp_candidate(part, part.kit, p)
         above = grasp.position + np.array([0.0, 0.0, p.approach_height_m])
         yaws = grasp.yaws
-        if len(yaws) > 2 and st.retries:  # symmetric part missed: close across a different chord
-            yaws = tuple(y + st.retries * np.pi / 8 for y in yaws)
+        retries = st.retries + st.bore_retries
+        if len(yaws) > 2 and retries:  # symmetric part missed: close across a different chord
+            yaws = tuple(y + retries * np.pi / 8 for y in yaws)
         for yaw in yaws:
             rotation = tcp_rotation(yaw)
             if washer is not None:
@@ -308,9 +327,14 @@ class Controller:
         st.retries += 1
         if st.retries > self.params.max_grasp_retries:
             st.notes.append("giving up on this placement")
-            st.placement_index += 1
-            st.retries = 0
+            self._finish_placement()
         self._push(hold_for(target, self.params.release_wait_steps), OPEN)
+        st.phase = Phase.PREGRASP
+
+    def _finish_placement(self) -> None:
+        st = self.state
+        st.placement_index += 1
+        st.retries = st.bore_retries = 0
         st.phase = Phase.PREGRASP
 
     def _push(self, path: list[np.ndarray], grip: float) -> None:
