@@ -17,6 +17,7 @@ import argparse
 import importlib
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -33,6 +34,7 @@ RESULTS_MD = REPO_ROOT / "docs" / "results.md"
 ACT_BUDGET_S = 60.0  # per-repetition /act budget on the dashboard (Run rules v7); the pack still says 90
 POLICY_PORT = 8080
 READY_TIMEOUT_S = 600.0
+ACCESS_LINE = re.compile(r'"(GET|POST) /\w+ HTTP/1\.[01]" \d{3}')
 
 
 def _runner() -> tuple[Any, Any, Any, Any]:
@@ -107,7 +109,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for task, reps in by_task.items():
         done = [r for r in reps if r["success"]]
-        quality = [r["quality"] for r in reps if r.get("quality") is not None]
+        quality = [r["quality"] for r in done if r.get("quality") is not None]  # Q is on completed reps only
         scores = [r["score"] for r in reps if r.get("score") is not None]
         act_ms = [ms for r in reps for ms in r.get("act_ms", [])]
         limits = Counter(r["quality_limit"] for r in reps if r.get("quality_limit"))
@@ -121,6 +123,9 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             "act_p95_ms": _percentile(act_ms, 95),
             "act_s_max_rep": max((r.get("policy_seconds", 0.0) for r in reps), default=0.0),
             "failures": ", ".join(sorted({r["failure_code"] for r in reps if r.get("failure_code")})) or "–",
+            # protective_stop (pack a4979fcf+: safety box, 0.6 m/s flange), act_budget_exceeded, step_limit, ...
+            "ended_by": ", ".join(f"{k} ×{v}" for k, v in Counter(
+                r["end_reason"] for r in reps if r.get("end_reason") not in (None, "done")).most_common(2)) or "–",
         }
     return out
 
@@ -135,13 +140,13 @@ def report_table(summary: dict[str, dict[str, Any]], config: EvalConfig, meta: d
             f"weights {meta['weights']} · pack {meta['pack']} · peak memory: n/a (use `practice run --judged`)")
     lines = [head, "",
              "| task | N | completed | mean pts | mean Q | median steps | limited by | clamped reps | /act p95 ms | "
-             "max /act s per rep | failures |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "max /act s per rep | ended by | failures |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for task, s in summary.items():
         lines.append(
             f"| {task} | {s['n']} | {s['completed']} ({s['completion']:.0%}) | {_fmt(s['mean_points'], '.2f')} | "
             f"{_fmt(s['mean_q'], '.2f')} | {_fmt(s['median_steps'], '.0f')} | {s['limits']} | {s['clamped_reps']} | "
-            f"{_fmt(s['act_p95_ms'], '.1f')} | {s['act_s_max_rep']:.1f} | {s['failures']} |")
+            f"{_fmt(s['act_p95_ms'], '.1f')} | {s['act_s_max_rep']:.1f} | {s['ended_by']} | {s['failures']} |")
     return "\n".join(lines)
 
 
@@ -153,7 +158,8 @@ def results_row(summary: dict[str, dict[str, Any]], config: EvalConfig, meta: di
                 source: str = "eval (local)") -> str:
     """One docs/results.md ledger row (its column order)."""
     s = summary["ALL"]
-    tasks = f"{len(config.tasks)} tasks ({config.profile}{', ' + config.room if config.room else ''})"
+    tasks = (f"{len(config.tasks)} tasks ({config.profile}{', ' + config.room if config.room else ''}); "
+             f"pack {meta['pack']}")
     return (f"| {time.strftime('%a %H:%M')} | {meta['commit']} | {source} | {meta['weights']} | {tasks} | "
             f"{_seed_spec(config.seeds)} | {s['completed']}/{s['n']} | {_fmt(s['mean_q'], '.2f')} | "
             f"{_fmt(s['median_steps'], '.0f')} | {_fmt(s['act_p95_ms'], '.0f')} | n/a | – | {note} |")
@@ -194,10 +200,12 @@ def _pack_revision() -> str:
 class PolicyServer:
     """Our policy through the SDK server (`python -m rc_sdk`), like the class entry point is served."""
 
-    def __init__(self, weights: Path, python: str = sys.executable, port: int = POLICY_PORT) -> None:
+    def __init__(self, weights: Path, python: str = sys.executable, port: int = POLICY_PORT,
+                 log_path: Path | None = None) -> None:
         # One server per engine: the policy keeps one episode's state at a time (policy/episode.py).
-        self.weights, self.python, self.port = weights, python, port
+        self.weights, self.python, self.port, self.log_path = weights, python, port, log_path
         self.proc: subprocess.Popen[bytes] | None = None
+        self._log: Any = None
 
     @property
     def url(self) -> str:
@@ -206,7 +214,10 @@ class PolicyServer:
     def __enter__(self) -> PolicyServer:
         env = {**os.environ, "RC_WEIGHTS_DIR": str(self.weights),
                "PYTHONPATH": os.pathsep.join([str(REPO_ROOT / "rc_sdk"), str(REPO_ROOT)])}
-        self.proc = subprocess.Popen([self.python, "-m", "rc_sdk", "--port", str(self.port)], cwd=REPO_ROOT, env=env)
+        if self.log_path is not None:  # many servers in one container: keep their per-request lines out of stdout
+            self._log = self.log_path.open("wb")
+        self.proc = subprocess.Popen([self.python, "-m", "rc_sdk", "--port", str(self.port)], cwd=REPO_ROOT, env=env,
+                                     stdout=self._log, stderr=subprocess.STDOUT if self._log else None)
         deadline = time.monotonic() + READY_TIMEOUT_S
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
@@ -225,6 +236,15 @@ class PolicyServer:
                 self.proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        if self._log is not None:
+            self._log.close()
+
+    def log_tail(self, lines: int = 40) -> str:
+        """The server's own output (policy logs, tracebacks) without the per-request access lines."""
+        if self.log_path is None or not self.log_path.is_file():
+            return ""
+        text = self.log_path.read_text(errors="replace").splitlines()
+        return "\n".join([line for line in text if not ACCESS_LINE.search(line)][-lines:])
 
 
 def main(argv: list[str] | None = None) -> int:
