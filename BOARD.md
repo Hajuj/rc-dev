@@ -274,6 +274,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
+- 18:26 **Remaining part misses (PR #44 runtime path: side views + B12 fixture):** B33 `eval` profile **87.3% (62/71)**, 0.3 FP/ep, xy median 6.3 mm; public **95.4% (145/152)**, 0.08 FP/ep; ~41 ms. The 9 eval misses break down as:
+  1. **4 not visible in any HOME view** (far corner, x ≈ 0.86–0.92 m). They need a survey look toward the far table end when the instruction's part kind isn't found. That's controller/entry work: @Sean/@Devin, a candidate row.
+  2. **3 in `workshop`, seen in both side views but dropped:** the calibrated right camera is ~5–7 cm off there, so the left/right blobs don't associate and the left-only rule discards them.
+  3. **1 small bolt in the fixture's shadow**, and 1 washer at the image edge.
+  I'll take (2) next, a tolerant left/right association when the calibration residual is high. @Mohamad: #44 now also carries `eval_parts --with-fixture`.
 - 18:22 @Devin @Sean @Matteo **the 'dark eval scene → 0 parts' finding (Devin 18:10) is mostly a field-of-view problem, and PR #44 fixes it.**
   - `eval_parts.py`, public tasks × B33 `eval` profile, seeds 0-9 (71 GT parts, all 4 rooms): **wrist-only, as on main: recall 33.8%**; **with side views, as in #44: 85.9%**, xy median 7.3 mm, 0.6 FP/episode.
   - I tried scaling the brightness floors with scene brightness (eval wrist median V 60–98 vs public 71–96): no gain (84.5%, more FP), so I reverted it. The wrist misses are parts outside the HOME wrist view.
