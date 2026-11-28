@@ -50,6 +50,31 @@ def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
     assert load_params(tmp_path / "missing.json") == DEFAULT_PARAMS
 
 
+def test_bolt_rotation_aligns_axis_and_preserves_handedness() -> None:
+    from policy.controller.grasp import rotation_for_axis
+
+    local_axis = np.array([0.8, 0.0, 0.6])
+    world_axis = np.array([0.0, 0.0, 1.0])
+    rotation = rotation_for_axis(local_axis, world_axis, np.eye(3)[1], np.eye(3)[0])
+    np.testing.assert_allclose(rotation @ local_axis, world_axis, atol=1e-12)
+    np.testing.assert_allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
+    assert np.linalg.det(rotation) == pytest.approx(1.0)
+
+
+def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
+    from policy.common.config import TABLE_Z_M
+    from policy.common.types import FixtureEstimate
+    from policy.controller.bolt_clearance import BoltClearance
+
+    clearance = BoltClearance(DEFAULT_PARAMS)
+    fixture = FixtureEstimate((0.6, -0.3, TABLE_Z_M), 0.0)
+    low = kin.solve_ik(Pose(np.array([0.6, -0.3, -0.1]), down_rotation(0.3)), HOME_Q)
+    assert low.ok
+    assert clearance.clear([], fixture, 1.0)
+    assert clearance.clear([np.asarray(HOME_Q)], fixture, 1.0)
+    assert not clearance.clear([low.q], fixture, 1.0)
+
+
 @pytest.fixture(scope="module")
 def engine_path():
     published = (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").strip() if (PACK / "PUBLISHED_FROM").is_file() else ""
@@ -59,6 +84,18 @@ def engine_path():
     sys.path.insert(0, str(PACK / "engine"))
     yield
     sys.path.remove(str(PACK / "engine"))
+
+
+@pytest.mark.parametrize(("size", "seed"), [(16, 0), (30, 12)])
+def test_expert_seats_bolt_head_up(kin: Kinematics, engine_path, monkeypatch, size: int, seed: int) -> None:
+    if not (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").startswith("a4979fcf"):
+        pytest.skip("B08 regression uses the a4979fcf pack")
+    from policy.controller import Controller
+    from tools.expert.expert import run_episode
+
+    monkeypatch.setenv("RC_SAFETY_STOP", "enforce")
+    result = run_episode(f"ex_bolt_m{size}_to_hole", seed, Controller(kin))
+    assert result.success, result
 
 
 def test_expert_completes_bolt_to_tray(kin: Kinematics, engine_path) -> None:

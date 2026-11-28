@@ -181,20 +181,14 @@ def bolt_near_head_grasp(part: PartEstimate, kit: KitPart, params: ControllerPar
     fixture when the bolt later stands in its hole. TCP x runs along the bolt axis (head side first)."""
     rot = quat_to_matrix(part.orientation)
     axis = rot[:, 0]
-    s = bolt_axis_points(kit)["under_head"] - params.bolt_grip_below_head_m
+    s = bolt_axis_points(kit)["under_head"] - max(
+        params.bolt_grip_below_head_m, kit.length * MM * params.bolt_center_grasp_fraction)
     point = np.asarray(part.position, float) + axis * s
     # Fingertips just clear of the table, or they jam on it and the fingers never close on a thin shank.
     tcp_z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)
     yaw = math.atan2(axis[1], axis[0])
     position = np.array([point[0], point[1], tcp_z])
     return GraspCandidate(position, (yaw, yaw + math.pi), drop_m=tcp_z - TABLE_Z_M)
-
-
-def upright_rotation(approach_yaw: float) -> np.ndarray:
-    """TCP rotation with +x straight up and the approach (+z) horizontal at `approach_yaw`."""
-    z = np.array([math.cos(approach_yaw), math.sin(approach_yaw), 0.0])
-    x = np.array([0.0, 0.0, 1.0])
-    return np.column_stack([x, np.cross(z, x), z])
 
 
 def hole_mouth(fixture: FixtureEstimate, seat_xy_mm: tuple[float, float]) -> np.ndarray:
@@ -204,28 +198,29 @@ def hole_mouth(fixture: FixtureEstimate, seat_xy_mm: tuple[float, float]) -> np.
     return fixture_point(fixture, seat_xy_mm[0], seat_xy_mm[1], FIXTURE_TOP_Z)
 
 
-def bolt_tcp_for_tip(tip_target: np.ndarray, tcp_to_tip: np.ndarray, rotation: np.ndarray) -> np.ndarray:
-    """TCP position that puts the held bolt's tip at `tip_target`, given the tip in the TCP frame."""
-    return tip_target - rotation @ tcp_to_tip
+def bolt_standing_grasp(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate,
+                        params: ControllerParams) -> GraspCandidate:
+    """Lift by the exposed shank before regrasping, opening the fingers along the fixture edge."""
+    axis = quat_to_matrix(part.orientation)[:, 0]
+    offset = bolt_axis_points(kit)["under_head"] - kit.length * MM * (
+        params.bolt_standing_grasp_fraction * axis[2] ** 2)
+    point = np.asarray(part.position) + axis * offset
+    z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)
+    away = point[:2] - fixture.position[:2]
+    u = np.array([math.cos(fixture.yaw), math.sin(fixture.yaw)])
+    v = np.array([-u[1], u[0]])
+    yaw = fixture.yaw if abs(np.dot(away, u)) > abs(np.dot(away, v)) else fixture.yaw + math.pi / 2
+    if np.dot(away, [math.cos(yaw), math.sin(yaw)]) < 0:
+        yaw += math.pi
+    return GraspCandidate(np.array([*point[:2], z]), free_yaws(yaw), z - TABLE_Z_M)
 
 
-def bolt_topple_push(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate,
-                     params: ControllerParams) -> tuple[np.ndarray, np.ndarray, float]:
-    """Push a bolt standing on its head (or tip) over, near its top, away from the fixture.
+def rotation_for_axis(local_axis: np.ndarray, world_axis: np.ndarray, local_hint: np.ndarray,
+                      world_hint: np.ndarray) -> np.ndarray:
+    """Align one axis exactly and choose the twist by projecting the hint into its normal plane."""
+    def basis(axis: np.ndarray, hint: np.ndarray) -> np.ndarray:
+        tangent = hint - axis * np.dot(axis, hint)
+        tangent /= np.linalg.norm(tangent)
+        return np.column_stack((axis, tangent, np.cross(axis, tangent)))
 
-    Returns the TCP start and end (gripper closed) and the push heading."""
-    rot = quat_to_matrix(part.orientation)
-    axis = rot[:, 0]
-    pts = bolt_axis_points(kit)
-    ends = [np.asarray(part.position) + axis * pts["tip"], np.asarray(part.position) + axis * pts["head_top"]]
-    top = max(ends, key=lambda p: p[2])
-    bottom = min(ends, key=lambda p: p[2])
-    away = np.array([top[0] - fixture.position[0], top[1] - fixture.position[1], 0.0])
-    away /= max(np.linalg.norm(away), 1e-9)
-    height = top[2] - bottom[2]
-    push_z = bottom[2] + params.bolt_topple_height_frac * height
-    centre = np.array([top[0], top[1], push_z + params.fingertip_below_tcp_m])
-    reach = 0.5 * kit.shank_diameter * MM + params.topple_standoff_m
-    start = centre - away * reach
-    end = centre + away * (reach + params.topple_overtravel_m)
-    return start, end, math.atan2(away[1], away[0])
+    return basis(world_axis, world_hint) @ basis(local_axis, local_hint).T
