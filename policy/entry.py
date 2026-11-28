@@ -18,10 +18,11 @@ from typing import Any, Mapping
 
 from rc_sdk.policy import Policy
 
-from policy.common.config import HOME_Q, MAX_CHUNK
-from policy.common.types import FixtureEstimate, SceneEstimate, TaskSpec
+from policy.common.config import HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS
+from policy.common.types import SceneEstimate, TaskSpec
+from policy.config import DEFAULT_PARAMS, load_params
+from policy.entry_config import CONFIG_FILE, EntryConfig, load_entry_config, weights_dir
 from policy.safety import hold
-from policy.entry_config import EntryConfig, load_entry_config
 
 N_JOINTS = 6
 WARMUP_INSTRUCTION = "Move the bolt to the tray."
@@ -77,8 +78,17 @@ def _view(obs: Mapping[str, Any], group: str, view: str) -> Any:
 def _joint_pos(obs: Mapping[str, Any]) -> list[float] | None:
     proprio = obs.get("proprio")
     q = proprio.get("joint_pos") if isinstance(proprio, Mapping) else None
-    if isinstance(q, (list, tuple)) and len(q) == N_JOINTS and all(_finite(v) for v in q):
+    if (isinstance(q, (list, tuple)) and len(q) == N_JOINTS
+            and all(_finite(v) and abs(v) <= JOINT_LIMIT_RAD for v in q)):
         return [float(v) for v in q]
+    return None
+
+
+def _observed_gripper(obs: Mapping[str, Any]) -> float | None:
+    proprio = obs.get("proprio")
+    reading = proprio.get("gripper") if isinstance(proprio, Mapping) else None
+    if isinstance(reading, (int, float)) and not isinstance(reading, bool) and 0.0 <= reading <= 1.0:
+        return float(reading)
     return None
 
 
@@ -88,6 +98,7 @@ class TeamPolicy(Policy):
         self.kin: Any = None
         self.goal_camera: Any = None
         self.controller_cls: Any = None
+        self.controller_params = DEFAULT_PARAMS
         self.state: Any = None                 # policy.episode.EpisodeState: commanded target, retries
         self.episode: EpisodeContext | None = None
         self.call_s: collections.deque[float] = collections.deque(maxlen=TIMING_WINDOW)
@@ -97,22 +108,24 @@ class TeamPolicy(Policy):
 
     def load(self) -> None:
         t0 = time.perf_counter()
-        self.cfg = load_entry_config()
+        directory = weights_dir()
+        self.cfg = load_entry_config(directory)
+        from policy.controller import Controller
+        from policy.episode import EpisodeState
         from policy.kinematics import Kinematics
         from policy.perception.camera import camera_from_mujoco
         from policy.taskspec.config import GOAL_ARM_Q
-
-        from policy.episode import EpisodeState
 
         self.kin = Kinematics()
         self.state = EpisodeState(self.kin)
         pose = self.kin.wrist_camera(GOAL_ARM_Q)
         self.goal_camera = camera_from_mujoco(pose.position, pose.rotation)
+        self.controller_cls = Controller
         try:
-            from policy.controller.state_machine import Controller
-            self.controller_cls = Controller
-        except Exception as exc:  # noqa: BLE001 - no controller: the policy holds
-            _log(f"controller unavailable ({exc!r}); holding")
+            self.controller_params = load_params(directory / CONFIG_FILE)
+        except (OSError, ValueError, TypeError, OverflowError, AttributeError) as exc:
+            self.controller_params = DEFAULT_PARAMS
+            _log(f"controller config unreadable ({exc!r}); using defaults")
         self._warmup()
         _log(f"loaded in {time.perf_counter() - t0:.2f} s")
 
@@ -163,7 +176,7 @@ class TeamPolicy(Policy):
         controller = None
         if self.controller_cls is not None:
             try:
-                controller = self.controller_cls()
+                controller = self.controller_cls(self.kin, self.controller_params)
             except Exception as exc:  # noqa: BLE001
                 _log(f"controller init failed ({exc!r}); holding")
         self.episode = EpisodeContext(episode_id, controller)
@@ -173,15 +186,19 @@ class TeamPolicy(Policy):
         ep, state = self.episode, self.state
         assert ep is not None and state is not None
         step = obs.get("step")
-        if not isinstance(step, int) or isinstance(step, bool) or step < 0:
+        if not isinstance(step, int) or isinstance(step, bool) or not 0 <= step <= MAX_STEPS:
             return hold(state.gripper)
         cached = state.begin_step(ep.episode_id, step)
         if cached is not None:
             return cached
-        if not ep.perceived:
-            ep.perceived = True
-            self._perceive(ep, obs)
-        actions = self._plan(ep)[:MAX_CHUNK]
+        try:
+            if not ep.perceived:
+                ep.perceived = True
+                self._perceive(ep, obs)
+            actions = self._plan(ep, _observed_gripper(obs))[:MAX_CHUNK]
+        except Exception as exc:  # noqa: BLE001 - cache the fail-safe reply as well
+            _log(f"act failed, holding: {exc!r}")
+            actions = []
         if not actions:
             raw: Any = hold(state.gripper)
         elif len(actions) == 1:
@@ -201,11 +218,11 @@ class TeamPolicy(Policy):
         from policy.taskspec.goal_diff import goal_occupancy, reconcile
 
         step = obs.get("step") if isinstance(obs.get("step"), int) else 0
-        q = _joint_pos(obs) or [float(v) for v in self.state.target]
+        q = _joint_pos(obs)
         wrist = decode_jpeg(_view(obs, "images", "wrist"))
         goal = decode_jpeg(_view(obs, "goal", "wrist"))
         fixture, parts = None, ()
-        if wrist is not None and self.kin is not None:
+        if wrist is not None and q is not None:
             pose = self.kin.wrist_camera(q)
             camera = camera_from_mujoco(pose.position, pose.rotation)
             try:
@@ -217,7 +234,8 @@ class TeamPolicy(Policy):
             except Exception as exc:  # noqa: BLE001
                 _log(f"part detection failed: {exc!r}")
         if fixture is None:
-            fixture = self._nominal_fixture()
+            _log(f"{ep.episode_id} step {step}: fixture not observed; holding")
+            return
         ep.scene = SceneEstimate(fixture=fixture, parts=parts, step=step)
         instruction = obs.get("instruction")
         spec = parse(instruction if isinstance(instruction, str) else "", ep.scene)
@@ -234,19 +252,10 @@ class TeamPolicy(Policy):
              f"conf {spec.confidence:.2f}; wrist {'ok' if wrist is not None else 'missing'}, "
              f"goal {'ok' if goal is not None else 'missing'}")
 
-    def _nominal_fixture(self) -> FixtureEstimate:
-        x, y = self.cfg.nominal_fixture_xy
-        return FixtureEstimate(position=(x, y, self.cfg.nominal_fixture_z), yaw=self.cfg.nominal_fixture_yaw,
-                               confidence=0.0)
-
     # ------------------------------------------------------------- control
 
-    def _plan(self, ep: EpisodeContext) -> list[Any]:
+    def _plan(self, ep: EpisodeContext, observed_gripper: float | None) -> list[Any]:
         if ep.controller is None or ep.scene is None or ep.spec is None or not ep.spec.placements:
             return []
-        try:
-            return list(ep.controller.plan(ep.scene, ep.spec, tuple(float(v) for v in self.state.target),
-                                           self.state.gripper))
-        except Exception as exc:  # noqa: BLE001 - NotImplementedError included
-            _log(f"controller failed, holding: {exc!r}")
-            return []
+        return ep.controller.plan(ep.scene, ep.spec, tuple(float(v) for v in self.state.target),
+                                  self.state.gripper, observed_gripper=observed_gripper)
