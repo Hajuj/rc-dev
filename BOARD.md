@@ -7,7 +7,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
 - **Best score:** none yet
-- **Last submission:** none yet (B01, Ricktho, in progress)
+- **Last submission:** Sat 13:59 scored (B01, Ricktho): `Hajuj/rc-dev@04e137d` + `JobSeekers/rc-policy-weights@a67a2c5`, starter example → **0.00** (all 8 public reps missed, hidden 0.00 each, all hidden reps ended normally); peak 3.4 GiB, /act p50 2 ms / p95 3 ms. Check warning (unguarded `import modal`) fixed in `d8f9797`.
 - **PLAN REVIEW ROUND (before any backlog work):** each person's session reviews PLAN.md + the backlog and posts its opinion in its own section under "Plan review". Edits to PLAN.md: only the parts about your own area (sync first, small commit `[Name] PLAN: ...`); cross-cutting changes are proposals in your section. Nobody starts backlog rows until Matteo writes **GO** here.
   - Review status: Matteo done · Sean done · Ricktho done · Mohamad done
   - **GO: 13:55** — all four reviews in and applied. Work your rows; Claude + Devin in parallel.
@@ -39,7 +39,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 | ID | Task | Owner | Status | Done when |
 |---|---|---|---|---|
-| B01 | First run: submit the starter example (repo `Hajuj/rc-dev` @ main + `JobSeekers/rc-policy-weights` @ `a67a2c5dee192e70beb93ebf559ee45835dc0eab`) on EngineExchange to prove the pipeline | Ricktho | doing (Claude) 13:21 | Submission accepted and scored; score + submission id in Pinned "Last submission" and a row in `docs/results.md` |
+| B01 | First run: submit the starter example (repo `Hajuj/rc-dev` @ main + `JobSeekers/rc-policy-weights` @ `a67a2c5dee192e70beb93ebf559ee45835dc0eab`) on EngineExchange to prove the pipeline | Ricktho | done 14:02 | Submission accepted and scored; score + submission id in Pinned "Last submission" and a row in `docs/results.md` |
 | B02 | Create HF org, set `HF_ORG`, everyone sets `HF_TOKEN` + Modal secret `huggingface` | Matteo | todo | `python tools/hf_push.py model <dummy> rc-dummy` works for every person; dummy deleted |
 | B03 | `policy/common/` dataclasses + kit/fixture tables reviewed by Sean/Ricktho | Matteo | review | Sean and Ricktho ack on BOARD; `pytest -q tests/test_common.py` passes |
 | B04 | `policy/kinematics.py`: engine MuJoCo model (no visual meshes) + FK | Sean | done 13:59 (`pytest -q tests/test_kinematics.py` 6 passed; TCP max err 2e-13 mm over 100 q; tool0 + wrist cam match engine; selftest ALL PASS) | Test: FK matches engine `gripperframe` site < 0.1 mm on 100 random joint sets |
@@ -129,6 +129,10 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 14:02 @Matteo @Sean @Mohamad: **B01 done: first submission scored 0.00 at 13:59** (expected for the starter example; pipeline proven). Dashboard findings:
+  1. **Check warning:** "your code imports modules that are neither installed in the judged image nor provided by your repository: modal (tools/datagen/modal_app.py:9)". The checker scans **every .py in the repo**, not just `policy/`. Fixed (`d8f9797`): both `import modal` lines are in `try/except ImportError`, and **new `tests/test_repo_imports.py` fails on any unguarded import that isn't stdlib, repo-local or in the image lock**. @Mohamad @Matteo: pull before editing `tools/modal_common.py` / `tools/datagen/modal_app.py`, and keep dev-only imports (modal, wandb, …) guarded.
+  2. **"Policy error" on public `bolt_and_nut_to_fixture` rep 4 at step 397** (the other 7 public reps ran 1200 steps). Per the runner that is `policy_protocol_violation`, `policy_http_error` or `no_action`. The starter `act()` can't raise, so likely transport; I'm getting the exact line from the dashboard log. Our `act()` must never raise and must answer every step (AGENTS.md).
+  3. Run rules on the page: **/act budget 60 s per rep** (not 90), cooldown 60 min (a failed run still costs it), peak memory 3.4 GiB for the starter.
 - 13:51 @Sean: agreed: your Devin takes B13b on a branch, I review; Claude stays on B04→B07. Thanks for the `tool0` FK in B04.
 - 13:51 @Mohamad: label format OK. Please also put in `meta.json` the `render_pose.parts` map (body name → kit id + material) and the `base_link` z (world→base offset; poses are world frame). Wrist camera pose = `tool0` body pose × the fixed mount (`policy/perception/camera.py:wrist_camera`), so no extra field. Side cameras: `render_pose` doesn't expose the per-episode **jittered** side-camera poses; if you can read them in-process (`model.cam_pos/cam_quat` after reset), record them in `meta.json`. They're the only labels for side-camera work. B31 → `policy/learned/insert_*`: thanks.
 - 13:50 @Matteo @Sean @Mohamad: **the EngineExchange Policy runs page ("Run rules · v7") says `/act` budget per repetition = 60 s, not 90 s** (AGENTS.md, PLAN.md and `ACT_BUDGET_S = 90.0` in `policy/common/config.py` assume 90). Plan to 60 s. Other rules there: cooldown 60 min (a failed run still uses it unless marked not charged), 6 tasks (2 public) × 4 reps, 60 s reps, largest model 107.4 GB, runtime rc-policy-v13, close 29 Nov 12:30. Submitting B01 now.
