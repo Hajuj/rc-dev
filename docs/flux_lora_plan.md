@@ -196,26 +196,41 @@ DROID supplies a trained action stream to transfer, even though its embodiment-s
 projections must be replaced. The stock prepared inference backend and its memory/timing
 are not assurances for the new geometry. FP8r is serving-only here.
 
+The native FP8r backend only accepts the released 8-channel DROID geometry.
+The checkpoint benchmark merges LoRA into the corresponding BF16 projections
+before rowwise quantization, keeps unmodified released FP8r weights, and inserts
+a zero-weight placeholder at channel 6 in the learned heads. The six joints
+remain at channels 0–5 and gripper at channel 7. Runner-facing code must discard
+the placeholder and still convert absolute joints to safe commanded-target
+deltas; this benchmark does not move a robot or implement a runner policy.
+
 **Data gate.** The organiser-only pilot uses only `w3joe/reality-check-dataset` at
-`v3.0` with at most 25 updates. For the separately approved full run, pair it with B20 expert episodes
-regenerated on practice pack `a4979fcf`, pinned by dataset commit. Only verified successful
-episodes enter training. For B20 require the engine's `done` result; for organiser takes
+`v3.0` with at most 25 updates. For the separately approved full run, pair it with
+expert demonstrations on practice pack `a4979fcf`. Only verified successful
+episodes enter training. For expert takes require the engine's `done` result; for organiser takes
 without an outcome field, verify completion from the trajectory, otherwise exclude it.
 Keep held-out validation/test episode IDs separate (80/10/10 by grouped seed or source take,
-stratified by source and skill where feasible). Include only train IDs in `b20_done` and
-`real_done`; the manifest also requires `b20_pack_revision`, `b20_repo` and `b20_revision`.
-Keep privileged B20 labels out of inputs. Use three B20 windows per organiser window.
+stratified by source and skill where feasible). Include only training IDs. For the
+existing Hub-based B20 input the manifest uses `b20_done`, `real_done`,
+`b20_pack_revision`, `b20_repo` and `b20_revision`.
+Keep privileged labels out of inputs. Use three expert windows per organiser window.
 Each draws 33 frames at 20 Hz and the 32 actions aligned to the preceding observations,
 with no crossing episode boundaries or padding. Organiser labels are next **measured** arm
-positions plus gripper command, not controller targets. B20 labels must be **commanded**
+positions plus gripper command, not controller targets. Expert labels must be **commanded**
 absolute joint targets after applied clamps, reconstructed from applied deltas if necessary.
 Audit camera identity, ordering, joint wraps and timestamp alignment before signing the manifest;
 the job expects pre-audited coordinates and does not silently unwrap or reconstruct targets.
+For the resumed run, prefer B23's successful, stop-free `rc-act` demonstrations on
+pack `a4979fcf`. The `matteo-marelli122` token cannot see that volume in `hajuj`.
+Copy a sample shard and recorder schema to `rc-data/b23-act` for mapping before
+scheduling the full transfer or training. The current B20 Hub reader does not
+read B23 NPZ shards.
 Fit per-channel state and action 1st/99th percentiles on approved training rows only;
 map the bounds to −1/+1 and use the checkpoint clip setting.
 
-**Job.** `tools/train/flux/modal_lora.py::launch` requires the relayed approval plus the
-pinned manifest and a unique run ID. Use one B200 (one H100 per replica
+**Job.** `tools/train/flux/modal_lora.py::encode` produces one safetensors shard per
+window on `rc-data`. `::launch` reads those shards and requires the relayed approval,
+pinned manifest, cache ID and a unique run ID. Use one B200 (one H100 per replica
 would not reduce per-replica VRAM by adding replicas), v13 with the same pinned
 `flux-action` package and no dependency upgrades, BF16 forward/backward with activation
 checkpointing, and no full-trunk optimizer. Freeze the encoders and trunk; apply rank-16
@@ -227,21 +242,60 @@ at 1. Microbatch one, accumulate four (effective four). The first approved run i
 up to 400 updates/1,600 windows. Save adapter, head, optimizer and provenance at step 25,
 every 100 updates and at the end to the private Modal Volume; no auto-publish.
 
-**Estimate, not a training measurement.** Start from the B200 eager BF16 p50 at 0.612 s
-per stock forward call and budget 3× for forward/backward: 1.84 s per microbatch, or
-about 49 min for 1,600 microbatches. This proxy uses a four-step inference call whereas
-training uses one forward over the complete 33-frame video window; memory, decoding,
-checkpoint recomputation and training kernels are different. With 15 min for setup,
-decode slack and checkpointing, budget ~64 min / **~$7.60** at $7.1404/h
-(B200 $6.25, eight CPUs $0.0473 each, 64 GiB $0.008/GiB-h). A 25-update pilot
-is ~18 min / ~$2.15 with the same allowance. The pilot has a 1,400-second timeout
-(~$2.78 listed compute); the full run's two-hour timeout caps listed compute at ~$14.29,
-excluding storage and image build. Before approving
-400 updates, use measured pilot steps and peak VRAM; stop if the extrapolation exceeds
+**Frozen conditioning.** Precompute the text context and 9 video latents from
+frames 0, 4, …, 32 under no-grad with VAE autocast off. Each latent uses the
+released single-frame encoder on the unchanged DROID camera canvas. This avoids
+45-frame padding and the 3-D FlexAttention mask entirely; it preserves the
+conditioning frame and DiT token timeline but approximates future clip latents
+with independent frames. Training consumes cached `PreparedWindows` with neither
+encoder loaded. It preserves action targets and activation checkpointing, but
+does not apply visual augmentation or caption dropout in this pilot.
+
+**Resumed pilot.** [One cached window](https://modal.com/apps/matteo-marelli122/main/ap-CDwWvJ4H2WbgxA1hAz7lg4)
+produced finite latents `[1,96,9,17,20]`, text `[1,80,20480]`, and targets
+`[1,32,7]`; [one update](https://modal.com/apps/matteo-marelli122/main/ap-twiIQH2Jrs9HYmp1AEz7Cm)
+then completed on B200. A [32-window cache](https://modal.com/apps/matteo-marelli122/main/ap-XQOcfpImfoqXSGhsIJrVTm)
+took 101.24 s after encoder setup, peaking at 63.88 GiB sampled CPU+GPU.
+The [25-update pilot](https://modal.com/apps/matteo-marelli122/main/ap-ezS0t6u9ethxYrGcuUQr4U)
+reused those 32 cached windows from organiser v3.0 episodes 0–3 (seed 42). It
+completed 25/25 updates in 61.16 s after model setup, including the final
+checkpoint write. The median of updates 2–25 was 1.330 s/update (3.009
+windows/s). Sampled peak was 30.14 GiB CPU+GPU, 15.88 GiB GPU; CUDA allocator
+peak was 14.50 GiB. Mean training loss fell from 1.40981 (first five updates)
+to 1.24690 (last five, −11.6%), with substantial update-to-update variance.
+This is evidence of learning on a small training cache, not held-out accuracy.
+The private checkpoint is `b28-cached-pilot-v1/step-0025` on
+`rc-b28-flux-lora-checkpoints`.
+
+The [offline compiled FP8r checkpoint check](https://modal.com/apps/matteo-marelli122/main/ap-PlCODgfwhjmTf2mEuoR0xG)
+produced finite 32×7 plans on RTX PRO 6000 in v13. Across 20 warmed calls the
+16-return model time was 632/641 ms p50/p95; 75 calls plus JPEG decode project
+to **47.70/48.44 s** p50/p95 per 1,200 steps (60 s target, no runner overhead).
+Sampled CPU+GPU peaked at **42.02 GiB**, with **31.13 s load and 233.00 s cold
+compile/warmup**. Network was blocked and the Hub call count was zero. Cold
+startup and end-to-end robot safety/success remain unqualified.
+
+Update losses: 1.53757, 1.38562, 1.57791, 1.35062, 1.19735, 1.33481,
+1.27699, 1.10420, 1.55982, 1.38645, 1.38515, 1.41889, 1.53817, 1.35420,
+1.11984, 1.00069, 1.42513, 1.72487, 1.21827, 1.33678, 1.22322, 1.30881,
+1.23671, 1.31814, 1.14763.
+
+**Full-run estimate from this pilot.** On one B200 at $7.14/h, 512 cached
+windows at ~2.57 s/window (384 B23, 128 organiser) plus encoder setup would take
+~23–25 min / ~$2.75–$3.00; 400 updates at the pilot's 1.36 s steady mean plus
+setup/checkpoint margin would take ~11–15 min / ~$1.30–$1.80. Budget
+~$5 compute plus data transfer, storage and evaluation. This sizing is provisional
+until B23 access, label mapping, split and cache throughput are verified. No
+full run launched.
+
+**Run limits.** The pilot has a 1,400-second timeout (~$2.78 listed compute).
+The full run's two-hour training timeout caps listed training compute at ~$14.29,
+excluding cache generation, storage and image build. Before approving 400 updates,
+use measured pilot steps and peak VRAM; stop if the extrapolation exceeds
 two hours, loss is non-finite or shows no learning, or VRAM has less than 10% headroom.
 Do not reserve 8×H100 unless a later sharded run is demonstrably needed and re-costed.
 
-**Pilot outcome.** Both B200 attempts used only organiser v3.0 episodes 0–3, selected
+**Earlier attempts.** The first two B200 attempts used only organiser v3.0 episodes 0–3, selected
 using the published conversion provenance and sampled success labels. Neither
 reached an optimizer update. The [first attempt](https://modal.com/apps/matteo-marelli122/main/ap-sQ2Wy9d3i4oNJfKR4UPTpl)
 failed in NATTEN because Q/K were FP32 and V was BF16. Disabling autocast for the
@@ -263,9 +317,8 @@ experimental change was not retained. Across the three attempts, **0/25 updates*
 completed: there is no per-update loss or throughput, CPU+GPU peak, checkpoint,
 or eager checkpoint benchmark. The third app's compute cost is estimated at
 ~$0.35 from its three-minute lifetime and listed rates, pending posted billing.
-Before retrying, validate one complete training window with a compatible native
-NATTEN training image; the single-frame serving benchmark does not exercise
-this mask path.
+The resumed pilot bypasses the mask path using the framewise encoder cache above;
+it does not resolve the original full-clip FlexAttention memory limit.
 
 **Rollout go/no-go.** On pack `a4979fcf`, run paired scripted vs hybrid policies on
 at least ten seeds per task per profile across public, held-out task compositions
@@ -273,9 +326,9 @@ and wider variation. Report per-task completion, mean Q/placement error, median 
 fallback and clamp counts, and protective stops by limit. Start with coarse transport;
 keep precision/contact scripted. No-go for any protective stop, fewer completions or
 lower mean Q on held-out or wider variation, or no median-step improvement on completed
-pairs. On the RTX PRO 6000 in v13 require real 16-action `/act` p95 ≤1 s, cumulative
-`/act` ≤90 s with 60 s as the team target, and combined measured peak below the dashboard
-limit with headroom; no go if that limit is still unknown. Check cold start plus warmup
+pairs. On the RTX PRO 6000 in v13 require cumulative `/act` ≤60 s with legal
+16-action returns, and combined measured peak below the dashboard limit with
+headroom (64 GiB is a demonstrated lower bound, not a published limit). Check cold start plus warmup
 and a full offline repetition with the SafetyBox enabled before considering real-arm use.
 
 **After separate export approval.** BFL Sam cleared a public ungated Reality Check

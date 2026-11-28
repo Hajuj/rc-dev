@@ -15,7 +15,10 @@ from tools.train.flux.modal_bench import (
     estimate_act_seconds,
     load_offline_frames,
 )
-from tools.train.flux.modal_lora import DATASET, DATASET_REV, HORIZON, PACK, approved_sources, validate_run, window_starts
+from tools.train.flux.modal_lora import (
+    DATASET, DATASET_REV, HORIZON, PACK, approved_sources, cache_source_index, latent_frame_indices,
+    validate_run, window_starts,
+)
 
 
 @pytest.fixture
@@ -143,3 +146,14 @@ def test_cache_benchmark_uses_nondefault_staged_fixture(tmp_path, monkeypatch):
 
     monkeypatch.setattr("tools.train.flux.modal_bench.offline_benchmark", bench)
     assert benchmark_staged_compile("fp8r") == {"fixture": ("fp8r", 9, 3)}
+
+
+def test_cached_video_keeps_the_observation_and_droid_prediction_times():
+    assert list(latent_frame_indices(HORIZON, 4)) == [0, 4, 8, 12, 16, 20, 24, 28, 32]
+    with pytest.raises(ValueError, match="temporal stride"):
+        latent_frame_indices(HORIZON - 1, 4)
+
+
+def test_cached_training_keeps_the_three_to_one_source_mix():
+    assert [cache_source_index(i, 2) for i in range(8)] == [0, 0, 0, 1, 0, 0, 0, 1]
+    assert [cache_source_index(i, 1) for i in range(4)] == [0, 0, 0, 0]
