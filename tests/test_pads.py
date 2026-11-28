@@ -11,7 +11,7 @@ from policy.common.kit import KIT  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate  # noqa: E402
 from policy.config import DEFAULT_PARAMS, ControllerParams  # noqa: E402
 from policy.controller.bolt_clearance import BoltClearance  # noqa: E402
-from policy.controller.pads import fingertip_depth, opening_for_gap  # noqa: E402
+from policy.controller.pads import fingertip_depth, fingertip_low_point, opening_for_gap  # noqa: E402
 from policy.controller.washer_place import washer_closure, washer_grasp, washer_opening  # noqa: E402
 from policy.kinematics import Kinematics, Pose, down_rotation  # noqa: E402
 
@@ -78,3 +78,23 @@ def test_washer_closure_slows_down_before_the_rim() -> None:
     opening = washer_opening(part, params)
     assert len(opening) == 4 and all(b >= a for a, b in zip(opening, opening[1:]))
     assert washer_closure(part, DEFAULT_PARAMS) == [] or DEFAULT_PARAMS.washer_close_steps > 0
+
+
+@pytest.mark.parametrize("tilt_rad", [0.0, 0.3, -0.3])
+@pytest.mark.parametrize("gap_m", [0.016, 0.024, 0.060])
+def test_fingertip_low_point_matches_the_embedded_model(gripper, tilt_rad: float, gap_m: float) -> None:
+    """Lowest pad corner under a gripper tilted about its x axis, against the model's pad boxes."""
+    model, _ = gripper
+    kin = Kinematics()
+    tilt = np.array([[1, 0, 0], [0, np.cos(tilt_rad), -np.sin(tilt_rad)], [0, np.sin(tilt_rad), np.cos(tilt_rad)]])
+    rotation = down_rotation(0.4) @ tilt
+    position = np.array([0.6, -0.3, TABLE_Z_M + 0.25])
+    q = kin.solve_ik(Pose(position, rotation), HOME_Q).q
+    angle = (1.0 - opening_for_gap(gap_m, DEFAULT_PARAMS)) * model.gripper_range
+    model.data.qpos[model.jaws] = (angle, angle, -angle) * 2
+    model.data.qpos[:6] = q
+    mujoco.mj_fwdPosition(model.model, model.data)
+    pads = model.finger_pads
+    reach = np.sum(np.abs(model.data.geom_xmat[pads, 6:]) * model.model.geom_size[pads], axis=1)
+    lowest = float(np.min(model.data.geom_xpos[pads, 2] - reach)) - float(kin.tcp(q).position[2])
+    assert fingertip_low_point(rotation, gap_m, DEFAULT_PARAMS) == pytest.approx(lowest, abs=0.4 * MM)

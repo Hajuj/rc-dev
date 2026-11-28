@@ -96,10 +96,9 @@ class ControllerParams:
     # tried again with the fingers this far off the shank on either side. 0 = no such second try.
     bolt_narrow_pregrasp_margin_m: float = 0.02
     # Closed on the shank the fingertips reach deepest; a tilted grasp puts one of them several millimetres into
-    # the table and the arm presses on it (measured 84-144 N). A grasp whose fingertips would end deeper than
-    # this is not taken; the same grasp is tried this much higher, twice.
+    # the table and the arm presses on it (measured 84-144 N). A grasp is raised by just as much as keeps the
+    # fingertips from ending deeper than this.
     bolt_grip_table_interference_m: float = 0.0015
-    bolt_grip_raise_step_m: float = 0.004
     bolt_short_grasp_fraction: float = 0.34
     bolt_max_insert_depth_m: float = 0.014
     bolt_fixture_wall_m: float = 0.004
@@ -119,6 +118,7 @@ class ControllerParams:
     pad_opening_c0: float = 0.1277
     pad_opening_c1: float = 5.8317
     pad_opening_c2: float = 7.1968
+    pad_thickness_m: float = 0.0075           # finger pad, face to back
     # Flat washer pinch at the ends of the 2F-140 pads, and controlled placement.
     washer_tip_clearance_m: float = 0.0016     # fingertips above the washer's underside once closed on its rim
     washer_descent_check_lift_m: float = 0.006  # the descent onto a washer is checked against the fixture down to

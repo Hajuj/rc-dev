@@ -78,11 +78,11 @@ def _fingertips_above_table(controller: Controller, q: np.ndarray, gap_m: float)
     return model.data.geom_xpos[pads, 2] - reach - TABLE_Z_M
 
 
-@pytest.mark.parametrize(("interference_m", "deepest_mm"), [(1.0, -4.0), (DEFAULT_PARAMS.bolt_grip_table_interference_m, -0.1)])
+@pytest.mark.parametrize(("interference_m", "deepest_mm"), [(1.0, -4.0), (DEFAULT_PARAMS.bolt_grip_table_interference_m, -1.5)])
 def test_tilted_grasp_keeps_the_fingertips_out_of_the_table(kin: Kinematics, interference_m: float,
                                                             deepest_mm: float) -> None:
-    """Without the check (first case) the recorded grasp is planned 4 mm into the table; with it the same grasp
-    is taken one raise step higher."""
+    """Without the limit (first case) the recorded grasp is planned 4 mm into the table; with it the same grasp
+    is taken just high enough (2.5 mm) to keep within the allowed 1.5 mm."""
     controller = Controller(kin, replace(DEFAULT_PARAMS, bolt_grip_table_interference_m=interference_m))
     controller.state.bolt_hole = True
     controller._plan_start = TILT_TARGET

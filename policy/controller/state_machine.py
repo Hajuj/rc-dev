@@ -25,7 +25,7 @@ from policy.controller.grasp import (
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.nut_on_edge import nut_edge_grasp
-from policy.controller.pads import opening_for_gap
+from policy.controller.pads import fingertip_low_point, opening_for_gap
 from policy.controller.standing_tray import standing_bolt_grasp, standing_in_tray, standing_tray_release
 from policy.controller.washer_place import (
     bore_centre, supports_bore, washer_closure, washer_grasp, washer_hold, washer_opening, washer_release)
@@ -695,8 +695,7 @@ class Controller:
                          grasp: GraspCandidate) -> None:
         st, p = self.state, self.params
         opening = self._pregrasp_opening()
-        step = p.bolt_grip_raise_step_m
-        raises = (0.0, p.bolt_pick_raise_m) if st.bolt_lay else (0.0, step, 2 * step)
+        raises = (0.0, p.bolt_pick_raise_m) if st.bolt_lay else (0.0,)
         shank = part.kit.shank_diameter * MM
         tilts = (0.0, p.bolt_pick_tilt_rad, -p.bolt_pick_tilt_rad)
         if st.empty_bolt_grasps:               # the first choice closed on nothing: start from the next ones
@@ -741,6 +740,9 @@ class Controller:
                     r = down @ tilt_r
                     position = grasp.position + reach * (down[:, 2] - r[:, 2])
                     position[2] += raise_m
+                    if grip_gap_m is not None:      # fingertips closed on the shank must not end in the table
+                        low = position[2] + fingertip_low_point(r, grip_gap_m, p) - TABLE_Z_M
+                        position[2] += max(0.0, -p.bolt_grip_table_interference_m - low)
                     above = position + [0.0, 0.0, p.approach_height_m]
                     result = self.kin.solve_ik(Pose(above, r), target)
                     if not result.ok:
@@ -753,9 +755,6 @@ class Controller:
                         self._check_bolt_path(scene, descent, opening)
                         self._check_bolt_path(scene, [descent[-1]], opening / 2)
                         self._check_bolt_path(scene, [descent[-1]], CLOSED)
-                        if grip_gap_m is not None:      # fingertips closed on the shank, against the table
-                            self._check_bolt_path(scene, [descent[-1]], opening_for_gap(grip_gap_m, p),
-                                                  -p.bolt_grip_table_interference_m)
                         st.grasp = GraspCandidate(position, (yaw,), position[2] - TABLE_Z_M)
                         up = np.array([*position[:2], self._carry_z()])
                         lift = cartesian_line(self.kin, descent[-1], Pose(up, r), p.cart_speed_mps,

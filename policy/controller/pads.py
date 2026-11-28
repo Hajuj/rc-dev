@@ -21,3 +21,11 @@ def opening_for_gap(gap_m: float, params: ControllerParams) -> float:
     """Gripper command (1 = open, 0 = closed) that puts the pads' faces `gap_m` apart in free air."""
     opening = params.pad_opening_c0 + params.pad_opening_c1 * gap_m + params.pad_opening_c2 * gap_m ** 2
     return min(1.0, max(0.0, opening))
+
+
+def fingertip_low_point(rotation, gap_m: float, params: ControllerParams) -> float:
+    """Height of the lowest fingertip corner relative to the TCP origin (negative: below it), for a TCP with
+    rotation matrix `rotation` and the pads' faces `gap_m` apart. Tilting the gripper lowers one fingertip."""
+    outer = 0.5 * gap_m + params.pad_thickness_m
+    return float(rotation[2][2] * fingertip_depth(gap_m, params) - abs(rotation[2][0]) * params.pad_half_width_m
+                 - abs(rotation[2][1]) * outer)
