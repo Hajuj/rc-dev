@@ -4,8 +4,11 @@ Stdlib only: imported by the runtime policy and by every dev tool.
 """
 from __future__ import annotations
 
-# Hugging Face org that owns every team model and dataset repo. Set once (backlog B02).
-HF_ORG: str = "CHANGE-ME"
+# Hugging Face namespace that owns every team model and dataset repo (backlog B02).
+# "mhagog" is a user account, not an org: only tokens of that account can write to it.
+HF_ORG: str = "mhagog"
+# The model repo we submit (repo root = /weights).
+SUBMISSION_MODEL_REPO: str = "rc-policy-weights"
 HF_ORG_PLACEHOLDER: str = "CHANGE-ME"
 
 # Commanded joint target at step 0 (pack docs/api.md; engine/rc_engine/embodiment.py HOME_Q).
