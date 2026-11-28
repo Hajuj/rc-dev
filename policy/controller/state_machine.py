@@ -205,7 +205,7 @@ class Controller:
         above = start + np.array([0.0, 0.0, p.approach_height_m])
         # The closed fingers push the same from any heading; try four for arm clearance.
         for heading in (yaw, yaw + np.pi / 2, yaw + np.pi, yaw - np.pi / 2):
-            result = self.kin.solve_ik(Pose(above, tcp_rotation(heading)), target)
+            result = self.kin.solve_ik(Pose(above, tcp_rotation(heading)), target, preserve_wrist_branch=True)
             if not result.ok:
                 continue
             try:
@@ -246,15 +246,16 @@ class Controller:
         for yaw in yaws:
             rotation = tcp_rotation(yaw)
             if washer_grasp is not None:
-                down = self.kin.solve_ik(Pose(grasp.position, rotation), target)
+                down = self.kin.solve_ik(Pose(grasp.position, rotation), target, preserve_wrist_branch=True)
                 if not down.ok:
                     continue
-                result = self.kin.solve_ik(Pose(above, rotation), down.q, local=True)
+                result = self.kin.solve_ik(Pose(above, rotation), down.q, local=True, preserve_wrist_branch=True)
             else:
-                result = self.kin.solve_ik(Pose(above, rotation), target)
+                result = self.kin.solve_ik(Pose(above, rotation), target, preserve_wrist_branch=True)
                 if not result.ok:
                     continue
-                down = self.kin.solve_ik(Pose(grasp.position, rotation), result.q, local=True)
+                down = self.kin.solve_ik(Pose(grasp.position, rotation), result.q, local=True,
+                                         preserve_wrist_branch=True)
             if not (result.ok and down.ok):
                 continue
             st.grasp, st.grasp_yaw = grasp, yaw
@@ -301,7 +302,7 @@ class Controller:
             shift = np.array([c * offset_tcp[0] - s * offset_tcp[1], s * offset_tcp[0] + c * offset_tcp[1], 0.0])
             position = release.position - shift
             above = np.array([*position[:2], max(self._carry_z(), position[2])])
-            result = self.kin.solve_ik(Pose(above, tcp_rotation(yaw)), target)
+            result = self.kin.solve_ik(Pose(above, tcp_rotation(yaw)), target, preserve_wrist_branch=True)
             if result.ok:
                 st.release = GraspCandidate(position, release.yaws, release.drop_m)
                 st.release_yaw = yaw
