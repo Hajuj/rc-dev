@@ -16,7 +16,8 @@ New backlog rows: propose them in your section; P1 adds them.
 - 12:40 [P1] Runtime folders live under `policy/` (`common/`, `controller/`, `perception/`, `taskspec/`); dev-only under `tools/` (`expert/`, `tasks_extra/`, `datagen/`, `train/`, `eval/`). `policy/` never imports `tools/`.
 - 12:40 [P1] `pack/` is unzipped locally and git-ignored (83 MB would eat the 200 MB repo limit).
 - 12:40 [P1] SimReady Hardware kit (projectsim, rev 827f45cd, CC-BY-4.0) is our single source of part geometry (`policy/common/kit.py`).
-- 13:05 [P1] HF namespace `mhagog` (user account); submission model repo `mhagog/rc-policy-weights` (public, ungated; e5810d5 holds the starter example weights).
+- 13:30 [P1] HF org `JobSeekers` replaces `mhagog`: everyone pushes with their own fine-grained token (write on JobSeekers). Submission model repo `JobSeekers/rc-policy-weights`; `mhagog/rc-policy-weights` left as is, unused.
+- ~~13:05 [P1] HF namespace `mhagog` (user account); submission model repo `mhagog/rc-policy-weights` (public, ungated; e5810d5 holds the starter example weights).~~
 - 12:40 [P1] HF_ORG lives only in `policy/common/config.py`; weights/datasets publish via `tools/hf_push.py`.
 
 ## Task backlog

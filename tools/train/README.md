@@ -7,5 +7,5 @@
 - Optional FLUX 3 Action LoRA (B28): ship merged, or base + adapter as subfolders; NATTEN flex-fna (KSI-030).
 
 Every training script calls `tools.hf_push.push("model", out_dir, repo_name, ...)` at the end and every
-`--push-every` epochs, so overnight runs publish without a human. The submission model repo (`mhagog/rc-policy-weights`, `SUBMISSION_MODEL_REPO`)
+`--push-every` epochs, so overnight runs publish without a human. The submission model repo (`JobSeekers/rc-policy-weights`, `SUBMISSION_MODEL_REPO`)
 assembles the components as subfolders. A100/H100 only for large training.

@@ -5,8 +5,7 @@ Stdlib only: imported by the runtime policy and by every dev tool.
 from __future__ import annotations
 
 # Hugging Face namespace that owns every team model and dataset repo (backlog B02).
-# "mhagog" is a user account, not an org: only tokens of that account can write to it.
-HF_ORG: str = "mhagog"
+HF_ORG: str = "JobSeekers"
 # The model repo we submit (repo root = /weights).
 SUBMISSION_MODEL_REPO: str = "rc-policy-weights"
 HF_ORG_PLACEHOLDER: str = "CHANGE-ME"
