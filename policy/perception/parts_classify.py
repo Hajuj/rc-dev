@@ -1,6 +1,7 @@
 """Recover a kit part's metric pose from a top-down wrist close look."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 import cv2
@@ -13,6 +14,7 @@ from policy.common.kit import KIT, KitPart, PartKind
 from policy.common.types import PartEstimate, StartState
 
 from .camera import Camera
+from .config import REFINE_PART_METAL_CONFIDENCE, REFINE_PART_METAL_MASKS, REFINE_PART_SHORTLIST
 
 _MAX_PRIOR_ERROR_MM = 35
 _MIN_BLOB_AREA_PX = 140
@@ -45,6 +47,10 @@ class _Shape:
     bore: tuple[np.ndarray, ...]
     tilts: tuple[float, ...]
     yaw_period: int
+
+
+_Projection = tuple[_Shape, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+_Foreground = tuple[np.ndarray, np.ndarray]
 
 
 def _rings(radius: float, levels: tuple[float, ...], samples: int, axis: int,
@@ -126,7 +132,7 @@ _SHAPES = _shapes()
 _BANK = tuple((shape, *_grid(shape), np.concatenate(shape.solids)) for shape in _SHAPES)
 
 
-def _foreground(mask: np.ndarray, pixel: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+def _foreground(mask: np.ndarray, pixel: np.ndarray) -> _Foreground | None:
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
@@ -144,22 +150,27 @@ def _foreground(mask: np.ndarray, pixel: np.ndarray) -> tuple[np.ndarray, np.nda
     return target, contour[:, 0, :].astype(float) + 0.5
 
 
-def _screen(camera: Camera, origin_mm: np.ndarray, observed: np.ndarray) -> list[tuple]:
-    shortlisted = []
+def _project_bank(camera: Camera, origin_mm: np.ndarray, part_id: str = "") -> Iterator[_Projection]:
     for shape, angles, rotation, vertices in _BANK:
+        if part_id and shape.part.part_id != part_id:
+            continue
         points = _world_points(vertices, rotation, np.zeros(2), origin_mm)
         uv = _project(points, camera)
         if not np.isfinite(uv).all():
             continue
-        residual = observed - _support(uv)
+        yield shape, angles, vertices, _support(uv), np.mean(uv, axis=1), np.mean(points[..., 2], axis=1)
+
+
+def _screen(camera: Camera, observed: np.ndarray, projections: Iterable[_Projection]) -> list[tuple]:
+    shortlisted = []
+    for shape, angles, vertices, support, centre, height_mm in projections:
+        residual = observed - support
         shifts_px = residual @ _SUPPORT_TRANSLATION
         error = np.mean((residual - shifts_px @ _DIRECTIONS.T) ** 2, axis=1)
-        centre = np.mean(uv, axis=1)
-        height = np.mean(points[..., 2], axis=1) * 0.001
         rays = camera.rays(centre)
         shifted = camera.rays(centre + shifts_px)
         offsets = (shifted[:, :2] / shifted[:, 2, None] - rays[:, :2] / rays[:, 2, None]) * (
-            (height - camera.position[2]) * 1000)[:, None]
+            (height_mm * 0.001 - camera.position[2]) * 1000)[:, None]
         error += np.maximum(0, np.linalg.norm(offsets, axis=1) - _MAX_PRIOR_ERROR_MM) ** 2
         best = int(np.argmin(error))
         shortlisted.append((float(error[best]), shape, vertices, angles[best], offsets[best]))
@@ -215,7 +226,7 @@ def _silhouette(shape: _Shape, camera: Camera, pos: np.ndarray, rot: np.ndarray,
     return 0.6 * outer_iou + 0.4 * rim_iou
 
 
-def _fit(foreground: tuple[np.ndarray, np.ndarray], camera: Camera,
+def _fit(foreground: _Foreground, camera: Camera,
          prior: np.ndarray, best: PartEstimate) -> PartEstimate:
     target, contour = foreground
     filled = target.copy()
@@ -226,7 +237,7 @@ def _fit(foreground: tuple[np.ndarray, np.ndarray], camera: Camera,
     spectrum = np.abs(np.fft.rfft(observed))
     hex_strength = np.interp(spectrum[6] / spectrum[0], _HEX_SUPPORT_RANGE, (0.0, 1.0))
     extent = np.linalg.norm(np.ptp(contour, axis=0))
-    for error, shape, vertices, angles, offset in _screen(camera, origin_mm, observed):
+    for error, shape, vertices, angles, offset in _screen(camera, observed, _project_bank(camera, origin_mm)):
         pos, rot = _refine(shape, vertices, angles, offset, camera, origin_mm, observed)
         score = _silhouette(shape, camera, pos, rot, target, filled)
         score -= 0.5 * np.sqrt(error) / extent
@@ -243,13 +254,56 @@ def _fit(foreground: tuple[np.ndarray, np.ndarray], camera: Camera,
     return best
 
 
-def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.ndarray) -> PartEstimate:
+def _rank_known(foregrounds: Iterable[_Foreground], camera: Camera, origin_mm: np.ndarray,
+                projections: tuple[_Projection, ...]) -> list[tuple]:
+    candidates = []
+    for target, contour in foregrounds:
+        filled = target.copy()
+        cv2.fillPoly(filled, [np.rint(contour - 0.5).astype(np.int32)], 1)
+        observed = _support(contour)
+        extent = np.linalg.norm(np.ptp(contour, axis=0))
+        for error, shape, vertices, angles, offset in _screen(camera, observed, projections):
+            rotation = _angles(shape, np.asarray(angles[0]), np.asarray(angles[1]))
+            points = _world_points(vertices, rotation, offset, origin_mm)[0]
+            pos = (points[0] - rotation[0] @ vertices[0]) * 0.001
+            penalty = 0.5 * np.sqrt(error) / extent
+            if shape.state == StartState.HEAD_UP:
+                penalty += _TIP_BALANCE_PENALTY
+            score = _silhouette(shape, camera, pos, rotation[0], target, filled) - penalty
+            candidates.append((score, shape, vertices, angles, offset, observed, target, filled, penalty))
+    return candidates
+
+
+def _fit_known(candidates: list[tuple], camera: Camera, origin_mm: np.ndarray,
+               best: PartEstimate, part_id: str) -> PartEstimate:
+    for _, shape, vertices, angles, offset, observed, target, filled, penalty in sorted(
+            candidates, key=lambda row: row[0], reverse=True)[:REFINE_PART_SHORTLIST]:
+        pos, rot = _refine(shape, vertices, angles, offset, camera, origin_mm, observed)
+        score = _silhouette(shape, camera, pos, rot, target, filled) - penalty
+        if score >= _MIN_IOU and score > best.confidence:
+            quat = Rotation.from_matrix(rot).as_quat(scalar_first=True)
+            best = PartEstimate("", part_id, tuple(pos.tolist()), tuple(quat.tolist()), shape.state, score)
+    return best
+
+
+def _foregrounds(masks: Iterable[np.ndarray], pixel: np.ndarray) -> Iterator[_Foreground]:
+    previous = None
+    for mask in masks:
+        foreground = _foreground(mask.astype(np.uint8), pixel)
+        if foreground is not None and (previous is None or not np.array_equal(previous, foreground[0])):
+            previous = foreground[0]
+            yield foreground
+
+
+def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.ndarray,
+                  *, part_id: str = "") -> PartEstimate:
     """Classify the part near base-frame `xy` and return its body origin and WXYZ rotation.
 
     The image is BGR and the wrist should look down from roughly 20 cm above the table. The
     returned track ID is empty: the caller owns association with the original detection.
     A poor silhouette match returns an unresolved estimate at the supplied prior. Rotation
     around a round part or between equivalent hex flats is only observable up to symmetry.
+    If a kit ID is supplied, only geometries for that part are considered.
     """
     prior = np.asarray(xy, dtype=float)
     fallback = PartEstimate("", "", (float(prior[0]), float(prior[1]), TABLE_Z_M),
@@ -269,15 +323,19 @@ def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.
     cool_shadow = ((sat <= _MAX_COOL_SATURATION) & (value >= _MIN_COOL_VALUE)
                    & (red_minus_blue <= _MAX_RED_MINUS_BLUE))
     best = fallback
-    previous = None
     masks = (bright, bright | cool_shadow,
              *(bright | ((sat <= s) & (value >= v)) for s, v in _SHADOW_THRESHOLDS))
-    for mask in masks:
-        foreground = _foreground(mask.astype(np.uint8), pixel)
-        if foreground is None or (previous is not None and np.array_equal(previous, foreground[0])):
-            continue
+    if part_id:
+        origin_mm = prior * 1000
+        projections = tuple(_project_bank(camera, origin_mm, part_id))
+        candidates = _rank_known(_foregrounds(masks, pixel), camera, origin_mm, projections)
+        # The known silhouette rejects other regions admitted by wider masks for a shaded shank.
+        if max((row[0] for row in candidates), default=0.0) < REFINE_PART_METAL_CONFIDENCE:
+            metal = (bright | ((sat <= s) & (value >= v)) for s, v in REFINE_PART_METAL_MASKS)
+            candidates.extend(_rank_known(_foregrounds(metal, pixel), camera, origin_mm, projections))
+        return _fit_known(candidates, camera, origin_mm, best, part_id)
+    for foreground in _foregrounds(masks, pixel):
         best = _fit(foreground, camera, prior, best)
         if best.confidence >= _STRONG_IOU:
             break
-        previous = foreground[0]
     return best
