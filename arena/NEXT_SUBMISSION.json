@@ -1,5 +1,5 @@
 {
- "at": "Sat 18:07",
+ "at": "Sat 21:52",
  "suite_version": 2,
  "banked": {
   "name": "cand-1715",
@@ -7,22 +7,32 @@
   "weights_repo": "JobSeekers/rc-policy-weights",
   "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab"
  },
- "candidate": "cand-1830",
- "sha": "5ab895db2961ef0f8ca9bd2427caf20a18c813b1",
+ "candidate": "main-6042943",
+ "sha": "60429439e29f5937302995886222ad5ba7ae2c90",
  "weights_repo": "JobSeekers/rc-policy-weights",
  "revision": "033650d00d1f3e3fd9001c1cde5eb25782a09b30",
- "ranked_points": 8.103038533834587,
+ "ranked_points": 37.60567888471178,
  "banked_points": 7.9609555137844605,
  "ci": {
   "n": 180,
   "tasks": 31,
-  "delta": 0.14198452380952387,
-  "lo": 0.12324880952380961,
-  "hi": 0.16062619047619037
+  "delta": 29.60511071428572,
+  "lo": 24.10569166666667,
+  "hi": 34.500434523809524
  },
  "on_origin": [
-  "origin/arena/cand-1830"
+  "origin/arch/scene",
+  "origin/arch/scene-cand",
+  "origin/arch/scene-washer",
+  "origin/devin/1795889128-arena-v13-learned",
+  "origin/devin/act-latency-l4",
+  "origin/devin/b13-far-survey",
+  "origin/devin/b28-flux-bench",
+  "origin/devin/onedge-m24-reacquire",
+  "origin/devin/onedge-nut-pocket",
+  "origin/devin/skill-matrix",
+  "origin/main"
  ],
  "action": "keep",
- "reason": "cand-1830 not better than banked by \u2265 1 pt beyond seed noise (\u0394 +0.14, CI [+0.12, +0.16])"
+ "reason": "main-6042943: hidden-proxy gain but public split 47.2 < banked 48.7 (proxy uncalibrated: #114 hidden 0.00)"
 }

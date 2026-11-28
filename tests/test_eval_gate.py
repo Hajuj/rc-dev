@@ -64,14 +64,21 @@ def test_reuse_runs_that_cover_the_request(monkeypatch) -> None:
            "episodes": [{"task": f"t{i}", "seed": s} for i in range(40) for s in range(5)][8:]}  # a lost shard
     assert matches(big, arm, [f"t{i}" for i in range(40)], [0, 1, 2, 3, 4], "public", "f864e36a")
     assert wanted(episodes, ["u"], [1, 2]) == [{"task": "u", "seed": 1}, {"task": "u", "seed": 2}]
+    learned_arm = Arm("baseline", head, "a67a2c5dee192e70", "v13-learned")
+    learned_payload = {**payload, "meta": {**payload["meta"], "image": "v13-learned"}}
+    assert matches(learned_payload, learned_arm, ["t"], [0, 1], "public", "f864e36a")
+    assert not matches(payload, learned_arm, ["t"], [0, 1], "public", "f864e36a")
+    assert not matches(learned_payload, arm, ["t"], [0, 1], "public", "f864e36a")
 
-    learned = {**payload, "eval_image": "v13-learned"}
-    assert not matches(learned, arm, ["t"], [0], "public", "f864e36a")
     monkeypatch.setenv("RC_EVAL_IMAGE", "v13-learned")
-    assert matches(learned, arm, ["t"], [0], "public", "f864e36a")
-    assert not matches({**learned, "evaluation_mode": "privileged"}, arm, ["t"], [0], "public", "f864e36a")
-    assert not matches(payload, arm, ["t"], [0], "public", "f864e36a")
-    assert not matches({**payload, "eval_image": "scripted"}, arm, ["t"], [0], "public", "f864e36a")
+    assert not matches({**learned_payload, "evaluation_mode": "privileged"}, learned_arm, ["t"], [0],
+                       "public", "f864e36a")
+    assert matches(payload, arm, ["t"], [0], "public", "f864e36a")
+    assert matches({**payload, "eval_image": "scripted"}, arm, ["t"], [0], "public", "f864e36a")
+    legacy_learned = {**payload, "eval_image": "v13-learned"}
+    assert not matches(legacy_learned, arm, ["t"], [0], "public", "f864e36a")
+    assert matches(legacy_learned, learned_arm, ["t"], [0], "public", "f864e36a")
+    assert matches({**learned_payload, "eval_image": "scripted"}, learned_arm, ["t"], [0], "public", "f864e36a")
 
 
 def test_fixed_matrix_column_validates_policy_pin_and_schedule(monkeypatch) -> None:
@@ -81,11 +88,13 @@ def test_fixed_matrix_column_validates_policy_pin_and_schedule(monkeypatch) -> N
     monkeypatch.setattr(gate, "_full_sha", lambda sha: sha)
     arm = Arm("candidate", "testcommit", "c5bf13442")
     payload = {"matrix_identity": manifest["matrix_identity"],
-               "meta": {"pack": "a4979fcf", "commit": "testcommit", "weights": "Org/model@c5bf134"},
+               "meta": {"pack": "a4979fcf", "commit": "testcommit", "weights": "Org/model@c5bf134",
+                        "image": "v13-learned"},
                "config": {"tasks": ["t"], "seeds": [31001], "profile": "eval", "act_budget_s": 60},
                "episodes": [{"task": "t", "seed": 31001, "success": True, "score": 91.0}]}
     column = gate.matrix_column(manifest, payload, arm, "Org/model")
     assert (column["completed"], column["returned"], column["scheduled"], column["mean_points"]) == (1, 1, 1, 91)
+    assert column["image"] == "v13-learned"
     result = {**compare({}, {}, expected=1), "skill_matrix": {"candidate": column}}
     assert "| 1/1; 91.00 |" in gate.report_md(result, {"candidate": arm, "baseline": arm}, {}, "")
     with pytest.raises(ValueError, match="policy pin"):

@@ -39,7 +39,7 @@ except ImportError as exc:  # dev-only: Modal is not in the judged image, which 
 
 from tools.eval.modal_engine import GPU, EngineProcesses, gl_renderer
 from tools.eval.shards import (POLICY_PACKAGES, Job, by_task, judged_pins, lanes, parse_seeds, planned_cost_usd,
-                               resolve_tasks, shard_jobs)
+                               resolve_tasks, shard_jobs, validate_rollout_device)
 from tools.run_meta import app_tags, max_gpus, record_run
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -61,7 +61,8 @@ V13_IMAGE = "ghcr.io/lucasucal/rc-policy@sha256:35798e9e7beb1bad67e375b3b8b6ad41
 LEARNED = EVAL_IMAGE == "v13-learned"
 # GPU fallbacks in order: L4s alone queued 10-13 min, and any NVIDIA GPU renders through EGL. RC_ENGINE_GPU=none: CPU.
 GPUS: list[str] | None = None if GPU is None else [
-    g.strip() for g in os.environ.get("RC_EVAL_GPUS", f"{GPU},A10G,L40S").split(",") if g.strip()]
+    g.strip() for g in os.environ.get("RC_EVAL_GPUS", "L40S" if LEARNED else f"{GPU},A10G,L40S").split(",")
+    if g.strip()]
 # Score a committed policy (e.g. the last submission, for the pre-submit gate) instead of the working tree.
 SOURCE_COMMIT = os.environ.get("RC_EVAL_COMMIT", "")
 POLICY_PATHS = ("policy", "rc_sdk", "manifest.json")
@@ -191,7 +192,8 @@ def _local_meta(weights_repo: str, sha: str) -> dict[str, str]:
     from tools.eval.run_eval import _git_commit, _pack_revision
 
     commit = _git("rev-parse", "--short", SOURCE_COMMIT).decode().strip() if SOURCE_COMMIT else _git_commit()
-    return {"commit": commit, "pack": _pack_revision(), "weights": f"{weights_repo}@{sha[:7]}"}
+    return {"commit": commit, "pack": _pack_revision(), "weights": f"{weights_repo}@{sha[:7]}",
+            "image": EVAL_IMAGE}
 
 
 @app.local_entrypoint()
@@ -207,16 +209,13 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit("the engine refuses options.room with the eval profile")
     if profile not in ("public", "eval"):
         raise SystemExit(f"--profile must be public or eval, got {profile!r}")
-    if EVAL_IMAGE not in ("scripted", "v13-learned"):
-        raise SystemExit(f"unknown RC_EVAL_IMAGE: {EVAL_IMAGE!r}")
-    if LEARNED and not privileged and (pairs != 1 or not GPUS):
-        raise SystemExit("v13-learned requires one policy per GPU (--pairs 1) and a CUDA GPU")
+    validate_rollout_device(EVAL_IMAGE, privileged=privileged, gpu=bool(GPUS), pairs=pairs)
     if scene_trace:
         entry = json.loads((SOURCE / "manifest.json").read_text())["entry_point"]
         if entry != "policy.learned.scene_policy:ScenePolicy":
             raise SystemExit("--scene-trace requires the ScenePolicy entry point")
     identity = load_matrix_identity(Path(EXTRA_TASKS)) if EXTRA_TASKS else None
-    if privileged and (GPUS or not identity or scene_trace or room):
+    if privileged and (not identity or scene_trace or room):
         raise SystemExit("--privileged requires RC_ENGINE_GPU=none and a matrix task pack, without --room or --scene-trace")
     repo = resolve_repo_id(weights_repo)
     config = EvalConfig(resolve_tasks(tasks), parse_seeds(seeds), profile, room or None, act_budget, max_steps or None)
@@ -272,7 +271,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     save_run(rows, config, meta, label, record=record, note=note_text,
              source=f"eval (modal {'+'.join(sorted(gpus))})",
              extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
-                    "modal_app_id": app.app_id, "eval_image": EVAL_IMAGE, "matrix_identity": identity,
+                    "modal_app_id": app.app_id, "matrix_identity": identity,
                     "evaluation_mode": "privileged" if privileged else "camera",
                     "weights_sha": sorted(shas), "policy_logs": policy_logs, "renderers": sorted(renderers)})
     software = [r for r in renderers if any(s in r.lower() for s in ("llvmpipe", "softpipe", "osmesa", "none"))]

@@ -61,6 +61,7 @@ class Arm:
     name: str  # "candidate" or "baseline"
     commit: str  # full sha
     revision: str  # model repo revision (full or prefix)
+    image: str = "scripted"
 
 
 @dataclass(frozen=True)
@@ -179,19 +180,22 @@ def requested_matrix_identity() -> dict | None:
     return load_matrix_identity(Path(directory)) if directory else None
 
 
+def saved_image(payload: dict[str, Any]) -> str:
+    return payload.get("meta", {}).get("image", payload.get("eval_image", "scripted"))
+
+
 def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack: str, *,
             matrix_identity: dict | None = None) -> bool:
     """A saved modal_eval run (episodes.json) that can stand in for this arm and profile: same commit, weights, pack
-    profile, policy image and matrix identity, its tasks and seeds cover the requested ones, and at most MAX_CACHED_MISSING of those episodes are
-    missing (an infra error lost a shard). The comparison only pairs episodes both arms have."""
+    profile, policy image and matrix identity. Its tasks and seeds cover the request, with at most
+    MAX_CACHED_MISSING of those episodes missing. The comparison only pairs episodes both arms have."""
     config, meta = payload.get("config", {}), payload.get("meta", {})
     if payload.get("evaluation_mode", "camera") != "camera":
         return False
     if payload.get("matrix_identity") != matrix_identity:
         return False
-    if payload.get("eval_image", "scripted") != os.environ.get("RC_EVAL_IMAGE", "scripted"):
-        return False
-    if not str(meta.get("weights", "")).endswith("@" + arm.revision[:7]):
+    if (saved_image(payload) != arm.image
+            or not str(meta.get("weights", "")).endswith("@" + arm.revision[:7])):
         return False
     if not set(tasks) <= set(config.get("tasks", [])) or not set(seeds) <= set(config.get("seeds", [])):
         return False
@@ -224,7 +228,8 @@ def cached_run(arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack:
 
 
 def launch(arm: Arm, profile: str, label: str, args: argparse.Namespace, log: Path) -> subprocess.Popen[bytes]:
-    env = {**os.environ, "RC_EVAL_COMMIT": arm.commit, "RC_EVAL_MAX_CONTAINERS": str(args.per_arm_gpus)}
+    env = {**os.environ, "RC_EVAL_COMMIT": arm.commit, "RC_EVAL_MAX_CONTAINERS": str(args.per_arm_gpus),
+           "RC_EVAL_IMAGE": arm.image}
     cmd = ["modal", "run", "-m", "tools.eval.modal_eval", "--revision", arm.revision, "--weights-repo",
            args.weights_repo, "--tasks", args.tasks, "--seeds", args.seeds, "--profile", profile,
            "--pairs", str(args.pairs), "--shard-size", str(args.shard_size), "--label", label]
@@ -272,7 +277,7 @@ def matrix_column(manifest: dict, payload: dict, arm: Arm, weights_repo: str) ->
     completed, returned, scheduled, _, mean_points = matrix_metrics(tasks, rows)
     return {"completed": completed, "returned": returned, "scheduled": scheduled,
             "mean_points": mean_points, "identity": manifest["matrix_identity"],
-            "eval_image": payload.get("eval_image", "scripted")}
+            "image": saved_image(payload)}
 
 
 def report_md(result: dict[str, Any], arms: dict[str, Arm], sources: dict[str, str], spec: str) -> str:
