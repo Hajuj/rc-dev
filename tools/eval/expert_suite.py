@@ -169,6 +169,10 @@ def record_goals(episode: Episode, env: Any) -> None:
                       "wrong_seat": g.wrong_seat, "distance_mm": round(1000 * float(g.distance), 1),
                       "doneness": round(float(g.doneness), 2), "limit": g.quality_limit} for g in evaluation.goals]
     episode.violations = [str(v) for v in evaluation.violations]
+    if not evaluation.order_ok:
+        episode.violations.append("order")
+    if not evaluation.decoys_clear:
+        episode.violations.append("decoy")
 
 
 def record_phase(episode: Episode, controller: Any, step: int) -> None:
@@ -176,7 +180,8 @@ def record_phase(episode: Episode, controller: Any, step: int) -> None:
     state = getattr(controller, "state", None)
     if state is None:
         return
-    entry = [step, int(state.placement_index), state.phase.value]
+    entry = [step, int(state.placement_index), state.phase.value, int(state.retries), int(state.topples),
+             len(state.notes)]
     if not episode.timeline or episode.timeline[-1][1:] != entry[1:]:
         episode.timeline.append(entry)
 

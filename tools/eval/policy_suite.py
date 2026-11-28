@@ -187,7 +187,7 @@ def _drive(episode: PolicyEpisode) -> None:
     record_peaks(episode, result)
     record_goals(episode, env)
     controller = getattr(getattr(_policy, "episode", None), "controller", None)
-    episode.notes = list(getattr(getattr(controller, "state", None), "notes", []))[:6]
+    episode.notes = list(getattr(getattr(controller, "state", None), "notes", []))[:8]
     episode.act_seconds, episode.act_max_s = round(episode.act_seconds, 3), round(episode.act_max_s, 3)
     if result is not None:
         episode.success, episode.points = bool(result.success), float(result.score)
