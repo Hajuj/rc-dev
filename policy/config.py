@@ -9,6 +9,10 @@ import json
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
+WASHER_FOLLOWER_SWEEP_M = (0.008, 0.031, 0.102, 0.106)
+WASHER_PAD_SWEEP_M = (0.014, 0.010, 0.073, 0.139)
+WASHER_SPRING_SWEEP_M = (0.020, 0.084, 0.050)
+
 
 @dataclass(frozen=True)
 class ControllerParams:
@@ -42,6 +46,19 @@ class ControllerParams:
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
     settle_before_release_steps: int = 4
+    # Flat washer pinch at the ends of the 2F-140 pads, and controlled placement.
+    washer_grasp_height_m: float = 0.135
+    washer_cart_speed_mps: float = 0.12
+    washer_settle_steps: int = 6
+    washer_carry_clearance_m: float = 0.025
+    washer_tray_clearance_m: float = 0.034
+    washer_bore_clearance_m: float = 0.008
+    washer_bore_position_tol_m: float = 0.005  # venue WASHER_CENTRE_TOL
+    washer_bore_max_retries: int = 2
+    washer_fixture_wall_m: float = 0.004
+    washer_fixture_wall_top_m: float = 0.022
+    washer_finger_lateral_margin_m: float = 0.002
+    washer_pad_depth_per_radius: float = 0.22
 
 
 DEFAULT_PARAMS = ControllerParams()
