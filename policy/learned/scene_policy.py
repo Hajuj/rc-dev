@@ -223,7 +223,7 @@ class ScenePolicy(Policy):
             if self._after_look(ep, obs) or self._queue_return(ep):
                 return self._pop_look(ep, step)
         elif ep.controller is not None and ep.spec is not None and ep.controller.drop_recovery_xy is not None:
-            if self._queue_drop_look(ep):
+            if self._queue_drop_look(ep) or self._queue_block_look(ep, DROP_BLOCK_LOOK):
                 return self._pop_look(ep, step)
             ep.controller.resolve_drop_recovery(False, ep.spec.ordered)
         elif (self._needs_verify(ep) and self._queue_block_look(ep, VERIFY_LOOK)) or \
