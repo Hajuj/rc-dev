@@ -157,6 +157,12 @@ def test_new_episode_resets_state(policy: TeamPolicy) -> None:
     assert list(policy.state.target) == pytest.approx(list(HOME_Q), abs=1e-12) and policy.state.gripper == 1.0
 
 
+def test_goal_camera_matches_home_pose(policy: TeamPolicy) -> None:
+    pose = policy.kin.wrist_camera(HOME_Q)
+    assert policy.goal_camera.position.tolist() == pytest.approx(pose.position.tolist())
+    assert policy.goal_camera.rotation.ravel().tolist() == pytest.approx(pose.rotation.ravel().tolist())
+
+
 class _ScriptedController:
     """Returns a fixed chunk; stands in for the real controller to exercise tracking and chunking."""
 

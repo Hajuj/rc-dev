@@ -123,11 +123,10 @@ class TeamPolicy(Policy):
         from policy.episode import EpisodeState
         from policy.kinematics import Kinematics
         from policy.perception.camera import camera_from_mujoco
-        from policy.taskspec.config import GOAL_ARM_Q
 
         self.kin = Kinematics()
         self.state = EpisodeState(self.kin)
-        pose = self.kin.wrist_camera(GOAL_ARM_Q)
+        pose = self.kin.wrist_camera(HOME_Q)
         self.goal_camera = camera_from_mujoco(pose.position, pose.rotation)
         self.controller_cls = Controller
         try:
