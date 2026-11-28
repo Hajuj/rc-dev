@@ -3,7 +3,7 @@ and say whether the candidate is better. Submit only on PASS.
 
     MODAL_PROFILE=<you> python -m tools.eval.gate --baseline-commit <last submitted sha> \
         --baseline-revision <its model sha> --candidate-revision <model sha to submit> \
-        [--candidate-commit HEAD] [--tasks default] [--seeds 0-2] [--profiles public,eval] [--gpus 40]
+        [--candidate-commit HEAD] [--tasks default] [--seeds 0-2] [--profiles public,eval] [--gpus 40] [--image IMAGE]
 
 Each (arm, profile) is one `modal run -m tools.eval.modal_eval` with `RC_EVAL_COMMIT` set, all started at once.
 A complete earlier run with the same commit, weights, pack, tasks, seeds and profile (any runs/*/episodes.json without
@@ -323,7 +323,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tasks", default="default")
     ap.add_argument("--seeds", default="0-2", help="0-2 for hourly gates; 0-4 only for decisions that matter")
     ap.add_argument("--profiles", default="public,eval")
-    ap.add_argument("--pairs", type=int, default=4)
+    images = ("scripted", "v13-learned")
+    ap.add_argument("--image", choices=images, default=os.environ.get("RC_EVAL_IMAGE", "scripted"),
+                    help="policy image for both arms (default: RC_EVAL_IMAGE or scripted)")
+    ap.add_argument("--pairs", type=int, help="policy/engine pairs per GPU (default: 1 for v13-learned, otherwise 4)")
     ap.add_argument("--shard-size", type=int, default=8)
     ap.add_argument("--gpus", type=int, default=GPU_BUDGET,
                     help="GPUs at once for the whole gate, split evenly over the arms that launch")
@@ -336,6 +339,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="sim-only decision: force/momentum/power peaks warn instead of FAIL "
                          "(never real-arm clearance)")
     args = ap.parse_args(argv)
+    if args.image not in images:
+        ap.error(f"unknown RC_EVAL_IMAGE: {args.image!r}")
+    if args.pairs is None:
+        args.pairs = 1 if args.image == "v13-learned" else 4
 
     arms = {}
     for name, ref, rev in (("candidate", args.candidate_commit, args.candidate_revision),
@@ -343,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
         sha = _full_sha(ref)
         if not sha:
             ap.error(f"unknown {name} commit {ref!r} (fetch it first)")
-        arms[name] = Arm(name, sha, rev)
+        arms[name] = Arm(name, sha, rev, args.image)
     matrix = {}
     matrix_paths = {"candidate": args.candidate_matrix, "baseline": args.baseline_matrix}
     if args.matrix_manifest or any(matrix_paths.values()):

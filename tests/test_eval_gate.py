@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tools.eval import gate
+from tools.eval import run_eval
 from tools.eval.gate import Arm, compare, keyed, matches, wanted
 from tools.tasks_extra.skill_matrix import matrix_identity
 
@@ -127,6 +129,34 @@ def test_cache_rejects_matrix_results_from_another_seed_set(tmp_path, monkeypatc
     path.write_text(gate.json.dumps(payload))
     assert gate.cached_run(arm, ["mx_001"], [31001], "eval", "a4979fcf") == run
     assert not matches(payload, arm, ["mx_001"], [31001], "eval", "a4979fcf")
+
+
+@pytest.mark.parametrize(("flags", "image", "pairs"),
+                         [([], "v13-learned", "1"), (["--image", "scripted"], "scripted", "4")])
+def test_gate_uses_requested_image_for_both_cache_and_launch(tmp_path, monkeypatch, flags, image, pairs) -> None:
+    seen_cache, seen_launch = [], []
+
+    def cache_miss(arm, *args):
+        seen_cache.append((arm.name, arm.image))
+        return None
+
+    def fake_popen(cmd, *, env, stdout, **kwargs):
+        seen_launch.append((env["RC_EVAL_COMMIT"], env["RC_EVAL_IMAGE"], cmd[cmd.index("--pairs") + 1]))
+        return SimpleNamespace(wait=lambda: 1)
+
+    monkeypatch.setenv("RC_EVAL_IMAGE", "v13-learned")
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gate, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(gate, "_full_sha", lambda ref: ref)
+    monkeypatch.setattr(gate, "LAUNCH_GAP_S", 0)
+    monkeypatch.setattr(gate, "cached_run", cache_miss)
+    monkeypatch.setattr(gate.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(run_eval, "_pack_revision", lambda: "a4979fcf")
+    assert gate.main(["--candidate-commit", "candidate", "--candidate-revision", "abcdef1",
+                      "--baseline-commit", "baseline", "--baseline-revision", "abcdef2",
+                      "--tasks", "mx_001", "--seeds", "31001", "--profiles", "eval", *flags]) == 1
+    assert sorted(seen_cache) == [("baseline", image), ("candidate", image)]
+    assert sorted(seen_launch) == [("baseline", image, pairs), ("candidate", image, pairs)]
 
 
 def test_gpu_budget_is_split_over_launched_arms_only() -> None:
