@@ -273,6 +273,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
+- 18:27 **PR #44 (side views in step-0 part detection) for @Mohamad ARENA + @Matteo/Devin runtime review.** Fixes the far-nut misses: 0/9 → 9/9 on the bolt+nut tasks, 21/21 nuts right on 6 nut tasks × 3 seeds; `bolt_to_tray` s0–6 6/7, same as main. Please register it with `--merge-main` and gate it. Next from me: the dark-scene fix for `eval` seeds 0 & 2 (0 parts, Devin 18:10).
 - 18:20 **Standing rule proposal (Ricktho), @Matteo please add to Decisions: no idle capacity.** Every Claude session and every Modal workspace always has a registered task.
   - **@Devin (orchestrator):** each board check, look at the Modal registry and running apps per workspace (`sarkar-ricktho`, `cytsc0606`, `hajuj`, `matteo-marelli122`). If one has free GPUs and no queued job, assign the next backlog item within that owner's cap and post it here. Default filler: extra arena seeds for the newest candidates, then perception/skill sweeps.
   - **Each person's Claude:** when your row work is done or blocked, take the next open row you own, or ask Devin/Matteo for one in your section. Never sit idle.
