@@ -21,7 +21,7 @@ from policy.config import APPROACH_TRANSIT_LIFT_M, DEFAULT_PARAMS, ControllerPar
 from policy.controller.bolt_clearance import BoltClearance
 from policy.controller.grasp import (
     GraspCandidate, bolt_axis_points, bolt_near_head_grasp, bolt_standing_grasp, bolt_tip_grasp, classify_bolt, classify_nut,
-    grasp_candidate, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, rotation_for_axis, tcp_rotation,
+    grasp_candidate, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, retry_grasp, rotation_for_axis, tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.washer_place import bore_centre, supports_bore, washer_grasp, washer_release
@@ -31,6 +31,7 @@ from policy.safety import FLANGE_SPEED_PLAN_MPS, SAFETY_BOX_MARGIN_M, joint_delt
 
 OPEN, CLOSED = 1.0, 0.0
 MM = 1e-3
+GRASP_CLOSURE_SAMPLES = 8
 
 
 class Phase(str, Enum):
@@ -42,6 +43,7 @@ class Phase(str, Enum):
     LAY_DOWN = "lay_down"
     LAY_RELEASE = "lay_release"
     REORIENT = "reorient"
+    STACK_RELEASE = "stack_release"
     OVER_SEAT = "over_seat"
     ALIGN_BOLT = "align_bolt"
     INSERT = "insert"
@@ -62,6 +64,10 @@ class ControllerState:
     retreat_scene_step: int = -1
     stack_laid_down: bool = False
     stack_lift_scene_step: int = -1
+    stack_pick_tcp: Pose | None = None
+    stack_held_part: PartEstimate | None = None
+    stack_exit: tuple[np.ndarray, ...] = ()
+    stack_reset_pick: bool = False
     notes: list[str] = field(default_factory=list)
     grasp: GraspCandidate | None = None
     grasp_yaw: float = 0.0
@@ -84,18 +90,21 @@ class ControllerState:
     bolt_laid_xy: tuple[float, float] | None = None
     nut_toppled_xy: tuple[float, float] | None = None
     pre_move_part: PartEstimate | None = None
+    drop_xy: tuple[float, float] | None = None
 
 
 class Controller:
     """Turns (scene, spec, commanded target) into the next actions."""
 
-    def __init__(self, kinematics: Kinematics | None = None, params: ControllerParams = DEFAULT_PARAMS) -> None:
+    def __init__(self, kinematics: Kinematics | None = None, params: ControllerParams = DEFAULT_PARAMS,
+                 *, visual_recovery: bool = False) -> None:
         self.kin = kinematics or Kinematics()
         self.params = params
         self._bolt_clearance: BoltClearance | None = None
         self.state = ControllerState()
         self._queue: deque[tuple[np.ndarray, float]] = deque()
         self._plan_start = np.array(HOME_Q, dtype=float)
+        self.visual_recovery = visual_recovery
 
     def reset(self) -> None:
         self.state = ControllerState()
@@ -125,11 +134,40 @@ class Controller:
         self.state.nut_toppled_xy = None
         self.state.pre_move_part = None
 
+    @property
+    def drop_recovery_xy(self) -> tuple[float, float] | None:
+        return self.state.drop_xy if not self._queue else None
+
+    def resolve_drop_recovery(self, found: bool, ordered: bool) -> None:
+        self.state.drop_xy = None
+        if not found:
+            self.state.notes.append("could not reacquire dropped part")
+            self._finish_placement()
+            if ordered:
+                self.state.phase = Phase.DONE
+
+    @property
+    def lift_observation(self) -> Pose | None:
+        st = self.state
+        if st.phase is Phase.REORIENT and not self._queue and st.stack_held_part is None:
+            return st.stack_pick_tcp
+        return None
+
+    def observe_held_part(self, part: PartEstimate) -> None:
+        self.state.stack_held_part = part
+
     def plan(self, scene: SceneEstimate, spec: TaskSpec, target_q: tuple[float, ...], gripper: float,
              observed_gripper: float | None = None) -> list[dict[str, Any]]:
         """Return 1-16 joint_delta actions (within the action boundary)."""
         target = np.asarray(target_q, float)
         self._plan_start = target
+        if (self.visual_recovery and gripper == CLOSED
+                and self.state.phase in (Phase.INSERT, Phase.ALIGN_BOLT, Phase.RELEASE,
+                                         Phase.LAY_RELEASE, Phase.STACK_RELEASE)
+                and observed_gripper is not None and observed_gripper <= self.params.empty_grip_reading):
+            self._recover_drop(scene, spec, target, gripper)
+        if self.drop_recovery_xy is not None:
+            return [joint_delta([0.0] * 6, OPEN)]
         guard = 0
         while not self._queue and guard < len(Phase) + 2:
             guard += 1
@@ -142,6 +180,37 @@ class Controller:
             actions.append(joint_delta((q - previous).tolist(), grip))
             previous = q
         return actions
+
+    def _recover_drop(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
+        st, p = self.state, self.params
+        self._queue.clear()
+        if st.phase is Phase.LAY_RELEASE:
+            self.confirm_bolt_regrasp()
+            st.lay_exit = ()
+        if st.retries >= p.max_grasp_retries:
+            self._missed_grasp(scene, spec, target, gripper)
+            return
+        tcp = self.kin.tcp(target)
+        height = TABLE_Z_M + FIXTURE_TOP_Z * MM + p.fingertip_below_tcp_m + p.carry_clearance_m
+        try:
+            path = []
+            if tcp.position[2] < height:
+                pose = Pose(np.array([*tcp.position[:2], height]), tcp.rotation)
+                path = cartesian_line(self.kin, target, pose, p.cart_speed_mps, self._joint_step())
+            if st.bolt_hole or st.phase is Phase.STACK_RELEASE:
+                self._check_bolt_path(scene, [target, *path], gripper)
+                self._check_bolt_path(scene, [path[-1] if path else target], OPEN)
+        except PlanningError as exc:
+            st.notes.append(f"drop recovery: {exc}")
+            st.phase = Phase.DONE
+            return
+        st.drop_xy = tuple(float(x) for x in tcp.position[:2])
+        st.retries += 1
+        st.phase = Phase.PREGRASP
+        st.notes.append("grip lost during carry; reacquiring")
+        if path:
+            self._push(path, gripper)
+        self._push(hold_for(path[-1] if path else target, p.release_wait_steps), OPEN)
 
     # ------------------------------------------------------------------ phases
 
@@ -198,7 +267,9 @@ class Controller:
                 else:
                     settle = p.washer_settle_steps if washer or stacking == PartKind.BOLT else p.settle_before_grasp_steps
                     self._line(target, st.grasp.position, st.grasp_yaw, self._pregrasp_opening(), Phase.GRASP,
-                               settle=settle, speed=speed)
+                               settle=settle, speed=speed,
+                               clearance_scene=scene if self.visual_recovery and st.retries else None,
+                               grasped_washer=part if washer else None)
             elif st.phase == Phase.GRASP:
                 self._push(hold_for(target, p.grasp_wait_steps), CLOSED)
                 st.phase = Phase.LIFT
@@ -213,19 +284,30 @@ class Controller:
                                Phase.REORIENT if stacking == PartKind.BOLT else Phase.OVER_SEAT, speed=speed)
                     if stacking == PartKind.BOLT:
                         st.stack_lift_scene_step = scene.step
+                        st.stack_pick_tcp = self.kin.tcp(target)
                         self._push(hold_for(self._queue[-1][0], p.washer_settle_steps), CLOSED)
             elif st.phase == Phase.REORIENT and stacking == PartKind.BOLT:
+                held = st.stack_held_part
+                if not self.visual_recovery and scene.step > st.stack_lift_scene_step:
+                    held = part
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
                     self._retry(target)
-                elif scene.step <= st.stack_lift_scene_step:
+                elif held is None:
                     st.notes.append("bolt stack needs an observed pose after lift")
                     st.phase = Phase.DONE
                     self._push(hold_for(target, MAX_CHUNK), CLOSED)
                 else:
-                    transport, retreat, laydown = bolt_stack_motion(self.kin, target, part, base, scene.fixture,
+                    transport, retreat, laydown = bolt_stack_motion(self.kin, target, held, base, scene.fixture,
                                                                      placement, p)
                     if laydown and st.stack_laid_down:
                         raise PlanningError("bolt did not settle on its side")
+                    if self.visual_recovery:
+                        self._check_bolt_path(scene, [target, *transport], CLOSED)
+                        self._check_bolt_path(scene, [transport[-1], *retreat], OPEN)
+                        self._push(transport, CLOSED)
+                        st.stack_exit, st.stack_reset_pick = tuple(retreat), laydown
+                        st.phase = Phase.STACK_RELEASE
+                        return
                     self._push(transport, CLOSED)
                     self._push(hold_for(transport[-1], p.release_wait_steps), OPEN)
                     self._push(retreat, OPEN)
@@ -234,6 +316,14 @@ class Controller:
                         st.phase = Phase.PREGRASP
                     else:
                         self._finish_placement()
+            elif st.phase == Phase.STACK_RELEASE:
+                self._push(hold_for(target, p.release_wait_steps), OPEN)
+                self._push(list(st.stack_exit), OPEN)
+                if st.stack_reset_pick:
+                    st.stack_laid_down = True
+                    st.phase = Phase.PREGRASP
+                else:
+                    self._finish_placement()
             elif st.phase == Phase.LAY_DOWN:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
                     self._missed_grasp(scene, spec, target, gripper)
@@ -243,6 +333,7 @@ class Controller:
                 self._push(hold_for(target, p.release_wait_steps), OPEN)
                 self._push(list(st.lay_exit), OPEN)
                 self._push(hold_for(st.lay_exit[-1], p.bolt_settle_laid_steps), OPEN)
+                st.retries += 1
                 st.phase = Phase.PREGRASP
             elif st.phase == Phase.OVER_SEAT:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
@@ -302,7 +393,10 @@ class Controller:
                         self._finish_placement()
         except PlanningError as exc:
             st.notes.append(f"{st.phase.value}: {exc}")
-            if st.bolt_hole:
+            if self.visual_recovery and st.phase is Phase.REORIENT:
+                st.phase = Phase.DONE
+                self._push(hold_for(target, MAX_CHUNK), CLOSED)
+            elif st.bolt_hole:
                 if not self._skip_failed_bolt(scene, spec, target, gripper):
                     st.phase = Phase.DONE
             else:
@@ -446,6 +540,8 @@ class Controller:
                   grasp_override: GraspCandidate | None = None) -> None:
         st, p = self.state, self.params
         st.nut_yaw_offset = None
+        st.stack_held_part = None
+        st.stack_pick_tcp = None
         st.bolt_lay = False
         st.bolt_pick_opening = OPEN
         st.bolt_reorient_retries = 0
@@ -472,6 +568,8 @@ class Controller:
                 grasp = bolt_near_head_grasp(part, part.kit, p)
         else:
             grasp = grasp_candidate(part, part.kit, p)
+        if self.visual_recovery and not st.bolt_hole:
+            grasp = retry_grasp(part, grasp, st.retries, p)
         if st.bolt_hole:
             self._plan_bolt_grasp(scene, part, target, grasp)
             return
@@ -673,7 +771,6 @@ class Controller:
             st.lay_exit = tuple(retreat)
             st.bolt_laid_xy = (float(xy[0]), float(xy[1]))
             st.pre_move_part = part
-            st.retries += 1
             st.phase = Phase.LAY_RELEASE
             return
         raise PlanningError(f"no reachable lay-down pose for {part.track_id}")
@@ -860,9 +957,25 @@ class Controller:
         return TABLE_Z_M + max(p.carry_height_m, FIXTURE_TOP_Z * MM + drop + clearance) + extra
 
     def _line(self, target: np.ndarray, position: np.ndarray, yaw: float, grip: float, then: Phase,
-              settle: int = 0, speed: float | None = None) -> None:
+              settle: int = 0, speed: float | None = None, clearance_scene: SceneEstimate | None = None,
+              grasped_washer: PartEstimate | None = None) -> None:
         path = cartesian_line(self.kin, target, Pose(position, tcp_rotation(yaw)),
                               self.params.cart_speed_mps if speed is None else speed, self._joint_step())
+        if clearance_scene is not None:
+            self._check_bolt_path(clearance_scene, [target, *path], grip)
+            pinch_opening = CLOSED
+            if grasped_washer is not None:
+                assert self._bolt_clearance is not None
+                pinch_opening = self._bolt_clearance.washer_contact_opening(path[-1], grasped_washer, grip,
+                                                                           GRASP_CLOSURE_SAMPLES)
+            for opening in np.linspace(grip, pinch_opening, GRASP_CLOSURE_SAMPLES + 1)[1:]:
+                self._check_bolt_path(clearance_scene, [path[-1]], opening)
+            if pinch_opening > CLOSED:
+                try:
+                    for opening in np.linspace(pinch_opening, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]:
+                        self._check_bolt_path(clearance_scene, [path[-1]], opening)
+                except PlanningError as exc:
+                    raise PlanningError("cannot safely close if the washer is absent") from exc
         self._push(path + hold_for(path[-1], settle), grip)
         self.state.phase = then
 
@@ -903,12 +1016,13 @@ class Controller:
         st.placement_index += 1
         st.retries = st.topples = st.bore_retries = 0
         st.stack_laid_down = False
+        st.drop_xy = None
         st.phase = Phase.PREGRASP
 
     def _push(self, path: list[np.ndarray], grip: float) -> None:
         """Queue a path, subdivided so the flange never exceeds the planning speed (safety box)."""
         start = self._queue[-1][0] if self._queue else self._plan_start
-        speed = min(self.params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS) if self.state.bolt_hole else (
-            FLANGE_SPEED_PLAN_MPS)
+        slow = self.state.bolt_hole or (self.visual_recovery and self.state.retries)
+        speed = min(self.params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS) if slow else FLANGE_SPEED_PLAN_MPS
         safe = limit_flange_speed(self.kin, start, list(path), speed)
         self._queue.extend((np.asarray(q, float), grip) for q in safe)
