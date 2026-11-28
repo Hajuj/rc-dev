@@ -24,6 +24,7 @@ def main() -> None:
     spec = SearchSpec(**{f.name: getattr(args, f.name) for f in fields(defaults)})
     for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[name] = "1"
+    os.environ["PYTHONUTF8"] = "1"  # spawned workers read UTF-8 pack files on Windows locales
     with ProcessPoolExecutor(max_workers=args.workers, mp_context=get_context("spawn")) as pool:
         tune(spec, lambda jobs: pool.map(evaluate, jobs), args.out, backend="local")
 
