@@ -68,3 +68,17 @@ def test_gpu_budget_is_split_over_launched_arms_only() -> None:
     assert per_arm_gpus(40, 2) == 20  # last submission cached: only candidate public + eval
     assert per_arm_gpus(40, 0) == 40  # all cached: nothing launches
     assert per_arm_gpus(3, 4) == 1
+
+
+def test_new_protective_stops_fail_even_with_more_points() -> None:
+    base = keyed(_rows([(False, 0.0, None, 1200), (False, 0.0, None, 1200)]), "public")
+    cand_rows = _rows([(False, 0.08, None, 251), (False, 0.0, None, 1200)])
+    cand_rows[0]["end_reason"] = "protective_stop"
+    result = compare(keyed(cand_rows, "public"), base, expected=2)
+    assert result["verdict"] == "FAIL" and "safety regression" in result["reason"]
+    assert (result["candidate"]["protective_stops"], result["new_stops"]) == (1, 1)
+    forceful = _rows([(True, 80.0, 0.9, 300), (False, 0.0, None, 1200)])
+    forceful[0]["safety_peaks"] = {"tcp_force_n": 151.0, "momentum_kg_m_s": 1.0, "power_w": 10.0}
+    assert compare(keyed(forceful, "public"), base, expected=2)["verdict"] == "FAIL"
+    fixed = compare(base, keyed(cand_rows, "public"), expected=2)  # fewer stops than the last submission
+    assert fixed["verdict"] == "FAIL" and fixed["reason"].startswith("not better")
