@@ -62,7 +62,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 | B21 | Engine on Modal (L4/T4, EGL) as a reusable image + function | Mohamad | doing (Claude) 13:58 | 1,200-step rep runs on Modal at ≥ 20 steps/s |
 | B22 | `tools/eval/`: engine + policy on Modal; public + tasks_extra seeds; per-task table | Mohamad | todo | One command prints the AGENTS.md report table and appends to `docs/results.md` |
 | B23 | (only if datagen has ≥ 500 successful expert episodes by 22:00) E2E baseline (ACT or SmolVLA) on expert data + `w3joe/reality-check-dataset` v3.0 | Mohamad | gated | Trained checkpoint pushed via hf_push; eval numbers on public tasks in `docs/results.md` |
-| B24 | `policy/entry.py` TeamPolicy integrating perception + taskspec + controller | Matteo | todo | selftest ALL PASS; `act()` never raises under fuzz tests; p95 measured |
+| B24 | `policy/entry.py` TeamPolicy integrating perception + taskspec + controller | Matteo | doing (Claude) 14:07 | selftest ALL PASS; `act()` never raises under fuzz tests; p95 measured |
 | B25 | Practice run in the judged image (Docker) on public tasks, real model (on Ricktho's PC; Sean posts commit + HF revision) | Ricktho | todo | `VERDICT:` line + resource summary pasted in your section |
 | B26 | Latency test: `act()` p95 with real-size JPEGs; load time | Ricktho | todo | `tests/test_latency.py`; p95 and load time on BOARD |
 | B27 | `real_cell` room + wider-variation robustness sweep | Mohamad | todo | Completion on `--room real_cell` within 10 pts of default rooms, or failures listed |
