@@ -96,3 +96,24 @@ def test_protective_stop_details_are_kept_per_episode() -> None:
              "protective_stop": None}]
     assert _end_label(rows[0]) == "protective_stop:speed:tcp"
     assert summarize(rows)["a"]["ended_by"] == "protective_stop:speed:tcp ×1, step_limit ×1"
+
+
+def test_eval_image_installs_every_package_the_policy_imports() -> None:
+    """A learned reader whose package is missing silently falls back in the eval image (torchvision, 21:25)."""
+    import ast
+    import sys
+
+    from tools.eval.shards import IMPORT_PACKAGES, POLICY_PACKAGES, REPO_ROOT
+
+    local = {"policy", "rc_sdk"}
+    imported: set[str] = set()
+    for root in ("policy", "rc_sdk"):
+        for path in (REPO_ROOT / root).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    imported.update(alias.name.split(".")[0] for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                    imported.add(node.module.split(".")[0])
+    third_party = imported - local - set(sys.stdlib_module_names)
+    missing = {IMPORT_PACKAGES.get(name, name) for name in third_party} - set(POLICY_PACKAGES)
+    assert not missing, f"policy/ imports packages the eval image does not install: {sorted(missing)}"

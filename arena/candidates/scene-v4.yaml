@@ -1,0 +1,8 @@
+name: scene-v4
+owner: Devin
+branch: arch/scene-cand
+sha: 90916cd3c6ee1be4dce325b7bf118e5d3c347dfd
+weights_repo: JobSeekers/rc-policy-weights
+revision: 8c3cd1cc067317f40d364bfeb0a3b421dfa7baff
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: B41 ScenePolicy v4 (entry/manifest identical to 90916cd; scene_reader warm-started from c5bf134, 20 ep on 133,525 fresh unseen-seed wrist views [50% eval, seed>=5000] on sarkar-ricktho; held-out -22% to -25% px err, -27% to -28% dir err, kp_recall 0.997-1.000; selftest ALL PASS)
