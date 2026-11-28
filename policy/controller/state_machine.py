@@ -145,6 +145,10 @@ class Controller:
                 st.phase = Phase.RETREAT
             elif st.phase == Phase.RETREAT:
                 up = st.release.position + np.array([0.0, 0.0, p.retreat_height_m])
+                if st.placement_index + 1 < len(spec.placements):
+                    # Clear the fixture with the fingertips before swinging toward the next part.
+                    fingertip_clearance_z = TABLE_Z_M + FIXTURE_TOP_Z * MM + p.carry_clearance_m
+                    up[2] = max(up[2], fingertip_clearance_z + p.fingertip_below_tcp_m)
                 self._line(target, up, st.release_yaw, OPEN, Phase.PREGRASP)
                 st.placement_index += 1
                 st.retries = st.topples = 0
