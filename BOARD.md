@@ -10,6 +10,7 @@ New backlog rows: propose them in your section; P1 adds them.
 - **Last submission:** none yet
 - **Team priority now:** expert v0 solves `bolt_to_tray` with privileged state (B07); starter example submitted (B01)
 - **HF publishes** (tools/hf_push.py appends here: time, repo, revision, what):
+  - Sat 12:38 [P1] model `JobSeekers/rc-policy-weights` @ `a67a2c5dee192e70beb93ebf559ee45835dc0eab`: starter example weights (pipeline check, B01) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/a67a2c5dee192e70beb93ebf559ee45835dc0eab)
 
 ## Decisions
 - 12:14 [Mohamad] One public repo; the starter is the repo root; `policy/` is the runtime package (commit 508f27f).
