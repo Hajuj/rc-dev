@@ -223,11 +223,19 @@ the job expects pre-audited coordinates and does not silently unwrap or reconstr
 For the resumed run, prefer B23's successful, stop-free `rc-act` demonstrations on
 pack `a4979fcf`. The `matteo-marelli122` token cannot see that volume in `hajuj`.
 The replacement source is the private Hub dataset `JobSeekers/rc-act-demos`.
-At 17:08 London the workspace secret authenticated as a JobSeekers member, but the
-dataset endpoint returned 404; an incomplete upload and a private-repo permission
-issue are not distinguishable from this response. Do not train until the pinned
-revision contains the complete success/stop-free `episodes.jsonl` and its matching
-NPZ files. The B20 LeRobot reader does not read this format.
+The complete private revision `4919faa268753e6f1a2c8f84499737e42c5a643e` became
+readable by 17:11 London: 2,067 success/stop-free episodes with matching NPZ
+files and 10,498,321,340 total bytes. The encoder attaches the workspace
+`huggingface` secret and passes the token to the pinned B23 downloader.
+At runner step t, the state is observed `joint_pos[t], gripper[t]`; the
+absolute action label is the next commanded joint `target[t+1]` with
+`action_gripper[t]`. In the audited shard the recorded next target minus
+current target matched `delta[t]` within 2.3e−7 rad, and shifted gripper
+commands matched `prev_gripper` exactly. The pack specifies gripper opening
+and 20 Hz actions. B23 records three 320×180 JPEG views every other step;
+we decode via per-view byte offsets and resize to 640×360 RGB. The frames
+needed by the cache occur at steps 0, 4, …, 32, so no intermediate frame
+is invented. Goal images are not used by the video encoder.
 Fit per-channel state and action 1st/99th percentiles on approved training rows only;
 map the bounds to −1/+1 and use the checkpoint clip setting.
 
@@ -301,7 +309,9 @@ full run launched.
 **Overnight plan (not launched).** Split B23 by episode before sampling windows;
 hold out seeds across task/profile groups and do not use the held-out episodes
 to fit normalization. Use three B23 microbatches per organiser microbatch.
-After the mixed 25-update pilot, use one B200 for a 400-update B23 gate and a
+After the mixed 25-update pilot (24 B23 training episodes and four organiser
+episodes), use one B200 for a 400-update B23-only gate (160 training episodes,
+384 cached windows), and a
 $10 compute/staging/eval allocation. Record loss across the run, peak sampled
 CPU+GPU memory and the HF checkpoint revision, then post them on BOARD and stop.
 Do not scale past two GPUs until that gate passes and the row owner approves.
@@ -312,9 +322,12 @@ No robot safety or task-completion claim follows from that check.
 If the first run merits an overnight continuation, reserve $10 for staging and
 final evaluation and limit continuation to **5 B200-hours (~$35.70)** under the
 remaining ~$50 allowance (total planned spend up to **~$45.70**). Use one GPU,
-not 16, and stop earlier if held-out loss stalls. Before extending, implement
-and test a resume from private optimizer/adapter/step state, including the sampler
-and RNG state; the current trainer can save but does not resume. Segment the run
+not 16, and stop earlier if held-out loss stalls. This allocation is separate
+from the $500 total FLUX cap. Any approved scale-up must keep workspace-wide
+GPU use at or below 30, including other jobs. Resume with the same cache,
+manifest, seed and world size from the latest committed Volume checkpoint,
+including private optimizer, sampler and per-rank RNG state. For a change
+in world size, do not claim exact resume. Segment the run
 into at most 90 training minutes each so checkpoint upload and retry fit within
 a two-hour cadence. Keep optimizer state private; publish public adapter/head
 revisions using `::publish`, with upstream revision, license and attribution.

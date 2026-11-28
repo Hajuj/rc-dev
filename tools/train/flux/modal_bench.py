@@ -335,10 +335,11 @@ def _gpu_memory_gib() -> float:
 
 
 class MemoryPeaks:
-    def __init__(self) -> None:
+    def __init__(self, *, children: bool = False) -> None:
         self.gpu_gib = 0.0
         self.combined_gib = 0.0
         self.error: Exception | None = None
+        self.children = children
         self._stop = threading.Event()
         self._worker = threading.Thread(target=self._sample, daemon=True)
 
@@ -346,6 +347,14 @@ class MemoryPeaks:
         gpu_gib = _gpu_memory_gib()
         rss_kib = int(next(line.split()[1] for line in Path("/proc/self/status").read_text().splitlines()
                            if line.startswith("VmRSS:")))
+        if self.children:
+            import psutil
+
+            for child in psutil.Process().children(recursive=True):
+                try:
+                    rss_kib += child.memory_info().rss // 1024
+                except psutil.NoSuchProcess:
+                    continue
         self.gpu_gib = max(self.gpu_gib, gpu_gib)
         self.combined_gib = max(self.combined_gib, gpu_gib + rss_kib * 1024 / GIB)
 

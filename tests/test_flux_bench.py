@@ -18,8 +18,8 @@ from tools.train.flux.modal_bench import (
     load_offline_frames,
 )
 from tools.train.flux.modal_lora import (
-    DATASET, DATASET_REV, HORIZON, PACK, approved_sources, cache_source_index, latent_frame_indices,
-    publish_adapter, validate_run, window_starts,
+    B23, DATASET, DATASET_REV, HORIZON, PACK, approved_sources, b23_trajectories, cache_source_index,
+    latent_frame_indices, publish_adapter, select_b23_rows, validate_run, window_starts,
 )
 
 
@@ -121,6 +121,45 @@ def test_lora_windows_never_include_another_episode():
     assert window_starts(ids, [7, 8, 9]) == [0, 1, 2 * HORIZON + 2]
     with pytest.raises(ValueError, match="approved"):
         window_starts(ids, [7, 9])
+
+
+def test_b23_train_and_holdout_are_disjoint_and_interleaved_by_task():
+    rows = [
+        {"task": task, "profile": "public", "seed": seed, "steps": 40, "success": True,
+         "protective_stop": None, "file": f"episodes/{task}__public__{seed}.npz"}
+        for task in ("bolt", "nut") for seed in range(12)
+    ]
+    train = select_b23_rows(rows, "train", 20)
+    holdout = select_b23_rows(rows, "holdout", 10)
+    assert [row["task"] for row in train[:4]] == ["bolt", "nut", "bolt", "nut"]
+    assert {(row["task"], row["seed"]) for row in train}.isdisjoint(
+        (row["task"], row["seed"]) for row in holdout)
+    assert {row["seed"] for row in holdout} == {0, 10}
+
+
+def test_b23_maps_observed_joints_to_state_and_next_targets_to_actions():
+    steps = 4
+    joints = np.arange(steps * 6, dtype=np.float32).reshape(steps, 6)
+    commands = np.array([0.25, 0.70, 0.30, 0.90], dtype=np.float32)
+    shard = {"joint_pos": joints, "target": joints + 0.1,
+             "gripper": np.ones(steps, dtype=np.float32), "action_gripper": commands,
+             "prev_gripper": np.r_[1, commands[:-1]]}
+    trajectories = b23_trajectories(shard, steps)
+    np.testing.assert_array_equal(trajectories["observation.state"][:, :6], joints[:-1])
+    np.testing.assert_array_equal(trajectories["action"][:, :6], shard["target"][1:])
+    np.testing.assert_array_equal(trajectories["action"][:, 6], commands[:-1])
+    with pytest.raises(ValueError, match="aligned"):
+        b23_trajectories({**shard, "prev_gripper": commands}, steps)
+
+
+def test_b23_manifest_pins_the_revision_and_never_trains_on_holdout():
+    manifest = {"real_done": [0], "b23_pack_revision": PACK, "b23_revision": "d" * 40, "b23_episodes": 32}
+    assert approved_sources(manifest) == [(B23, "d" * 40, {"split": "train", "limit": 32}),
+                                          (DATASET, DATASET_REV, [0])]
+    with pytest.raises(ValueError, match="pinned"):
+        approved_sources({**manifest, "b23_revision": "main"})
+    with pytest.raises(ValueError, match="approval"):
+        validate_run({**manifest, "b23_only": True, "b23_split": "holdout"}, "test", 25, "mohamad-go")
 
 
 def test_offline_copy_is_self_contained_and_excludes_hub_metadata(tmp_path):
