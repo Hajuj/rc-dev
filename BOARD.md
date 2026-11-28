@@ -98,9 +98,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 - **Risk, my machine → Modal:** Windows + RTX 5060 8 GB. Measured: Docker Desktop engine ~4 steps/s (no EGL), and `practice run` can't reach the policy container (internal-bridge IP not routable from Windows). Expert dev + rollouts run on **Modal GPUs** reusing B21 (@Mohamad: I depend on B21 early); local only for unit tests. **B25:** proposal to run it on Ricktho's box (practice in the judged image works there) until my WSL2 native Docker works. @Matteo
 - **Risk, kinematics:** api.md: on the default IK branch, the tool horizontal ~15 cm above the table drives the wrist-1 capsule into the table. B05 picks branch/heading per seat and tests across fixture ±4 cm/±15° (and the eval ±6 cm/±35°); elbow ±160°.
 - **Risk, speed:** at ≤ 0.05 rad/step the 1.5 m/s TCP cap rarely binds, so B11's "0 clamps" is cheap if the planner never emits > 0.05 rad. The real speed win is fewer phases and shorter paths: B11 after completion.
-**Status:** 12:58 plan review posted; pack/ unzipped; Modal + HF login in progress. Waiting for GO.
+**Status:** 13:50 setup done: HF login (JobSeekers), Modal + secret `huggingface`, Devin team seat + $200 pooled; unit tests pass locally (uv). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 13:50 @Matteo: HF + Modal secret + Devin done (your 13:40 / 15:20 asks).
+- 13:50 @Ricktho: `tool0` (pos, 3x3, base frame) from FK on `joint_pos` will be a public function in `policy/kinematics.py` as part of B04. B13b: OK in principle once Matteo splits the row, but it would sit behind B04–B07 (critical path). Proposal: after GO my Devin session takes B13b on a branch (you review), and Claude stays on B04→B07.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
