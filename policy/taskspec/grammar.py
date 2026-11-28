@@ -145,8 +145,16 @@ def _is_mid_clause_order(current: list[str], tokens: list[str], next_idx: int) -
     )
 
 
-def _is_non_order_next(tok: str, nxt: str) -> bool:
-    return tok == "next" and (nxt in ("to", "size") or nxt in C.MAX_WORDS or nxt in C.MIN_WORDS)
+def _is_non_order_next(tokens: list[str], i: int) -> bool:
+    nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+    if nxt in ("to", "size"):
+        return True
+    if (nxt in C.MAX_WORDS or nxt in C.MIN_WORDS) and i > 0 and tokens[i - 1] == "the":
+        nxt2 = tokens[i + 2] if i + 2 < len(tokens) else ""
+        if nxt2 in C.HEX_WORDS:
+            nxt2 = tokens[i + 3] if i + 3 < len(tokens) else ""
+        return nxt2 in C.HOLE_WORDS or nxt2 in C.POCKET_WORDS or nxt2 in C.GENERIC_SEAT_WORDS or nxt2 in ("seat", "one")
+    return False
 
 
 def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
@@ -177,12 +185,12 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     while i < len(tokens):
         tok = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
-        if delayed is not None and not _is_non_order_next(tok, nxt):
+        if delayed is not None and not (tok == "next" and _is_non_order_next(tokens, i)):
             if (tok in _ORDER_SPLIT or tok in C.ORDER_WORDS or tok in _NEG_SPLIT or tok in _DESC_SPLIT
                     or (tok in _CLAUSE_SPLIT and
                         (tok not in _COORD_SPLIT or not _has_until_placement(tokens, i + 1)))):
                 finish_prerequisites()
-        if _is_non_order_next(tok, nxt):
+        if tok == "next" and _is_non_order_next(tokens, i):
             current.append(tok)
         elif tok == "followed" and nxt == "by":
             ordered = True
@@ -362,11 +370,11 @@ def _strip_standing(clause: list[str]) -> tuple[list[str], bool]:
 
 _OFFSET_UP = re.compile(
     r"\b(?:one|a|the\s+next|next)\s+(?:(hex\s+)?(pocket|hole|bore|socket|recess)\s+)?size\s+(?:up|larger|bigger)\b"
-    r"|\b(?:the\s+)?next\s+(?:larger|bigger)\b"
+    r"|\bthe\s+next\s+(?:larger|bigger)\b(?=\s+(?:hex\s+)?(?:pocket|hole|bore|socket|recess|seat|one)\b)"
 )
 _OFFSET_DOWN = re.compile(
     r"\b(?:one|a|the\s+next|next)\s+(?:(hex\s+)?(pocket|hole|bore|socket|recess)\s+)?size\s+(?:down|smaller)\b"
-    r"|\b(?:the\s+)?next\s+(?:smaller)\b"
+    r"|\bthe\s+next\s+(?:smaller)\b(?=\s+(?:hex\s+)?(?:pocket|hole|bore|socket|recess|seat|one)\b)"
 )
 
 
@@ -655,10 +663,9 @@ def _negates_seat_only(clause: list[str]) -> bool:
     if not seats or not parts:
         return False
     s = seats[0]
+    linkers = (C.MATCH_WORDS - {"its", "their", "own"}) | {"that", "which", "for", "of"}
     return all(
-        m.index > s.index and (
-            s.mods.match or any(t in C.MATCH_WORDS or t in ("that", "which", "for", "of") for t in clean[s.index + 1:m.index])
-        )
+        m.index > s.index and any(t in linkers for t in clean[s.index + 1:m.index])
         for m in parts
     )
 
