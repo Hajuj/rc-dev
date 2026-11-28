@@ -475,6 +475,36 @@ def test_contact_continuation_prioritizes_checkpoint_over_due_rollout(tmp_path, 
     assert calls == entries
 
 
+@pytest.mark.parametrize("settled_spend,rollout", [(10.5, True), (11.5, False)])
+def test_contact_waits_for_due_rollout_without_training_headroom(tmp_path, monkeypatch, settled_spend, rollout):
+    from types import SimpleNamespace
+
+    from tools.train.flux import contact_continuation as contact
+
+    initial = tmp_path / "initial"
+    initial.write_text('{\n  "updates": 2100\n}')
+    calls = []
+
+    def run_job(name, entry, gpus, reserve, logs, *flags, **kwargs):
+        calls.append(entry)
+        return {"revision": "rev", "scores": [{"mean_loss": .2}], "variants": {}}
+
+    def exposure(*args):
+        if "wait" in calls:
+            return settled_spend, 0.
+        return 10., 1.5 if calls else 0.
+
+    monkeypatch.setattr(contact, "phase_exposure", exposure)
+    monkeypatch.setattr(contact, "run_job", run_job)
+    monkeypatch.setattr(contact, "sleep", lambda seconds: calls.append("wait"))
+    contact.run(SimpleNamespace(
+        initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
+        holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
+        phase_start=None, budget=14., first_eval_in=0,
+    ))
+    assert calls == ["publish", "holdout_main", "wait"] + (["main"] if rollout else [])
+
+
 def test_contact_releases_settled_reserves_but_covers_active_and_unbilled_apps(tmp_path, monkeypatch):
     from tools.train.flux import contact_continuation as contact
 

@@ -203,15 +203,19 @@ def run(args) -> None:
                 if active_rollout is not None:
                     active_rollout.result()
                 posted, unpaid = exposure()
-                needed = TRAIN_RESERVE_USD + EVALUATION_RESERVE_USD
-                if unpaid and posted + needed <= args.budget:
-                    print(f"Waiting for billing before further training at {step}: phase posted=${posted:.2f}, "
-                          f"unposted commitments=${unpaid:.2f}, next segment and checkpoint=${needed:.2f}", flush=True)
+                training_reserve = TRAIN_RESERVE_USD + EVALUATION_RESERVE_USD
+                pending_rollout = rollout and active_rollout is None
+                needed = ROLLOUT_RESERVE_USD if pending_rollout else training_reserve
+                if posted + needed <= args.budget:
                     published_already = True
-                    sleep(60)
+                    if posted + unpaid + needed > args.budget:
+                        next_job = "paired rollout" if pending_rollout else "further training"
+                        print(f"Waiting for billing before {next_job} at {step}: phase posted=${posted:.2f}, "
+                              f"unposted commitments=${unpaid:.2f}, next=${needed:.2f}", flush=True)
+                        sleep(60)
                     continue
                 print(f"Phase budget cannot cover more training at {step}: posted=${posted:.2f}, "
-                      f"next segment and checkpoint=${needed:.2f}", flush=True)
+                      f"next segment and checkpoint=${training_reserve:.2f}", flush=True)
                 return
             trained = train.result()
             if trained["world_size"] != 2 or trained["updates"] <= step:
