@@ -19,7 +19,7 @@ from tools.train.flux.modal_bench import (
 )
 from tools.train.flux.modal_lora import (
     B23, DATASET, DATASET_REV, HORIZON, PACK, approved_sources, b23_trajectories, cache_source_index,
-    latent_frame_indices, publish_adapter, select_b23_rows, validate_run, window_starts,
+    latent_frame_indices, latest_checkpoint_step, publish_adapter, select_b23_rows, validate_run, window_starts,
 )
 
 
@@ -193,6 +193,25 @@ def test_organiser_only_lora_is_limited_to_the_approved_pilot():
         validate_run(manifest, "pilot", 26, "mohamad-go")
     with pytest.raises(ValueError, match="approval"):
         validate_run(manifest, "pilot", 25, "")
+
+
+def test_b23_resume_can_target_beyond_the_completed_gate():
+    manifest = {"b23_only": True, "b23_pack_revision": PACK, "b23_revision": "d" * 40, "b23_episodes": 32}
+    assert validate_run(manifest, "gate", 500, "mohamad-go", resume=400) == approved_sources(manifest)
+    for resume in (0, 399):
+        with pytest.raises(ValueError, match="400 updates"):
+            validate_run(manifest, "gate", 500, "mohamad-go", resume=resume)
+    with pytest.raises(ValueError, match="below the target"):
+        validate_run(manifest, "gate", 400, "mohamad-go", resume=400)
+
+
+def test_latest_checkpoint_step_sorts_numerically_and_skips_incomplete_paths(tmp_path):
+    for name in ("step-9999", "step-10000", "step-partial", "step-10001"):
+        path = tmp_path / name
+        path.mkdir()
+        if name != "step-10001":
+            (path / "run.json").write_text("{}")
+    assert latest_checkpoint_step(tmp_path) == 10000
 
 
 def test_compile_cache_requires_payload_that_fits_scratch(tmp_path, monkeypatch):

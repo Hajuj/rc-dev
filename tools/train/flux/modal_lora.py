@@ -32,7 +32,7 @@ WIDTH = 7
 FP8R_CHANNELS = (0, 1, 2, 3, 4, 5, 7)
 RANK = 16
 ACCUMULATION = 4
-MAX_UPDATES = 400
+GATE_UPDATES = 400
 PILOT_UPDATES = 25
 PILOT_TIMEOUT_S = 1400
 PILOT_CACHE_WINDOWS = 32
@@ -79,12 +79,14 @@ def approved_sources(manifest: dict[str, Any]) -> list[tuple[str, str, list[int]
     return sources
 
 
-def validate_run(manifest: dict[str, Any], run_id: str, updates: int, approval: str):
+def validate_run(manifest: dict[str, Any], run_id: str, updates: int, approval: str, resume: int = 0):
     sources = approved_sources(manifest)
-    limit = MAX_UPDATES if "b23_revision" in manifest or len(sources) > 1 else PILOT_UPDATES
-    if (approval != "mohamad-go" or not 1 <= updates <= limit or not re.fullmatch(r"[\w-]+", run_id)
+    limit = GATE_UPDATES if "b23_revision" in manifest or len(sources) > 1 else PILOT_UPDATES
+    if (approval != "mohamad-go" or not 0 <= resume < updates or not re.fullmatch(r"[\w-]+", run_id)
             or manifest.get("b23_split") == "holdout"):
-        raise ValueError(f"requires approval, a valid run ID, and 1–{limit} updates")
+        raise ValueError("requires approval, a valid run ID, a resume step below the target, and training data")
+    if updates > limit and not (limit == GATE_UPDATES and resume >= GATE_UPDATES):
+        raise ValueError(f"limited to {limit} updates until the training gate is complete")
     return sources
 
 
@@ -433,6 +435,14 @@ def load_adapter(policy, path: Path) -> None:
     policy.load_state_dict(weights, strict=False)
 
 
+def latest_checkpoint_step(run: Path) -> int:
+    steps = [int(match[1]) for path in run.glob("step-*")
+             if (match := re.fullmatch(r"step-(\d{4,})", path.name)) and (path / "run.json").is_file()]
+    if not steps:
+        raise ValueError(f"no complete checkpoints in {run}")
+    return max(steps)
+
+
 def write_checkpoint(policy, optimizer, run: Path, step: int, spec: dict[str, Any], rng_states: list) -> None:
     import torch
     from safetensors.torch import save_file
@@ -473,7 +483,7 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
     except ImportError as exc:
         raise RuntimeError("training requires the pinned FLUX Action trainer") from exc
 
-    sources = validate_run(manifest, run_id, updates, approval)
+    sources = validate_run(manifest, run_id, updates, approval, resume)
     source = LATENT_CACHE / cache_id
     info = json.loads((source / "cache.json").read_text())
     if info["manifest"] != manifest or info["seed"] != seed:
@@ -485,8 +495,7 @@ def train_cached(manifest, run_id, updates, seed, approval, cache_id, resume, ra
     run = Path("/out") / run_id
     if rank == 0:
         if resume:
-            steps = sorted(run.glob("step-*"))
-            if not steps or steps[-1].name != f"step-{resume:04d}":
+            if latest_checkpoint_step(run) != resume:
                 raise ValueError("resume must point to the latest complete checkpoint")
         else:
             run.mkdir(exist_ok=False)
@@ -804,7 +813,7 @@ if modal is not None:
 
     @app.local_entrypoint()
     def publish(run_id: str, step: int = PILOT_UPDATES, repo: str = "flux-droid-ur12e-lora"):
-        if not re.fullmatch(r"[\w-]+", run_id) or not 1 <= step <= MAX_UPDATES:
+        if not re.fullmatch(r"[\w-]+", run_id) or step < 1:
             raise ValueError("a valid run ID and checkpoint step are required")
         print(json.dumps(publish_checkpoint.remote(run_id, step, repo), indent=2))
 
@@ -865,9 +874,9 @@ if modal is not None:
     def launch(manifest: str, run_id: str, cache_id: str, approval: str = "", updates: int = 25, seed: int = 42,
                gpus: int = 1, resume: int = 0):
         data = json.loads(Path(manifest).read_text())
-        validate_run(data, run_id, updates, approval)
-        if not re.fullmatch(r"[\w-]+", cache_id) or gpus not in (1, 2) or not 0 <= resume < updates:
-            raise ValueError("requires a valid cache ID, 1–2 GPUs and a resume step below the target updates")
+        validate_run(data, run_id, updates, approval, resume)
+        if not re.fullmatch(r"[\w-]+", cache_id) or gpus not in (1, 2):
+            raise ValueError("requires a valid cache ID and 1–2 GPUs")
         worker = train.with_options(gpu=f"B200:{gpus}", memory=65536 if gpus == 1 else 98304,
                                     timeout=PILOT_TIMEOUT_S if updates <= PILOT_UPDATES else 7200)
         print(json.dumps(worker.remote(data, run_id, updates, seed, approval, cache_id, gpus, resume), indent=2))
@@ -886,7 +895,7 @@ if modal is not None:
     def holdout_main(run_id: str, cache_id: str, steps: str = "25,100,200,300,400", seed: int = 42):
         indices = [int(step) for step in steps.split(",")]
         if (any(not re.fullmatch(r"[\w-]+", value) for value in (run_id, cache_id))
-                or not all(1 <= step <= MAX_UPDATES for step in indices)):
+                or not all(step >= 1 for step in indices)):
             raise ValueError("invalid run, holdout cache, or checkpoint step")
         print(json.dumps(check_holdout.remote(run_id, cache_id, indices, seed), indent=2))
 
@@ -906,7 +915,7 @@ if modal is not None:
 
     @app.local_entrypoint()
     def checkpoint_main(run_id: str, calls: int = 12, compiled_fp8r: bool = False, step: int = PILOT_UPDATES):
-        if not re.fullmatch(r"[\w-]+", run_id) or calls < 1 or not 1 <= step <= MAX_UPDATES:
+        if not re.fullmatch(r"[\w-]+", run_id) or calls < 1 or step < 1:
             raise ValueError("a valid run ID, positive call count, and valid checkpoint step are required")
         print(json.dumps(check_checkpoint.remote(run_id, calls, compiled_fp8r, step), indent=2))
 
