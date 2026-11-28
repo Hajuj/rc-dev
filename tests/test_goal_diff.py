@@ -1,15 +1,21 @@
 """B18: goal-image seat occupancy and the TaskSpec reconciliation, on synthetic top-down renders."""
 from __future__ import annotations
 
+import json
 import math
+import os
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-from policy.common.kit import SEATS, SeatKind
+from policy.common.config import HOME_Q
+from policy.common.kit import FIXTURE_TOP_Z, SEATS, SeatKind
 from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
-from policy.perception.camera import Camera
+from policy.perception.camera import Camera, camera_from_mujoco, quat_wxyz_to_matrix
+from policy.perception.fixture import cyan_mask
+from policy.taskspec.config import GOAL_ARM_Q
 from policy.taskspec.goal_diff import fixture_to_base, goal_occupancy, reconcile
 
 TABLE_Z = -0.187
@@ -75,6 +81,37 @@ def test_seats_outside_the_image_are_undecided() -> None:
     cam = camera_over(FixtureEstimate((0.594 + 1.5, 0.009, TABLE_Z), 0.0))
     diff = goal_occupancy(render(fixture, cam, {"hex_m30"}), cam, fixture)
     assert diff.filled_seats() == set() and diff.empty_seats() == set()
+
+
+def test_goal_arm_pose_matches_home() -> None:
+    assert GOAL_ARM_Q == HOME_Q
+
+
+def test_recorded_goal_projects_seats_inside_fixture() -> None:
+    pytest.importorskip("mujoco")
+    from policy.kinematics import Kinematics
+
+    episode = os.environ.get("RC_B18_GOAL_EPISODE")
+    if not episode:
+        pytest.skip("set RC_B18_GOAL_EPISODE to an a4979fcf B35 recording with the fixture visible")
+    folder = Path(episode)
+    image = cv2.imread(str(folder / "goal" / "wrist.jpg"))
+    assert image is not None
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    x, y, z, *quat = meta["fixture_pose"]
+    rotation = quat_wxyz_to_matrix(np.asarray(quat))
+    fixture = FixtureEstimate((x, y, z), math.atan2(rotation[1, 0], rotation[0, 0]))
+    pose = Kinematics().wrist_camera(GOAL_ARM_Q)
+    camera = camera_from_mujoco(pose.position, pose.rotation)
+    assert image.shape[:2] == (camera.height, camera.width)
+    contours, _ = cv2.findContours(cyan_mask(image), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    assert contours, "no cyan fixture in the recorded goal"
+    fixture_outline = max(contours, key=cv2.contourArea)
+    for seat_id, seat in SEATS.items():
+        local = np.array([[*seat.xy, FIXTURE_TOP_Z]]) / 1000.0
+        pixel, = camera.project(fixture_to_base(fixture, local))
+        assert np.isfinite(pixel).all(), seat_id
+        assert cv2.pointPolygonTest(fixture_outline, tuple(pixel), False) >= 0, (seat_id, pixel)
 
 
 SCENE = SceneEstimate(POSES[0], (
