@@ -57,7 +57,10 @@ def reserve_cost(booked: float, posted: float, cost: float, budget: float) -> fl
 
 
 def require_workspace() -> None:
-    from modal import Workspace
+    try:
+        from modal import Workspace
+    except ImportError as exc:
+        raise RuntimeError("continuation requires the Modal client") from exc
 
     workspace = Workspace.from_context()
     workspace.hydrate()
