@@ -185,6 +185,32 @@ def _matrix_quat(rot: np.ndarray) -> tuple[float, float, float, float]:
     return tuple(float(v) for v in q)
 
 
+def _image_axes_on_table(rotation: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Horizontal unit vectors along which the image's right and up directions run on the table: the camera's
+    x axis flattened onto the table, and that turned a quarter turn about +z. Exact for a camera looking straight
+    down, and a fixed, roll-free convention for a tilted one."""
+    right = np.array([rotation[0][0], rotation[1][0], 0.0])
+    norm = float(np.linalg.norm(right))
+    right = right / norm if norm > 1e-6 else np.array([1.0, 0.0, 0.0])
+    return right, np.array([-right[1], right[0], 0.0])
+
+
+def rectified_direction(yaw: float, rotation: np.ndarray) -> float:
+    """The image angle (u right, v down) a base-frame heading `yaw` would have if the camera with this
+    `rotation` (columns = camera axes) looked straight down. Headings 60° apart stay 60° apart, which the raw
+    image direction in an oblique view does not: the network's symmetric yaw targets are exact in this frame."""
+    right, up = _image_axes_on_table(np.asarray(rotation, float))
+    direction = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+    return math.atan2(-float(direction @ up), float(direction @ right))
+
+
+def yaw_from_rectified(angle: float, rotation: np.ndarray) -> float:
+    """Inverse of `rectified_direction`."""
+    right, up = _image_axes_on_table(np.asarray(rotation, float))
+    direction = math.cos(angle) * right - math.sin(angle) * up
+    return math.atan2(float(direction[1]), float(direction[0]))
+
+
 def angle_error(a: float, b: float, order: int) -> float:
     """|a - b| modulo 2π / order, in radians (0 when the part has no yaw)."""
     if order <= 0:

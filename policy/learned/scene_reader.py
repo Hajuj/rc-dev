@@ -24,7 +24,7 @@ from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate, St
 from policy.learned.goal_state import KIT_IDS
 from policy.learned.scene_geometry import (
     FIXTURE_KEYPOINTS, MIN_TILT_RAD, MM, STANDING_STATES, keypoint_heights, part_orientation, rest_height,
-    robust_fit_fixture, standing_state, symmetry_order)
+    robust_fit_fixture, standing_state, symmetry_order, yaw_from_rectified)
 from policy.learned.scene_net import IMAGE_SIZE, STATES, STRIDE, SYMMETRY_ORDERS, build_net, camera_vector, normalise
 
 SUBDIR = "scene_reader"
@@ -39,6 +39,7 @@ MERGE_RADIUS_M = 0.03          # two detections of one kind closer than this are
 BLOCK_MARGIN_M = 0.004         # detections inside the block's footprint (shrunk by this) are dropped
 BLOCK_X_MM, BLOCK_Y_MM = (-26.0, 125.0), (-115.0, 115.0)
 MAX_TILT_RAD = math.radians(50.0)
+RECTIFIED = "rectified"        # config.json "direction_frame" of weights trained on rectified headings
 TILT_HEAD = "heads.tilt."      # weights trained before the tilt head existed load without it (bolts read upright)
 _VALID_STATES: dict[PartKind, tuple[str, ...]] = {
     PartKind.BOLT: ("lying", "on_head", "leaning", "head_up"), PartKind.NUT: ("flat", "on_edge"),
@@ -75,8 +76,8 @@ class ViewReading:
 class SceneReader:
     """Wraps the network; one forward pass per look."""
 
-    def __init__(self, net: Any, device: Any, reads_tilt: bool = True) -> None:
-        self.net, self.device, self.reads_tilt = net, device, reads_tilt
+    def __init__(self, net: Any, device: Any, reads_tilt: bool = True, rectified: bool = True) -> None:
+        self.net, self.device, self.reads_tilt, self.rectified = net, device, reads_tilt, rectified
 
     @classmethod
     def load(cls, weights_dir: str | Path, device: str = "cpu") -> SceneReader | None:
@@ -96,7 +97,8 @@ class SceneReader:
             if result.unexpected_keys or any(not key.startswith(TILT_HEAD) for key in result.missing_keys):
                 raise ValueError(f"weights do not fit the network: {result}")
             target = torch.device(device)
-            return cls(net.to(target).eval(), target, reads_tilt=not result.missing_keys)
+            return cls(net.to(target).eval(), target, reads_tilt=not result.missing_keys,
+                       rectified=config.get("direction_frame") == RECTIFIED)
         except Exception as exc:  # noqa: BLE001 - a missing or broken model must never stop the policy
             print(f"[scene_reader] not loaded: {exc!r}", flush=True)
             return None
@@ -105,7 +107,7 @@ class SceneReader:
         """`image_rgb`: (360, 640, 3) uint8 wrist frame; `camera`: `policy.perception.camera.Camera` of that frame
         (from `Kinematics().wrist_camera(joint_pos)`). None on any problem."""
         try:
-            return decode(self.forward(image_rgb, camera), camera)
+            return decode(self.forward(image_rgb, camera), camera, self.rectified)
         except Exception as exc:  # noqa: BLE001
             print(f"[scene_reader] read failed: {exc!r}", flush=True)
             return None
@@ -135,10 +137,12 @@ class SceneReader:
         return {name: value[0].float().cpu().numpy() for name, value in maps.items()}
 
 
-def decode(maps: dict[str, np.ndarray], camera: Any) -> ViewReading:
-    """Network maps of one frame -> metric fixture pose and part detections."""
+def decode(maps: dict[str, np.ndarray], camera: Any, rectified: bool = True) -> ViewReading:
+    """Network maps of one frame -> metric fixture pose and part detections. `rectified`: the direction head
+    gives headings in the rectified image frame (`scene_geometry.rectified_direction`); older weights give the
+    raw image direction of the part's axis."""
     fixture, points, rms = _decode_fixture(maps, camera)
-    parts = _decode_parts(maps, camera)
+    parts = _decode_parts(maps, camera, rectified)
     return ViewReading(fixture, points, rms, tuple(parts))
 
 
@@ -171,7 +175,7 @@ def _decode_fixture(maps: dict[str, np.ndarray], camera: Any) -> tuple[FixtureEs
     return FixtureEstimate((x, y, TABLE_Z_M), yaw, float(confidence)), used, rms
 
 
-def _decode_parts(maps: dict[str, np.ndarray], camera: Any) -> list[PartDetection]:
+def _decode_parts(maps: dict[str, np.ndarray], camera: Any, rectified: bool) -> list[PartDetection]:
     heat = maps["parts"]
     ys, xs = np.nonzero(maps["peaks"][0])
     scores = heat[:, ys, xs]
@@ -199,10 +203,13 @@ def _decode_parts(maps: dict[str, np.ndarray], camera: Any) -> list[PartDetectio
             slot = SYMMETRY_ORDERS.index(symmetry)
             c, s = maps["direction"][2 * slot:2 * slot + 2, cy, cx]
             phi = math.atan2(float(s), float(c)) / symmetry
-            ahead = (pixel[0] + DIRECTION_STEP_PX * math.cos(phi), pixel[1] + DIRECTION_STEP_PX * math.sin(phi))
-            tip = camera.backproject_to_plane(np.array([ahead]), z)[0]
-            if np.isfinite(tip).all():
-                yaw = math.atan2(float(tip[1] - point[1]), float(tip[0] - point[0]))
+            if rectified:
+                yaw = yaw_from_rectified(phi, camera.rotation)
+            else:
+                ahead = (pixel[0] + DIRECTION_STEP_PX * math.cos(phi), pixel[1] + DIRECTION_STEP_PX * math.sin(phi))
+                tip = camera.backproject_to_plane(np.array([ahead]), z)[0]
+                if np.isfinite(tip).all():
+                    yaw = math.atan2(float(tip[1] - point[1]), float(tip[0] - point[0]))
         detections.append(PartDetection(kit_id, state, float(scores[:, i].max()),
                                         (float(point[0]), float(point[1]), float(z)), yaw,
                                         (float(pixel[0]), float(pixel[1])), tilt))

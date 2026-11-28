@@ -22,10 +22,10 @@ from torch.utils.data import DataLoader, Dataset
 
 from policy.common.config import TABLE_Z_M
 from policy.learned.goal_state import KIT_IDS
-from policy.learned.scene_geometry import FIXTURE_KEYPOINTS, MIN_TILT_RAD, STANDING_STATES, symmetry_order
+from policy.learned.scene_geometry import (
+    FIXTURE_KEYPOINTS, MIN_TILT_RAD, STANDING_STATES, rectified_direction, symmetry_order)
 from policy.learned.scene_net import (
     HEADS, IMAGE_SIZE, STATES, STRIDE, SYMMETRY_ORDERS, build_net, camera_vector, normalise)
-from policy.perception.camera import Camera
 
 WEIGHTS_NAME = "scene_reader.safetensors"
 VIEW_FRAMES = {"home": "live_wrist", "look_high": "look_high", "look_low": "look_low"}
@@ -35,45 +35,40 @@ SIGMA_CELLS = 1.2
 IGNORE_RADIUS_CELLS = 5.0
 POSITIVE, IGNORE = 1, 2
 LOSS_WEIGHTS = {"parts": 1.0, "keypoints": 1.0, "offset": 1.0, "state": 0.5, "direction": 1.0, "tilt": 2.0}
-AXIS_STEP_M = 0.02             # as in tools/datagen/scene_labels.py
+DIRECTION_FRAME = "rectified"
 MATCH_CELLS = 2.0              # a detection within this many cells of a labelled centre counts as found
 SCORE_THRESHOLD = 0.3
 
 
-def _standing_bolt(part: dict, camera: Camera) -> tuple[float, float | None]:
-    """(tilt from vertical in rad, image direction of the head direction's horizontal part or None when upright)
-    for a bolt on its head, from its labelled pose."""
+def _standing_bolt(part: dict) -> tuple[float, float | None]:
+    """(tilt from vertical in rad, base-frame heading of the head direction's horizontal part or None when
+    upright) for a bolt on its head, from its labelled pose."""
     w, x, y, z = part["quat"]
     axis = np.array([1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)])   # body +x in the base frame
-    horizontal = float(np.hypot(axis[0], axis[1]))
-    tilt = math.atan2(horizontal, -float(axis[2]))
-    if tilt < MIN_TILT_RAD:
-        return tilt, None
-    centre = np.array(part["pos"], float)
-    ahead = centre + AXIS_STEP_M * np.array([axis[0] / horizontal, axis[1] / horizontal, 0.0])
-    a, b = camera.project(np.stack([centre, ahead]))
-    return tilt, math.atan2(float(b[1] - a[1]), float(b[0] - a[0]))
+    tilt = math.atan2(float(np.hypot(axis[0], axis[1])), -float(axis[2]))
+    return tilt, (math.atan2(float(axis[1]), float(axis[0])) if tilt >= MIN_TILT_RAD else None)
 
 
 def view_targets(scene: dict, view: dict) -> dict[str, np.ndarray]:
     """Fixed-size label arrays for one view. Part rows: u, v, kit index, state index, symmetry slot (-1 = none),
-    direction angle, flag, tilt (rad), has-tilt. Keypoint rows: u, v, flag. Flags: 0 absent, POSITIVE, IGNORE."""
+    direction angle (the part's heading in the rectified image frame, `scene_geometry.rectified_direction`), flag,
+    tilt (rad), has-tilt. Keypoint rows: u, v, flag. Flags: 0 absent, POSITIVE, IGNORE."""
     cam = view["camera"]
     rotation = np.asarray(cam["rot"], np.float64).reshape(3, 3)
-    camera = Camera(cam["focal_px"], IMAGE_SIZE[1], IMAGE_SIZE[0], rotation, np.asarray(cam["pos"], np.float64))
     parts = np.zeros((MAX_PARTS, 9), np.float32)
     parts[:, 4] = -1
     for row, (part, seen) in enumerate(list(zip(scene["parts"], view["parts"]))[:MAX_PARTS]):
         if not seen["in_frame"] or seen["visible_px"] <= 0 or part["kit"] not in KIT_IDS:
             continue
         positive = seen["visible_px"] >= MIN_VISIBLE_PX and seen["hidden_by"] != "robot"
-        direction, tilt, has_tilt = seen.get("dir"), 0.0, 0.0
+        yaw, tilt, has_tilt = part["yaw"], 0.0, 0.0
         if part["kit"].startswith("bolt_") and part["state"] in STANDING_STATES:
-            (tilt, direction), has_tilt = _standing_bolt(part, camera), 1.0
+            (tilt, yaw), has_tilt = _standing_bolt(part), 1.0
         order = symmetry_order(part["kit"], part["state"])
-        slot = SYMMETRY_ORDERS.index(order) if order in SYMMETRY_ORDERS and direction is not None else -1
+        slot = SYMMETRY_ORDERS.index(order) if order in SYMMETRY_ORDERS and yaw is not None else -1
+        direction = rectified_direction(yaw, rotation) if yaw is not None else 0.0
         parts[row] = (*seen["px"], KIT_IDS.index(part["kit"]), STATES.index(part["state"]), slot,
-                      direction or 0.0, POSITIVE if positive else IGNORE, tilt, has_tilt)
+                      direction, POSITIVE if positive else IGNORE, tilt, has_tilt)
     keypoints = np.zeros((len(FIXTURE_KEYPOINTS), 3), np.float32)
     for row, (u, v, inside, hidden) in enumerate(view["keypoints"]):
         if inside:
@@ -278,7 +273,8 @@ def evaluate(net: Any, loader: DataLoader, device: torch.device) -> dict[str, fl
 
 
 def train(data: Path, out: Path, epochs: int, batch: int, lr: float, workers: int, limit: int | None,
-          device_name: str | None, on_checkpoint: Any = None) -> dict:
+          device_name: str | None, on_checkpoint: Any = None, init: Path | None = None) -> dict:
+    """`init`: a `scene_reader.safetensors` to start from (heads it lacks start fresh)."""
     device = torch.device(device_name or ("cuda" if torch.cuda.is_available() else
                                           "mps" if torch.backends.mps.is_available() else "cpu"))
     train_set = SceneShards(sorted(p for p in data.glob("train-*") if p.is_dir()), limit)
@@ -288,7 +284,12 @@ def train(data: Path, out: Path, epochs: int, batch: int, lr: float, workers: in
     loader = DataLoader(train_set, batch_size=batch, shuffle=True, num_workers=workers, drop_last=True,
                         persistent_workers=workers > 0, pin_memory=device.type == "cuda")
     test_loaders = {k: DataLoader(v, batch_size=batch, num_workers=min(workers, 4)) for k, v in tests.items() if len(v)}
-    net = build_net().to(device).to(memory_format=torch.channels_last)
+    net = build_net()
+    if init is not None:
+        from safetensors.torch import load_file
+
+        print(f"[scene_reader] init from {init}: {net.load_state_dict(load_file(str(init)), strict=False)}", flush=True)
+    net = net.to(device).to(memory_format=torch.channels_last)
     optimiser = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, max_lr=lr, total_steps=epochs * len(loader), pct_start=0.1)
     scaler = torch.amp.GradScaler(enabled=device.type == "cuda")
@@ -337,7 +338,8 @@ def save(net: Any, out: Path, extra: dict) -> None:
     save_file({k: v.detach().cpu().contiguous() for k, v in net.state_dict().items()}, str(out / WEIGHTS_NAME))
     config = {"model": "scene_reader", "architecture": "resnet18-fpn-centernet-stride4", "weights": WEIGHTS_NAME,
               "image_size": list(IMAGE_SIZE), "stride": STRIDE, "kit_ids": list(KIT_IDS), "states": list(STATES),
-              "keypoints": list(FIXTURE_KEYPOINTS), "symmetry_orders": list(SYMMETRY_ORDERS), **extra}
+              "keypoints": list(FIXTURE_KEYPOINTS), "symmetry_orders": list(SYMMETRY_ORDERS),
+              "direction_frame": DIRECTION_FRAME, **extra}
     (out / "config.json").write_text(json.dumps(config, indent=1))
 
 
@@ -351,8 +353,10 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--limit", type=int, default=None, help="train on a subset (smoke runs)")
     ap.add_argument("--device", default=None)
+    ap.add_argument("--init", type=Path, default=None, help="scene_reader.safetensors to start from")
     args = ap.parse_args()
-    train(args.data, args.out, args.epochs, args.batch, args.lr, args.workers, args.limit, args.device)
+    train(args.data, args.out, args.epochs, args.batch, args.lr, args.workers, args.limit, args.device,
+          init=args.init)
     return 0
 
 

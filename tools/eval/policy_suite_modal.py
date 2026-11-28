@@ -40,11 +40,12 @@ app = modal.App("rc-scene-suite")
 @app.function(image=image, gpu=["L4", "T4", "A10G"], cpu=8, memory=24576, timeout=3600, volumes={"/vol": VOLUME})
 def suite_remote(jobs: list[tuple[str, int, str]], weights: str, scene: str, policy: str, workers: int) -> list[dict]:
     import shutil
+    import tempfile
     from dataclasses import asdict
 
     from tools.eval.policy_suite import run_jobs
 
-    snapshot = Path("/tmp/weights")
+    snapshot = Path(tempfile.mkdtemp(prefix="weights-")) / "snapshot"     # a warm container may run several inputs
     shutil.copytree(Path("/vol") / weights, snapshot)
     if scene:
         shutil.rmtree(snapshot / "scene_reader", ignore_errors=True)

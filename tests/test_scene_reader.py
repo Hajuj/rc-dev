@@ -11,7 +11,8 @@ pytest.importorskip("mujoco")
 from policy.common.config import HOME_Q, TABLE_Z_M  # noqa: E402
 from policy.common.types import FixtureEstimate, StartState  # noqa: E402
 from policy.learned.goal_state import KIT_IDS  # noqa: E402
-from policy.learned.scene_geometry import FIXTURE_KEYPOINTS, fixture_keypoints_base, rest_height  # noqa: E402
+from policy.learned.scene_geometry import (  # noqa: E402
+    FIXTURE_KEYPOINTS, fixture_keypoints_base, rectified_direction, rest_height)
 from policy.learned.scene_net import HEADS, IMAGE_SIZE, STATES, STRIDE  # noqa: E402
 from policy.learned.scene_reader import (  # noqa: E402
     PartDetection, SceneReader, decode, merge_detections, part_estimate, refreshed, scene_estimate)
@@ -54,8 +55,7 @@ def _scene_maps(camera, part_xy=(0.62, -0.3), kit="nut_m30", state="flat", yaw=0
     cx, cy = _mark(maps, "parts", KIT_IDS.index(kit), pixel)
     maps["peaks"][0, cy, cx] = True
     maps["state"][STATES.index(state), cy, cx] = 5.0
-    ahead = camera.project((centre + 0.02 * np.array([math.cos(yaw), math.sin(yaw), 0.0]))[None])[0]
-    phi = math.atan2(ahead[1] - pixel[1], ahead[0] - pixel[0])
+    phi = rectified_direction(yaw, camera.rotation)
     maps["direction"][4:6, cy, cx] = (math.cos(6 * phi), math.sin(6 * phi))       # the 6-fold slot
     return maps
 
@@ -68,8 +68,18 @@ def test_decode_recovers_fixture_and_part(camera):
     (part,) = reading.parts
     assert (part.kit_id, part.state) == ("nut_m30", "flat")
     assert math.dist(part.position[:2], (0.62, -0.3)) < 2e-4
-    # The HOME view is oblique: a hexagon's six flat normals are not 60° apart in the image, so the 6-fold image
-    # encoding costs a few degrees there (the controller tolerates 15°). Straight down it is exact (next test).
+    assert abs(math.remainder(part.yaw - 0.4, math.pi / 3)) < math.radians(0.01)   # exact even in the oblique view
+
+
+def test_image_direction_decoding_of_older_weights(camera):
+    """Weights without `direction_frame: rectified` give the raw image direction: a few degrees off when oblique."""
+    maps = _scene_maps(camera)
+    ys, xs = np.nonzero(maps["peaks"][0])
+    centre = np.array([0.62, -0.3, TABLE_Z_M + rest_height("nut_m30", "flat")])
+    a, b = camera.project(np.stack([centre, centre + 0.02 * np.array([math.cos(0.4), math.sin(0.4), 0.0])]))
+    phi = math.atan2(b[1] - a[1], b[0] - a[0])
+    maps["direction"][4:6, ys[0], xs[0]] = (math.cos(6 * phi), math.sin(6 * phi))
+    (part,) = decode(maps, camera, rectified=False).parts
     assert abs(math.remainder(part.yaw - 0.4, math.pi / 3)) < math.radians(9.0)
 
 

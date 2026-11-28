@@ -4,11 +4,12 @@ Per episode:
 1. Step 0, arm at HOME: the scene reader finds the fixture and the parts the HOME wrist view shows; the goal reader
    reads the goal state from the goal and live views.
 2. Survey look: the wrist camera moves straight above the spawn area (the HOME view misses its far side), the
-   scene reader runs again and the two views are merged into one `SceneEstimate`.
+   scene reader runs again, the two views are merged into one `SceneEstimate`, and the arm returns to HOME.
 3. The instruction parser and the goal state give the `TaskSpec`; the controller then plans every call against the
    commanded joint target, exactly as in the privileged runner.
 4. Whenever the controller is about to pick the same part again (it pushed a standing nut over, or a grasp came up
-   empty), the camera looks at where the part was and the estimate of that part is refreshed.
+   empty), the camera looks at where the part was, the estimate of that part is refreshed, and the arm returns to
+   where the controller left it.
 
 `load()` builds and warms up; `act()` never raises: any failure degrades to a hold (zero deltas, last gripper
 target). Everything loads from `RC_WEIGHTS_DIR` (`scene_reader/`, `goal_reader/`, optional `config.json`).
@@ -37,6 +38,13 @@ WARMUP_IMAGE_HW = (360, 640)
 GRIPPER_OPEN = 1.0
 LOOK_JOINT_STEP_RAD = 0.04      # joint-space look moves; the flange-speed limit subdivides them further
 LOOK_SETTLE_STEPS = 6           # the servo lags the target by ~2 steps; wait before trusting the frame
+LOOK_ARRIVED_RAD = 0.01         # ... and until every joint is this close to the commanded look pose
+LOOK_TIMEOUT_STEPS = 40         # give up waiting after this long and read the frame from where the arm is
+LOOK_HEADINGS = 8               # camera headings tried for a look (the view straight down is the same for all)
+LAG_TOLERANCE_RAD = 0.08        # the servo normally trails the target by a few hundredths of a radian
+LAG_TIMEOUT_STEPS = 60
+LOOK_MAX_JOINT_OFFSET_RAD = 1.3  # a look pose further than this (any joint but the last) from the survey pose is
+                                 # another IK branch: reaching it swings the arm through the safety planes
 SURVEY_IMAGE_UP_YAW = -math.pi / 2   # camera heading that puts base +x at the top of the survey image
 RELOOK_HEIGHT_M = 0.42          # camera height above the table when re-finding one part
 RELOOK_AHEAD_PX = 70.0          # put the part this far above the image centre, clear of the gripper
@@ -66,6 +74,9 @@ class Episode:
     spec: TaskSpec | None = None
     look_actions: collections.deque = field(default_factory=collections.deque)
     look_ready_step: int = 0
+    look_deadline_step: int = 0
+    return_q: Any = None                      # where the current look started (the arm goes back there)
+    lag_since: int = -1
     pick_key: tuple[int, int, int] | None = None
     relook_track: str = ""
     relooks: int = 0
@@ -105,7 +116,7 @@ class ScenePolicy(Policy):
         self.scene_reader = SceneReader.load(directory)
         self.goal_reader = GoalReader.load(directory)
         try:
-            self.survey_q = self._look_joints(SURVEY_XY_M, SURVEY_HEIGHT_M, HOME_Q, (SURVEY_IMAGE_UP_YAW,))
+            self.survey_q = self._look_joints(SURVEY_XY_M, SURVEY_HEIGHT_M, (SURVEY_IMAGE_UP_YAW,))
         except Exception as exc:  # noqa: BLE001
             _log(f"no survey pose ({exc!r}); the HOME view alone will be used")
         self._warmup()
@@ -190,16 +201,25 @@ class ScenePolicy(Policy):
             return self._pop_look(ep, step)
         if step < ep.look_ready_step:
             return self._wait(ep.look_ready_step - step)
+        if step < ep.look_deadline_step and not self._arrived(obs, LOOK_ARRIVED_RAD):
+            return self._wait(1)
+        ep.look_deadline_step = 0
         if ep.stage == "survey":
             self._read_view(ep, obs)
             ep.stage = "bind"
+            if self._queue_return(ep):
+                return self._pop_look(ep, step)
         if ep.stage == "bind":
             self._bind(ep, step)
             ep.stage = "run"
         if ep.relook_track:
             self._refresh_part(ep, obs)
+            if self._queue_return(ep):
+                return self._pop_look(ep, step)
         elif self._needs_relook(ep) and self._queue_relook(ep):
             return self._pop_look(ep, step)
+        if self._lagging(ep, obs, step):
+            return self._wait(1)
         return self._plan(ep, _observed_gripper(obs))
 
     # ------------------------------------------------------------ perception
@@ -263,26 +283,38 @@ class ScenePolicy(Policy):
 
     # ----------------------------------------------------------------- looks
 
-    def _look_joints(self, xy: Any, height_m: float, seed: Any, yaws: Any = None, ahead_px: float = 0.0) -> Any:
+    def _look_joints(self, xy: Any, height_m: float, yaws: Any = None, ahead_px: float = 0.0, near: Any = None) -> Any:
         """Joint target that puts the wrist camera `height_m` above the table looking straight down, with the
-        table point `xy` `ahead_px` above the image centre. None when no safe pose exists."""
+        table point `xy` `ahead_px` above the image centre. The camera heading is free: of the headings tried,
+        the pose nearest `near` (the current target) wins, so the wrist turns as little as possible. Only poses
+        on the survey pose's IK branch count (near HOME for the survey itself); None when there is none."""
         import numpy as np
 
+        from policy.common.config import JOINT_LIMIT_RAD
         from policy.kinematics import Pose, down_rotation
         from policy.perception.camera import Camera
         from policy.perception.config import WRIST_FOVY_DEG
 
+        reference = np.asarray(self.survey_q if self.survey_q is not None else HOME_Q, float)
+        near = reference if near is None else np.asarray(near, float)
         focal = Camera.from_fovy(WRIST_FOVY_DEG, np.eye(3), np.zeros(3)).focal_px
         shift = ahead_px * height_m / focal
-        best = None
-        for yaw in (yaws if yaws is not None else [i * math.pi / 4 for i in range(8)]):
+        best, best_cost = None, math.inf
+        for yaw in (yaws if yaws is not None else [i * math.pi / LOOK_HEADINGS * 2 for i in range(LOOK_HEADINGS)]):
             down = down_rotation(yaw)
             rotation = np.column_stack([down[:, 0], -down[:, 1], -down[:, 2]])   # camera -z looks down
             up = rotation[:, 1]                                                   # image-up direction on the table
             position = np.array([xy[0] - shift * up[0], xy[1] - shift * up[1], TABLE_Z_M + height_m])
-            result = self.kin.solve_ik(Pose(position, rotation), seed, frame="wrist_camera")
-            if result.ok and (best is None or np.max(np.abs(result.q - seed)) < np.max(np.abs(best - seed))):
-                best = result.q
+            result = self.kin.solve_ik(Pose(position, rotation), reference, frame="wrist_camera")
+            if not result.ok or float(np.max(np.abs(result.q[:5] - reference[:5]))) > LOOK_MAX_JOINT_OFFSET_RAD:
+                continue
+            q = result.q.copy()
+            turn = q[5] + 2 * math.pi * round((near[5] - q[5]) / (2 * math.pi))   # same camera heading, less turning
+            if abs(turn) <= JOINT_LIMIT_RAD:
+                q[5] = turn
+            cost = float(np.max(np.abs(q - near)))
+            if cost < best_cost:
+                best, best_cost = q, cost
         return best
 
     def _queue_look(self, ep: Episode, goal_q: Any) -> bool:
@@ -310,13 +342,41 @@ class ScenePolicy(Policy):
             actions.append(joint_delta((q - previous).tolist(), self.state.gripper))
             previous = q
         ep.look_actions.extend(actions)
+        ep.return_q = start
+        return True
+
+    def _queue_return(self, ep: Episode) -> bool:
+        """After a look, go back to where the look started, so the controller plans from the pose it left (its
+        IK picks the branch nearest the current target; from a look pose that can be a far, slow one)."""
+        back, ep.return_q = ep.return_q, None
+        if back is None or not self._queue_look(ep, back):
+            return False
+        ep.return_q = None
         return True
 
     def _pop_look(self, ep: Episode, step: int) -> list[Action]:
         actions = [ep.look_actions.popleft() for _ in range(min(MAX_CHUNK, len(ep.look_actions)))]
         if not ep.look_actions:
             ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
+            ep.look_deadline_step = ep.look_ready_step + LOOK_TIMEOUT_STEPS
         return actions
+
+    def _arrived(self, obs: Mapping[str, Any], tolerance_rad: float) -> bool:
+        """The arm is within `tolerance_rad` of the commanded target on every joint."""
+        q = _joint_pos(obs)
+        return q is not None and max(abs(a - float(b)) for a, b in zip(q, self.state.target)) < tolerance_rad
+
+    def _lagging(self, ep: Episode, obs: Mapping[str, Any], step: int) -> bool:
+        """True while the arm is far behind the commanded target at the moment the controller would plan its next
+        phase (a long joint move can saturate the servo): planning then would grasp or push where the arm is not.
+        Bounded: after LAG_TIMEOUT_STEPS of waiting the controller goes on regardless."""
+        controller = ep.controller
+        if controller is None or controller._queue or self._arrived(obs, LAG_TOLERANCE_RAD):  # noqa: SLF001
+            ep.lag_since = -1
+            return False
+        if ep.lag_since < 0:
+            ep.lag_since = step
+        return step - ep.lag_since < LAG_TIMEOUT_STEPS
 
     def _wait(self, steps: int) -> list[Action]:
         return [hold(self.state.gripper) for _ in range(max(1, min(MAX_CHUNK, steps)))]
@@ -347,7 +407,7 @@ class ScenePolicy(Policy):
         part = ep.scene.part(placement.part_track_id)
         if part is None:
             return False
-        goal_q = self._look_joints(part.position[:2], RELOOK_HEIGHT_M, self.state.target, ahead_px=RELOOK_AHEAD_PX)
+        goal_q = self._look_joints(part.position[:2], RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
         if not self._queue_look(ep, goal_q):
             return False
         ep.relook_track = part.track_id
