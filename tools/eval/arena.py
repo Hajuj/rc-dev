@@ -33,7 +33,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tools.run_meta import max_gpus
+try:  # tools/run_meta.py (per-workspace GPU cap) may not be on this commit yet
+    from tools.run_meta import max_gpus
+except ImportError:
+    def max_gpus(default: int) -> int:
+        return default
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ARENA = REPO_ROOT / "arena"
