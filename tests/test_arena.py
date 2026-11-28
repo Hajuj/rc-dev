@@ -2,10 +2,42 @@
 from __future__ import annotations
 
 import math
+import subprocess
+import sys
 
 import pytest
 
 from tools.eval import arena
+
+
+def test_ee_probe_imports_candidate_policy_after_weights_pull(tmp_path):
+    common = tmp_path / "policy" / "common"
+    common.mkdir(parents=True)
+    (common.parent / "__init__.py").touch()
+    (common / "__init__.py").touch()
+    (common / "config.py").write_text("HOME_Q = [1.0] * 6\n")
+    (common.parent / "candidate_only.py").write_text(
+        "class Policy:\n"
+        "    def load(self): pass\n"
+        "    def act(self, obs):\n"
+        "        assert obs['proprio']['joint_pos'][0] >= 1.0\n"
+        "        return {'values': [0.01] * 6}\n"
+    )
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "selftest.py").write_text("def sample_observation(*_): return {'proprio': {}}\n")
+    (tmp_path / "manifest.json").write_text('{"entry_point": "policy.candidate_only:Policy"}')
+
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "from tools import hf_pull; from tools.eval import ee_probe; import sys; "
+         "hf_pull.pull = lambda *args, **kwargs: (sys.argv[1], 'rev'); "
+         "raise SystemExit(ee_probe.main(['--tree', sys.argv[1], '--weights-repo', 'org/model', '--revision', 'rev']))",
+         str(tmp_path)],
+        cwd=arena.REPO_ROOT, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "EE_PROBE PASS" in result.stdout
 
 
 def ep(task: str, seed: int, profile: str, points: float, success: bool = False, steps: int = 1200,

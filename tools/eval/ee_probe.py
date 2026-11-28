@@ -32,7 +32,6 @@ def load_policy(tree: Path, weights: Path) -> Any:
     entry = manifest["entry_point"]
     if ":" not in entry:
         raise SystemExit(f"entry point {entry!r} is a program, not a class: probe not applicable")
-    sys.path[:0] = [str(tree), str(tree / "rc_sdk")]
     os.environ["RC_WEIGHTS_DIR"] = str(weights)
     module, attr = entry.split(":")
     policy = getattr(importlib.import_module(module), attr)()
@@ -94,7 +93,11 @@ def main(argv: list[str] | None = None) -> int:
 
     weights, _ = pull(args.weights_repo, args.revision, out_dir=str(CACHE / f"{args.weights_repo.replace('/', '__')}"
                                                                          f"@{args.revision[:12]}"))
-    sys.path.insert(0, str(tree / "scripts"))
+    # hf_pull imports the evaluator's policy config; the probe must use the candidate's package instead.
+    for name in tuple(sys.modules):
+        if name == "policy" or name.startswith("policy."):
+            del sys.modules[name]
+    sys.path[:0] = [str(tree), str(tree / "rc_sdk"), str(tree / "scripts")]
     selftest = importlib.import_module("selftest")
     home_q = list(importlib.import_module("policy.common.config").HOME_Q) if (
         tree / "policy" / "common" / "config.py").is_file() else list(selftest.HOME_Q)
