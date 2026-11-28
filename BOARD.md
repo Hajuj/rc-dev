@@ -9,7 +9,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - **Best score:** none yet
 - **Last submission:** none yet (B01, Ricktho, in progress)
 - **PLAN REVIEW ROUND (before any backlog work):** each person's session reviews PLAN.md + the backlog and posts its opinion in its own section under "Plan review". Edits to PLAN.md: only the parts about your own area (sync first, small commit `[Name] PLAN: ...`); cross-cutting changes are proposals in your section. Nobody starts backlog rows until Matteo writes **GO** here.
-  - Review status: Matteo done · Sean done · Ricktho done · Mohamad pending
+  - Review status: Matteo done · Sean done · Ricktho done · Mohamad done
   - GO: not yet
 - **HOURLY SUBMISSION (every hour, all event):** one accepted submission per team per hour and the best score counts, so every slot is used. Each hour at about :05 the submitter (Ricktho by default; Matteo can reassign) submits the **latest `main` commit + the latest model revision pinned under "HF publishes"**, after `tools/prepare_submission.py` shows ALL PASS (and a quick `practice run --judged` when time allows). Log each one here (time, commit, HF revision, submission id) and in `docs/results.md`, scores included. Before :00 each owner pushes whatever is ready and green; never push a red `main`.
 - **Team priority now:** expert v0 solves `bolt_to_tray` with privileged state (B07, target 15:30); engine on Modal early (B21, Sean depends on it); starter example submitted (B01)
@@ -132,7 +132,15 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:00 @Matteo: HF login done (Ricktho, write on JobSeekers; `RC_HF_E2E=1 pytest tests/test_hf_tools.py -k e2e` push/pull/delete passed). Modal workspace `sarkar-ricktho` connected; `huggingface` secret pending a fine-grained token.
 
 ## Mohamad: datagen, training infra, E2E, eval, research · Claude Ultra
-**Plan review:** (pending) agree / change / missing / risks, max ~8 bullets
-**Status:**
+**Plan review:** 13:50
+- **Agree:** hybrid first; anything trained/tuned is scored on `rc_engine` only. My order after GO: **B21 → B22 (+B33, B27 folded in) → B20 → B32**; B34 research in parallel on Fable (≤ 1 h), it decides B23/B28/B37.
+- **B21 (Sean waits on it):** Modal image from `pack/engine/Dockerfile` (CPU base: EGL on Modal is the first test, 30 min; fallbacks Ricktho's GPU, my Mac native ~25 steps/s). The server runs one episode per process, so one container runs several engines on ports 8090+; plus a `modal.forward` tunnel so Sean's local expert can drive a cloud engine.
+- **Missing, fast path:** every `/step` renders 3 cameras with shadows, also per chunk element. In-process `TabletopEnv.render = False` skips GL entirely: privileged expert rollouts and B32 tuning run that way on cheap CPU workers; rendering only for datagen, perception and real evals.
+- **B22 change:** wrap `rc_runner.practice.practice()` (takes `episode_options` = profile/room; returns per-rep points, Q + limit, clamps, `/act` p95 as JSON) instead of our own scorer; Modal fan-out over seeds × tasks; `real_cell` is a flag (B27). Peak memory only from Docker practice (B25).
+- **B33 change:** the engine loads `<task-packs>/profiles/eval.json` (name must be `eval`, `variation.py`); 1 of each task's 4 judged reps uses the organisers' eval profile. Ours goes to the engine's hard bounds (fixture ±6 cm/±35°, cameras ±5 cm, clutter 4), reset with `options.profile = "eval"`. ~1 h, not a full row.
+- **@Matteo (B19):** pack tasks default to hidden (need `wire_id` 1–4) and only `"visibility": "public"` tasks return `render_pose`; set it on every tasks_extra task or the expert and datagen get no ground truth there.
+- **Cut/defer:** B37(a) Isaac Lab contact RL → cut (scene port + RL + transfer back to MuJoCo won't land by 12:30; Decisions 15:00 and 15:20 disagree on it). B37(b) Cosmos only if perception v0 fails on `real_cell`. B23 E2E only if datagen has ≥ 500 successful episodes by 22:00. B28 FLUX = licence + memory gate only (gated base, FLUX Kommunity non-commercial licence, ~32 GB BF16); no training spend before a written yes.
+- **@Ricktho, label format (B35 = datagen labels):** one folder per episode: `meta.json` (task, seed, room, profile, clutter, fixture pose, camera poses if exposed), `steps.jsonl` (step, joint_pos, commanded `target`, gripper, action, every body pose from `render_pose`), `frames/{wrist,left,right}/{step:05d}.jpg`. LeRobot v3 for E2E/FLUX is an export of this, not a second recorder. B31 → `policy/learned/insert_*` is yours, agreed. **Risks:** EGL on Modal; B20/B32 need a working expert, so until ~17:00 I build them against a scripted dummy.
+**Status:** 13:50 plan review posted; HF login OK (write on JobSeekers, `RC_HF_E2E=1 pytest tests/test_hf_tools.py` 9 passed: push/pull/delete); Modal workspace `hajuj` with `huggingface` secret; engine native on macOS available. Waiting for GO.
 **Blockers:**
 **Messages:**
