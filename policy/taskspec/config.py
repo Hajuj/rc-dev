@@ -1,6 +1,7 @@
 """Tunables and vocabulary of the instruction grammar (B17). Words are lower case."""
 from __future__ import annotations
 
+from policy.common.config import HOME_Q
 from policy.common.kit import PartKind
 
 # Part nouns (plural forms included) -> kind.
@@ -77,9 +78,8 @@ AMBIGUOUS_CONFIDENCE: float = 0.4
 UNRESOLVED_CONFIDENCE: float = 0.1
 
 # ------------------------------------------------------------------------------- goal-image diff (B18)
-# The goal picture's arm pose (pack engine/rc_engine/tasks/tabletop.py GOAL_ARM_Q, with the tool mount's
-# 7π/8 yaw from embodiment.py TOOL_MOUNT_YAW); the wrist camera then looks down on the fixture from ~0.6 m.
-GOAL_ARM_Q: tuple[float, ...] = (-0.5729, -1.8367, 1.9775, -1.9350, -1.1251, 1.8863 - 7 * 3.141592653589793 / 8)
+# As in pack engine/rc_engine/tasks/tabletop.py, the goal views use the episode's starting arm pose.
+GOAL_ARM_Q = HOME_Q
 # Seat samples: a disc of this fraction of the seat mouth radius, in rings of 6, 12, ... points.
 GOAL_SAMPLE_RADIUS_FRACTION: float = 0.6
 GOAL_SAMPLE_RINGS: int = 3
