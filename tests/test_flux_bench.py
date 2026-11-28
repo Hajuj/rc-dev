@@ -19,7 +19,8 @@ from tools.train.flux.modal_bench import (
 )
 from tools.train.flux.modal_lora import (
     B23, DATASET, DATASET_REV, HORIZON, PACK, approved_sources, b23_trajectories, cache_source_index,
-    latent_frame_indices, latest_checkpoint_step, publish_adapter, select_b23_rows, validate_run, window_starts,
+    check_holdout_split, latent_frame_indices, latest_checkpoint_step, publish_adapter, select_b23_rows,
+    validate_run, window_starts,
 )
 
 
@@ -135,6 +136,29 @@ def test_b23_train_and_holdout_are_disjoint_and_interleaved_by_task():
     assert {(row["task"], row["seed"]) for row in train}.isdisjoint(
         (row["task"], row["seed"]) for row in holdout)
     assert {row["seed"] for row in holdout} == {0, 10}
+
+
+def test_b23_seed_partition_is_global_when_groups_have_different_eligible_seeds():
+    rows = [
+        {"task": task, "profile": "public", "seed": seed, "steps": steps, "success": True,
+         "protective_stop": None, "file": f"episodes/{task}__public__{seed}.npz"}
+        for task, seed, steps in (("bolt", 0, 40), ("bolt", 1, 40), ("nut", 0, HORIZON),
+                                  ("nut", 1, 40), ("nut", 2, 40))
+    ]
+    train = select_b23_rows(rows, "train", 8)
+    holdout = select_b23_rows(rows, "holdout", 8)
+    assert {row["seed"] for row in train} == {1, 2}
+    assert {row["seed"] for row in holdout} == {0}
+
+
+def test_holdout_rejects_shared_b23_seeds_even_when_episode_files_differ():
+    manifest = {"b23_revision": "d" * 40}
+    training = {"manifest": manifest, "b23_files": ["episodes/bolt__public__1011.npz"]}
+    holdout = {"manifest": manifest, "b23_files": ["episodes/nut__eval__1011.npz"], "b23_seeds": [1011]}
+    with pytest.raises(ValueError, match="overlap"):
+        check_holdout_split(training, holdout)
+    check_holdout_split(training, {**holdout, "b23_seeds": [1012],
+                                   "b23_files": ["episodes/nut__eval__1012.npz"]})
 
 
 def test_b23_maps_observed_joints_to_state_and_next_targets_to_actions():

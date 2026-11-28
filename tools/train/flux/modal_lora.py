@@ -132,12 +132,14 @@ def select_b23_rows(rows: list[dict[str, Any]], split: str, limit: int) -> list[
         if (row["success"] is not True or row["protective_stop"] or
                 not re.fullmatch(r"episodes/[\w.-]+\.npz", row["file"])):
             raise ValueError("invalid B23 episode manifest")
-        groups[row["task"], row["profile"]].append(row)
+        if row["steps"] > HORIZON:
+            groups[row["task"], row["profile"]].append(row)
+    seeds = sorted({row["seed"] for group in groups.values() for row in group})
+    heldout = set(seeds[::10]) if len(seeds) >= 2 else set()
     buckets = []
     for key, group in sorted(groups.items()):
-        usable = [row for row in sorted(group, key=lambda row: row["seed"]) if row["steps"] > HORIZON]
-        heldout = usable[::10] if len(usable) >= 2 else []
-        selected = heldout if split == "holdout" else [row for row in usable if row not in heldout]
+        selected = [row for row in sorted(group, key=lambda row: row["seed"])
+                    if (row["seed"] in heldout) == (split == "holdout")]
         buckets.append(iter(selected))
     ordered = (row for batch in zip_longest(*buckets) for row in batch if row is not None)
     return list(islice(ordered, limit))
@@ -352,12 +354,13 @@ def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: i
     except ImportError as exc:
         raise RuntimeError("the cache job requires the pinned FLUX Action encoders") from exc
 
-    sources, selected = [], []
+    sources, selected, selected_seeds = [], [], set()
     for repo, revision, episodes in approved_sources(manifest):
         if repo == B23:
             dataset = B23Windows(revision, episodes)
             sources.append((dataset, list(dataset.by_start), dataset.arrays))
             selected = [row["file"] for row in dataset.episodes]
+            selected_seeds = {row["seed"] for row in dataset.episodes}
         else:
             sources.append(load_source(repo, revision, episodes))
     if manifest.get("b23_split") == "holdout" and training_stats is None:
@@ -403,6 +406,7 @@ def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: i
         save_file({key: tensor.contiguous() for key, tensor in tensors.items()}, str(dest / f"{shard:05}.safetensors"))
         print(json.dumps({"shard": shard, "row": start, "seconds": perf_counter() - started}), flush=True)
     meta = {"manifest": manifest, "seed": seed, "windows": count, "stats": stats, "b23_files": selected,
+            "b23_seeds": sorted(selected_seeds),
             "shapes": {name: list(tensor.shape) for name, tensor in tensors.items()},
             "seconds": perf_counter() - started}
     (dest / "cache.json").write_text(json.dumps(meta, indent=2))
@@ -601,6 +605,27 @@ def distributed_worker(request: Path, response: Path) -> None:
         dist.destroy_process_group()
 
 
+def b23_cache_seeds(info: dict[str, Any]) -> set[int]:
+    if "b23_seeds" in info:
+        return set(info["b23_seeds"])
+    seeds = set()
+    for filename in info["b23_files"]:
+        match = re.fullmatch(r"episodes/[\w.-]+__[\w.-]+__(-?\d+)\.npz", filename)
+        if not match:
+            raise ValueError("legacy cache has no B23 seed metadata or canonical export filenames")
+        seeds.add(int(match[1]))
+    return seeds
+
+
+def check_holdout_split(training: dict[str, Any], holdout: dict[str, Any]) -> None:
+    revision = holdout["manifest"].get("b23_revision")
+    if not revision or training["manifest"].get("b23_revision") != revision:
+        raise ValueError("holdout must match the pinned B23 training revision")
+    if (set(training["b23_files"]) & set(holdout["b23_files"])
+            or b23_cache_seeds(training) & b23_cache_seeds(holdout)):
+        raise ValueError("B23 training and holdout must not overlap by episode or seed")
+
+
 def evaluate_holdout(run: Path, holdout: Path, steps: list[int], seed: int) -> list[dict[str, Any]]:
     import torch
 
@@ -614,10 +639,9 @@ def evaluate_holdout(run: Path, holdout: Path, steps: list[int], seed: int) -> l
         path = run / f"step-{step:04d}"
         saved = json.loads((path / "run.json").read_text())
         training = json.loads((LATENT_CACHE / saved["cache_id"] / "cache.json").read_text())
-        if (training["stats"] != info["stats"]
-                or training["manifest"].get("b23_revision") != info["manifest"].get("b23_revision")
-                or set(training["b23_files"]) & set(info["b23_files"])):
-            raise ValueError("holdout must match the training revision and normalization without episode overlap")
+        check_holdout_split(training, info)
+        if training["stats"] != info["stats"]:
+            raise ValueError("holdout must match the training normalization")
         load_adapter(policy, path)
         torch.manual_seed(seed)
         losses = []
