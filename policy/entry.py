@@ -102,6 +102,7 @@ class EpisodeContext:
     look_actions: collections.deque[Action] = field(default_factory=collections.deque)
     look_part: PartEstimate | None = None
     pocket_look_started: bool = False
+    pocket_search_push_end: bool = False
     look_ready_step: int = 0
     fixture_looks: int = 0
     next_fixture_step: int = 0
@@ -545,17 +546,30 @@ class TeamPolicy(Policy):
 
         with self._act_stage(ep, "pocket_classify"):
             wrist, camera = self._wrist(obs)
-            if wrist is not None and part is not None:
-                for prior in (xy, part.position[:2]):
+            if wrist is not None and part is not None and part.kit is not None:
+                if ep.pocket_search_push_end:
+                    from policy.controller.grasp import topple_push
+
+                    # Sliding contact can carry the nut beyond the pivot-based landing estimate.
+                    _, push_end, _ = topple_push(part, part.kit, self.controller_params)
+                    priors = (push_end[:2],)
+                else:
+                    priors = (xy, part.position[:2])
+                for prior in priors:
                     refined = classify_part(wrist, camera, prior)
                     if refined.part_id == part.part_id and math.dist(refined.position[:2], prior) <= LOOK_ASSOCIATION_M:
                         parts = tuple(replace(refined, track_id=p.track_id) if p.track_id == part.track_id else p
                                       for p in ep.scene.parts)
                         ep.scene = replace(ep.scene, parts=parts, step=step)
                         ep.pocket_look_started = False
+                        ep.pocket_search_push_end = False
                         return False
+                if not ep.pocket_search_push_end:
+                    ep.pocket_search_push_end = True
+                    return True
         ep.controller.abandon_pocket_refresh()
         ep.pocket_look_started = False
+        ep.pocket_search_push_end = False
         return False
 
     def _bind(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> None:
