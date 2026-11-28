@@ -34,6 +34,9 @@ from pathlib import Path
 from typing import Any
 
 from tools.run_meta import max_gpus
+from tools.tasks_extra.skill_matrix import FROZEN_IDENTITY, ROLLOUT_SEED
+from tools.tasks_extra.skill_matrix_report import metrics as matrix_metrics
+from tools.tasks_extra.skill_matrix_report import result_index as matrix_result_index
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNS = REPO_ROOT / "runs"
@@ -176,6 +179,8 @@ def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int
     profile and policy image, its tasks and seeds cover the requested ones, and at most MAX_CACHED_MISSING of those episodes are
     missing (an infra error lost a shard). The comparison only pairs episodes both arms have."""
     config, meta = payload.get("config", {}), payload.get("meta", {})
+    if payload.get("evaluation_mode", "camera") != "camera":
+        return False
     if payload.get("eval_image", "scripted") != os.environ.get("RC_EVAL_IMAGE", "scripted"):
         return False
     if not str(meta.get("weights", "")).endswith("@" + arm.revision[:7]):
@@ -240,18 +245,46 @@ def newest_run(label: str) -> Path | None:
     return next((d for d in dirs if (d / "episodes.json").is_file()), None)
 
 
+def matrix_column(manifest: dict, payload: dict, arm: Arm, weights_repo: str) -> dict:
+    if manifest.get("matrix_identity") != FROZEN_IDENTITY:
+        raise ValueError("gate requires the frozen skill matrix")
+    if payload.get("evaluation_mode", "camera") != "camera":
+        raise ValueError("gate requires the camera-only matrix result")
+    meta, config = payload["meta"], payload["config"]
+    repo, sep, revision = meta["weights"].rpartition("@")
+    if (_full_sha(meta["commit"]) != arm.commit or not sep or repo != weights_repo
+            or len(revision) < 7 or not arm.revision.startswith(revision)):
+        raise ValueError(f"matrix result does not match the {arm.name} policy pin")
+    tasks = set(manifest["tasks"])
+    if (set(config["tasks"]) != tasks or config.get("room") is not None
+            or config.get("max_steps") is not None or config.get("act_budget_s") != ACT_BUDGET_S):
+        raise ValueError("matrix result must schedule the entire matrix with the standard rollout settings")
+    rows = matrix_result_index(manifest, payload, ROLLOUT_SEED, "eval")
+    completed, returned, scheduled, _, mean_points = matrix_metrics(tasks, rows)
+    return {"completed": completed, "returned": returned, "scheduled": scheduled,
+            "mean_points": mean_points, "identity": manifest["matrix_identity"],
+            "eval_image": payload.get("eval_image", "scripted")}
+
+
 def report_md(result: dict[str, Any], arms: dict[str, Arm], sources: dict[str, str], spec: str) -> str:
     lines = [f"# Gate {result['verdict']}", "", f"Reason: {result['reason']}.", "", spec, "",
              "| arm | commit | weights | N | completed | mean pts | mean Q | median steps | protective stops | "
-             "over safety peaks | max /act s per rep |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "over safety peaks | max /act s per rep | skill matrix: completed / scheduled; mean pts |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for name in ("candidate", "baseline"):
         m, arm = result[name], arms[name]
         q = "–" if m["mean_q"] is None else f"{m['mean_q']:.2f}"
         steps = "–" if m["median_steps"] is None else f"{m['median_steps']:.0f}"
+        matrix = result.get("skill_matrix", {}).get(name)
+        matrix_text = "not run"
+        if matrix:
+            matrix_text = f"incomplete ({matrix['returned']}/{matrix['scheduled']} returned)"
+            if matrix["returned"] == matrix["scheduled"]:
+                points = "–" if matrix["mean_points"] is None else f"{matrix['mean_points']:.2f}"
+                matrix_text = f"{matrix['completed']}/{matrix['scheduled']}; {points}"
         lines.append(f"| {name} | {arm.commit[:8]} | {arm.revision[:8]} | {m['n']} | {m['completed']} "
                      f"({m['completion']:.0%}) | {m['mean_points']:.2f} | {q} | {steps} | {m['protective_stops']} | "
-                     f"{m['over_safety_peaks']} | {m['max_act_s']:.1f} |")
+                     f"{m['over_safety_peaks']} | {m['max_act_s']:.1f} | {matrix_text} |")
     lo, hi = result["points_diff_ci95"]
     lines += ["", f"Points, candidate − baseline per episode: {result['points_diff']:+.2f} (paired bootstrap 95% CI "
                   f"[{lo:+.2f}, {hi:+.2f}]).",
@@ -265,6 +298,7 @@ def report_md(result: dict[str, Any], arms: dict[str, Arm], sources: dict[str, s
 def main(argv: list[str] | None = None) -> int:
     from tools.eval.run_eval import _pack_revision
     from tools.eval.shards import parse_seeds, resolve_tasks
+    from tools.hf_pull import resolve_repo_id
 
     ap = argparse.ArgumentParser(prog="tools.eval.gate", description=__doc__.split("\n\n")[0])
     ap.add_argument("--baseline-commit", required=True, help="the last submitted GitHub commit")
@@ -281,6 +315,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="GPUs at once for the whole gate, split evenly over the arms that launch")
     ap.add_argument("--no-cache", action="store_true", help="re-run arms even if a matching run exists")
     ap.add_argument("--dry-run", action="store_true", help="print which arms are cached or would launch, then stop")
+    ap.add_argument("--matrix-manifest", type=Path, help="fixed skill matrix manifest; no extra jobs launched")
+    ap.add_argument("--candidate-matrix", type=Path, help="candidate's saved full matrix episodes.json")
+    ap.add_argument("--baseline-matrix", type=Path, help="baseline's saved full matrix episodes.json")
     ap.add_argument("--peaks-as-warning", action="store_true",
                     help="sim-only decision: force/momentum/power peaks warn instead of FAIL "
                          "(never real-arm clearance)")
@@ -293,6 +330,19 @@ def main(argv: list[str] | None = None) -> int:
         if not sha:
             ap.error(f"unknown {name} commit {ref!r} (fetch it first)")
         arms[name] = Arm(name, sha, rev)
+    matrix = {}
+    matrix_paths = {"candidate": args.candidate_matrix, "baseline": args.baseline_matrix}
+    if args.matrix_manifest or any(matrix_paths.values()):
+        if not args.matrix_manifest or not any(matrix_paths.values()):
+            ap.error("supply --matrix-manifest and at least one of --candidate-matrix and --baseline-matrix")
+        try:
+            manifest = json.loads(args.matrix_manifest.read_text())
+            for name, path in matrix_paths.items():
+                if path:
+                    matrix[name] = matrix_column(manifest, json.loads(path.read_text()), arms[name],
+                                                 resolve_repo_id(args.weights_repo))
+        except (KeyError, OSError, ValueError) as exc:
+            ap.error(f"invalid skill matrix input: {exc}")
     tasks, seeds = resolve_tasks(args.tasks), parse_seeds(args.seeds)
     profiles = [p for p in args.profiles.split(",") if p]
     pack = _pack_revision()
@@ -330,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         rows[name].update(keyed(wanted(payload["episodes"], tasks, seeds), profile))
     result = compare(rows["candidate"], rows["baseline"], expected=len(tasks) * len(seeds) * len(profiles),
                      peaks_as_warning=args.peaks_as_warning)
+    result["skill_matrix"] = matrix
     spec = (f"{len(tasks)} tasks ({args.tasks}) × seeds {args.seeds} × profiles {','.join(profiles)} · pack {pack}")
     text = report_md(result, arms, sources, spec)
     out = RUNS / f"{time.strftime('%H%M')}-gate"

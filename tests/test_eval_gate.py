@@ -4,7 +4,11 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
+from tools.eval import gate
 from tools.eval.gate import Arm, compare, keyed, matches, wanted
+from tools.tasks_extra.skill_matrix import matrix_identity
 
 
 def _rows(outcomes: list[tuple[bool, float, float | None, int]], task: str = "t") -> list[dict]:
@@ -65,8 +69,32 @@ def test_reuse_runs_that_cover_the_request(monkeypatch) -> None:
     assert not matches(learned, arm, ["t"], [0], "public", "f864e36a")
     monkeypatch.setenv("RC_EVAL_IMAGE", "v13-learned")
     assert matches(learned, arm, ["t"], [0], "public", "f864e36a")
+    assert not matches({**learned, "evaluation_mode": "privileged"}, arm, ["t"], [0], "public", "f864e36a")
     assert not matches(payload, arm, ["t"], [0], "public", "f864e36a")
     assert not matches({**payload, "eval_image": "scripted"}, arm, ["t"], [0], "public", "f864e36a")
+
+
+def test_fixed_matrix_column_validates_policy_pin_and_schedule(monkeypatch) -> None:
+    manifest = {"pack": "a4979fcf123", "seed": 62001, "tasks": {"t": []}}
+    manifest["matrix_identity"] = matrix_identity(manifest)
+    monkeypatch.setattr(gate, "FROZEN_IDENTITY", manifest["matrix_identity"])
+    monkeypatch.setattr(gate, "_full_sha", lambda sha: sha)
+    arm = Arm("candidate", "testcommit", "c5bf13442")
+    payload = {"matrix_identity": manifest["matrix_identity"],
+               "meta": {"pack": "a4979fcf", "commit": "testcommit", "weights": "Org/model@c5bf134"},
+               "config": {"tasks": ["t"], "seeds": [31001], "profile": "eval", "act_budget_s": 60},
+               "episodes": [{"task": "t", "seed": 31001, "success": True, "score": 91.0}]}
+    column = gate.matrix_column(manifest, payload, arm, "Org/model")
+    assert (column["completed"], column["returned"], column["scheduled"], column["mean_points"]) == (1, 1, 1, 91)
+    result = {**compare({}, {}, expected=1), "skill_matrix": {"candidate": column}}
+    assert "| 1/1; 91.00 |" in gate.report_md(result, {"candidate": arm, "baseline": arm}, {}, "")
+    with pytest.raises(ValueError, match="policy pin"):
+        gate.matrix_column(manifest, payload, arm, "Org/another")
+    with pytest.raises(ValueError, match="camera-only"):
+        gate.matrix_column(manifest, {**payload, "evaluation_mode": "privileged"}, arm, "Org/model")
+    payload["config"]["tasks"] = []
+    with pytest.raises(ValueError, match="entire matrix"):
+        gate.matrix_column(manifest, payload, arm, "Org/model")
 
 
 def test_gpu_budget_is_split_over_launched_arms_only() -> None:

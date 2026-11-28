@@ -1,13 +1,15 @@
 import importlib
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from tools.eval.packs import REPO_ROOT
+from tools.eval.scene_trace import trace_state
 from tools.tasks_extra.skill_matrix import (
-    generate, legal_placements, load_matrix_identity, matrix_identity, normalized, public_phrasings,
+    FROZEN_IDENTITY, generate, legal_placements, load_matrix_identity, matrix_identity, normalized, public_phrasings,
 )
-from tools.tasks_extra.skill_matrix_report import grouped_cells, metrics, render, result_index
+from tools.tasks_extra.skill_matrix_report import grouped_cells, metrics, render, render_pair, result_index
 
 PACK = REPO_ROOT / "pack"
 
@@ -47,6 +49,9 @@ def test_skill_matrix_loads_covers_legal_cells_and_is_reproducible(tmp_path, eng
     assert {cell["start"] for cell in cells} == {"lying", "standing", "on_edge"}
     assert {cell["n_steps"] for cell in cells} == {1, 2, 3}
     assert {"tray", "washer_on_bolt", "bolt_through_washer"} <= {cell["seat"] for cell in cells}
+    assert any(c["part"] == "bolt_m24x70" and c["seat"] == "bore_m30" for c in cells)
+    assert any(c["part"] == "nut_m24" and c["seat"] == "hex_m36" for c in cells)
+    assert {"plain", "ordered", "decoy", "ordered+decoy"} <= {cell["modifier"] for cell in cells}
 
     forbidden = public_phrasings(PACK / "engine" / "rc_engine" / "assets")
     assert len(forbidden) > 2
@@ -57,6 +62,9 @@ def test_skill_matrix_loads_covers_legal_cells_and_is_reproducible(tmp_path, eng
         assert len(doc["instructions"]) >= 2
         assert not {normalized(text) for text in doc["instructions"]} & forbidden
         assert {c["n_steps"] for c in manifest["tasks"][doc["task_id"]]} == {len(doc["goals"])}
+        modifier = manifest["tasks"][doc["task_id"]][0]["modifier"]
+        assert ("decoy" in modifier) == bool(doc.get("decoys"))
+        assert ("ordered" in modifier) == doc["ordered"]
     changed = next(again.glob("*.json"))
     changed.write_bytes(changed.read_bytes() + b"\n")
     with pytest.raises(ValueError, match="task files do not match"):
@@ -127,3 +135,53 @@ def test_legacy_matrix_identity_requires_explicit_matching_seed():
     result["matrix_identity"] = {**manifest["matrix_identity"], "manifest_sha256": "different"}
     with pytest.raises(ValueError, match="result matrix identity does not match"):
         result_index(manifest, result, 31, "eval", legacy_identity=62001)
+
+
+def test_frozen_matrix_hash(tmp_path, engine):
+    out = tmp_path / "frozen"
+    manifest = generate(PACK, out, seed_set="frozen")
+    assert manifest["seed_set"] == "frozen"
+    assert len(manifest["tasks"]) == 182
+    assert load_matrix_identity(out) == FROZEN_IDENTITY == {
+        "generator_seed": 82001,
+        "manifest_sha256": "4ba5f2346a93b6d91600047d17412be89617f6990b9625e15a109e702df0f050",
+    }
+    with pytest.raises(ValueError, match="cannot be changed"):
+        generate(PACK, tmp_path / "bad", seed=72001, seed_set="frozen")
+    with pytest.raises(ValueError, match="reserved"):
+        generate(PACK, tmp_path / "bad", seed=82001)
+
+
+def test_paired_skill_matrix_delta_excludes_missing_episodes():
+    cell = {"kind": "bolt", "size": "m24x70", "start": "lying", "seat": "bore_m30",
+            "support": "", "bore": "", "n_steps": 1, "modifier": "decoy"}
+    manifest = {"pack": "a4979fcf42", "seed": 62001, "seed_set": "dev",
+                "tasks": {"returned": [cell], "missing": [cell]}}
+    manifest["matrix_identity"] = matrix_identity(manifest)
+    common = {"matrix_identity": manifest["matrix_identity"],
+              "meta": {"pack": "a4979fcf", "commit": "code", "weights": "weights"},
+              "config": {"profile": "eval", "seeds": [31], "tasks": ["returned", "missing"]}}
+    camera = {**common, "evaluation_mode": "camera", "episodes": [
+        {"task": "returned", "seed": 31, "success": False, "score": 3.0}]}
+    oracle = {**common, "evaluation_mode": "privileged", "episodes": [
+        {"task": "returned", "seed": 31, "success": True, "score": 90.0},
+        {"task": "missing", "seed": 31, "success": True, "score": 70.0}]}
+    report = render_pair(manifest, camera, oracle, 31, "eval")
+    assert "| 0/1 (of 2); 3.00; 3.00 | 2/2 (of 2); —; 80.00 | +100.0 pp; +87.00 (1) |" in report
+    assert "| modifier | Camera | Privileged |" in report
+    with pytest.raises(ValueError, match="one camera result"):
+        render_pair(manifest, oracle, camera, 31, "eval")
+
+
+def test_scene_trace_records_phase_and_task_binding():
+    phase = SimpleNamespace(value="pregrasp")
+    state = SimpleNamespace(placement_index=1, phase=phase, retries=0, bore_retries=0, topples=0, notes=[])
+    placement = SimpleNamespace(part_track_id="track1", seat="tray", on="", pose="standing")
+    part = SimpleNamespace(track_id="track1", part_id="bolt", start_state=SimpleNamespace(value="lying"))
+    episode = SimpleNamespace(controller=SimpleNamespace(state=state), stage="run", look_purpose="part",
+                              spec=SimpleNamespace(ordered=True, placements=[placement]),
+                              scene=SimpleNamespace(parts=[part]))
+    event = trace_state(episode)
+    assert (event["placement"], event["phase"], event["look"], event["ordered"]) == (1, "pregrasp", "part", True)
+    assert event["program"] == [{"part": "track1", "seat": "tray", "on": "", "pose": "standing"}]
+    assert event["scene"] == {"track1": {"kit": "bolt", "start": "lying"}}

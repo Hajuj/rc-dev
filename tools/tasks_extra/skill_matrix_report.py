@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import fmean
 
-from tools.tasks_extra.skill_matrix import matrix_identity
+from tools.tasks_extra.skill_matrix import ROLLOUT_SEED, matrix_identity
 
 FIELDS = ("kind", "size", "start", "seat", "support", "bore", "n_steps")
 GAPS = {
@@ -21,11 +21,16 @@ GAPS = {
 }
 
 
+def cell_fields(manifest: dict) -> tuple[str, ...]:
+    return (*FIELDS, "modifier") if "seed_set" in manifest else FIELDS
+
+
 def grouped_cells(manifest: dict) -> dict[tuple, set[str]]:
     cases = defaultdict(set)
+    fields = cell_fields(manifest)
     for task, cells in manifest["tasks"].items():
         for cell in cells:
-            cases[tuple(cell[k] for k in FIELDS)].add(task)
+            cases[tuple(cell[k] for k in fields)].add(task)
     return dict(cases)
 
 
@@ -119,8 +124,8 @@ def render(manifest: dict, results: dict[str, dict], seed: int, profile: str, *,
         lines.append(f"| {label} | {meta['commit']} | {meta['weights']} | {result.get('modal_app_id', '—')} | "
                      f"{_headline(metrics(scheduled[label], indexed[label]))} |")
     lines.extend(["", "## Per-cell results", "",
-                  "| " + " | ".join([*FIELDS, *indexed]) + " |",
-                  "|" + "---|" * (len(FIELDS) + len(indexed))])
+                  "| " + " | ".join([*cell_fields(manifest), *indexed]) + " |",
+                  "|" + "---|" * (len(cell_fields(manifest)) + len(indexed))])
     for cell, members in sorted(grouped_cells(manifest).items()):
         parts = [str(x or "—") for x in cell]
         parts.extend(_headline(metrics(members & scheduled[label], rows)) for label, rows in indexed.items())
@@ -144,16 +149,62 @@ def render(manifest: dict, results: dict[str, dict], seed: int, profile: str, *,
     return "\n".join(lines) + "\n"
 
 
+def render_pair(manifest: dict, camera: dict, privileged: dict, seed: int, profile: str) -> str:
+    if camera.get("evaluation_mode") != "camera" or privileged.get("evaluation_mode") != "privileged":
+        raise ValueError("paired report needs one camera result and one privileged result")
+    if camera["meta"] != privileged["meta"] or camera.get("weights_sha") != privileged.get("weights_sha"):
+        raise ValueError("paired results must have identical policy and weight pins")
+    indexed = {mode: result_index(manifest, value, seed, profile)
+               for mode, value in (("camera", camera), ("oracle", privileged))}
+    scheduled = {mode: set(value["config"]["tasks"])
+                 for mode, value in (("camera", camera), ("oracle", privileged))}
+    fields = cell_fields(manifest)
+    lines = ["# Camera vs privileged skill matrix", "",
+             f"{manifest.get('seed_set', 'legacy')} generator seed {manifest['seed']}; rollout seed {seed}; "
+             f"pack `{manifest['pack']}`; profile `{profile}`.",
+             f"Code `{camera['meta']['commit']}`, weights `{camera['meta']['weights']}`.", "",
+             "Arms show completed / returned (of scheduled); mean partial points on failures; mean points.",
+             "Deltas are oracle minus camera, on shared returned episodes. These compare the camera policy",
+             "against its pinned controller with engine scene and goals, not a pure perception ablation.", "",
+             "| " + " | ".join([*fields, "Camera", "Privileged", "Δ completion (pp); Δ points (paired N)"]) + " |",
+             "|" + "---|" * (len(fields) + 3)]
+    groups = {("Overall", *("" for _ in fields[1:])): set(manifest["tasks"]),
+              **dict(sorted(grouped_cells(manifest).items()))}
+    for cell, members in groups.items():
+        heads = [_headline(metrics(members & scheduled[mode], rows)) for mode, rows in indexed.items()]
+        shared = members & indexed["camera"].keys() & indexed["oracle"].keys()
+        delta = "—"
+        if shared:
+            cam, ora = (metrics(shared, rows) for rows in indexed.values())
+            delta = f"{100 * (ora[0] - cam[0]) / len(shared):+.1f} pp; "
+            if cam[4] is not None and ora[4] is not None and all(
+                    rows[task].get("score") is not None for rows in indexed.values() for task in shared):
+                delta += f"{ora[4] - cam[4]:+.2f}"
+            else:
+                delta += "—"
+            delta += f" ({len(shared)})"
+        lines.append("| " + " | ".join([*(str(x or "—") for x in cell), *heads, delta]) + " |")
+    return "\n".join(lines) + "\n"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("pins", nargs="*", metavar="LABEL=EPISODES_JSON")
-    parser.add_argument("--seed", type=int, default=31001)
+    parser.add_argument("--seed", type=int, default=ROLLOUT_SEED)
     parser.add_argument("--profile", default="eval")
     parser.add_argument("--legacy-identity", type=int, metavar="GENERATOR_SEED",
                         help="allow results that predate identity recording, only for this known generator seed")
+    parser.add_argument("--camera", type=Path)
+    parser.add_argument("--privileged", type=Path)
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    if args.camera or args.privileged:
+        if not (args.camera and args.privileged) or args.pins or args.legacy_identity is not None:
+            parser.error("pass --camera and --privileged together, without LABEL=... or --legacy-identity")
+        print(render_pair(manifest, json.loads(args.camera.read_text()), json.loads(args.privileged.read_text()),
+                          args.seed, args.profile), end="")
+        return
     results = {}
     for pin in args.pins:
         label, path = pin.split("=", 1)

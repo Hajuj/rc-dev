@@ -19,9 +19,11 @@ the candidate with the last submission). Peak memory is not measured here: use `
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -126,7 +128,8 @@ def _run_lane(engine_url: str, policy_url: str, jobs: list[Job], settings: dict[
         config = EvalConfig([task], seeds, settings["profile"], settings["room"], settings["act_budget_s"],
                             settings["max_steps"])
         try:
-            rows += run_episodes(engine_url, policy_url, config, warmup_acts=WARMUP_ACTS if i == 0 else 0)
+            rows += run_episodes(engine_url, policy_url, config, warmup_acts=WARMUP_ACTS if i == 0 else 0,
+                                 include_episode_id=settings["scene_trace"])
         except BaseException as exc:  # noqa: BLE001 - SystemExit from the runner too; reported, never silent
             errors.append(f"{task} seeds {seeds}: {exc!r}"[:600])
     return rows, errors
@@ -143,26 +146,38 @@ def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, setting
     started = time.perf_counter()
     weights, sha = pull(weights_repo, revision or None, out_dir="/tmp/weights")
     packs = build_task_packs("/tmp/rc-packs")
-    engine_args = ("--task-packs", str(packs))
     if settings.get("extra_task_pack"):
         for task_file in REMOTE_EXTRA_TASKS.glob("*.json"):
             target = packs / task_file.name
             if target.exists():
                 raise ValueError(f"extra eval task shadows a built-in extra: {task_file.name}")
             shutil.copy2(task_file, target)
+    if settings["privileged"]:
+        sys.path.insert(0, REMOTE_ENGINE)
+        from tools.eval.matrix_oracle import oracle_episodes
+
+        rows, errors = oracle_episodes(packs, jobs, weights, settings["profile"], settings["max_steps"])
+        seconds = max(1e-6, time.perf_counter() - started)
+        return {"rows": rows, "errors": errors, "policy_logs": {}, "weights_sha": sha,
+                "renderer": "CPU", "mujoco_gl": "render-off", "seconds": round(seconds, 1),
+                "steps_per_s": round(sum(row["steps"] for row in rows) / seconds, 1)}
+    engine_args = ("--task-packs", str(packs))
+    if settings.get("extra_task_pack"):
         # The engine constructs and renders each served task before /readyz.
         engine_args += ("--tasks", ",".join(dict.fromkeys(task for task, _ in jobs)))
     work = lanes([tuple(job) for job in jobs], settings["pairs"])
     with EngineProcesses(len(work), extra_args=engine_args, log_dir=Path("/tmp"),
                          health_timeout_s=ENGINE_READY_S, restarts=ENGINE_RESTARTS) as engines, ExitStack() as stack:
-        servers = [stack.enter_context(PolicyServer(weights, port=POLICY_BASE_PORT + i,
+        entry = "tools.eval.scene_trace:TracedScenePolicy" if settings["scene_trace"] else None
+        servers = [stack.enter_context(PolicyServer(weights, port=POLICY_BASE_PORT + i, entry_point=entry,
                                                     log_path=Path(f"/tmp/policy-{i}.log"))) for i in range(len(work))]
         with ThreadPoolExecutor(max_workers=len(work)) as pool:
             results = list(pool.map(lambda i: _run_lane(engines.urls[i], servers[i].url, work[i], settings),
                                     range(len(work))))
         gl = engines.gl
     return {"rows": [row for rows, _ in results for row in rows], "errors": [e for _, errs in results for e in errs],
-            "policy_logs": {", ".join(f"{t}/{s}" for t, s in work[i]): server.log_tail()
+            "policy_logs": {", ".join(f"{t}/{s}" for t, s in work[i]):
+                            server.log_tail(None if settings["scene_trace"] else 40)
                             for i, server in enumerate(servers)},
             "weights_sha": sha, "renderer": gl_renderer(gl), "mujoco_gl": gl,
             "seconds": round(time.perf_counter() - started, 1),
@@ -186,7 +201,7 @@ def _local_meta(weights_repo: str, sha: str) -> dict[str, str]:
 def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str = "default", seeds: str = "0-3",
          profile: str = "public", room: str = "", pairs: int = 4, shard_size: int = 8, act_budget: float = 60.0,
          max_steps: int = 0, label: str = "modal-eval", record: bool = False, note: str = "",
-         budget_usd: float = 5.0) -> None:
+         budget_usd: float = 5.0, scene_trace: bool = False, privileged: bool = False) -> None:
     from tools.eval.run_eval import EvalConfig, save_run
     from tools.hf_pull import resolve_repo_id
     from tools.tasks_extra.skill_matrix import load_matrix_identity
@@ -197,9 +212,15 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit(f"--profile must be public or eval, got {profile!r}")
     if EVAL_IMAGE not in ("scripted", "v13-learned"):
         raise SystemExit(f"unknown RC_EVAL_IMAGE: {EVAL_IMAGE!r}")
-    if LEARNED and (pairs != 1 or not GPUS):
+    if LEARNED and not privileged and (pairs != 1 or not GPUS):
         raise SystemExit("v13-learned requires one policy per GPU (--pairs 1) and a CUDA GPU")
+    if scene_trace:
+        entry = json.loads((SOURCE / "manifest.json").read_text())["entry_point"]
+        if entry != "policy.learned.scene_policy:ScenePolicy":
+            raise SystemExit("--scene-trace requires the ScenePolicy entry point")
     identity = load_matrix_identity(Path(EXTRA_TASKS)) if EXTRA_TASKS else None
+    if privileged and (GPUS or not identity or scene_trace or room):
+        raise SystemExit("--privileged requires RC_ENGINE_GPU=none and a matrix task pack, without --room or --scene-trace")
     repo = resolve_repo_id(weights_repo)
     config = EvalConfig(resolve_tasks(tasks), parse_seeds(seeds), profile, room or None, act_budget, max_steps or None)
     shards = shard_jobs(config.tasks, config.seeds, shard_size)
@@ -209,7 +230,8 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit(f"planned ${planned:.2f} for {episodes} episodes is over --budget-usd {budget_usd:.2f}; "
                          "cut tasks/seeds or raise the budget (and register it on BOARD)")
     settings = {"profile": config.profile, "room": config.room, "act_budget_s": config.act_budget_s,
-                "max_steps": config.max_steps, "pairs": pairs, "extra_task_pack": bool(EXTRA_TASKS)}
+                "max_steps": config.max_steps, "pairs": pairs, "extra_task_pack": bool(EXTRA_TASKS),
+                "scene_trace": scene_trace, "privileged": privileged}
     print(f"[modal_eval] {len(config.tasks)} tasks x {len(config.seeds)} seeds = "
           f"{episodes} episodes (planned <= ${planned:.2f}) in {len(shards)} containers ({pairs} pairs each, "
           f"GPU {' > '.join(GPUS) if GPUS else 'none'})", flush=True)
@@ -238,7 +260,8 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     if EXTRA_TASKS:
         record_run(label, app.app_id, gpus=min(MAX_CONTAINERS, len(shards)) if GPUS else 0,
                    wall_s=time.perf_counter() - started, est_usd=planned,
-                   extra={"estimate": "planning", "profile": profile, "image": EVAL_IMAGE})
+                   extra={"estimate": "planning", "profile": profile, "image": EVAL_IMAGE,
+                          "mode": "privileged" if privileged else "camera"})
     if len(shas) > 1:
         errors.append(f"containers pulled different weight revisions: {sorted(shas)} (pass --revision)")
     if not rows:
@@ -253,6 +276,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
              source=f"eval (modal {'+'.join(sorted(gpus))})",
              extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
                     "modal_app_id": app.app_id, "eval_image": EVAL_IMAGE, "matrix_identity": identity,
+                    "evaluation_mode": "privileged" if privileged else "camera",
                     "weights_sha": sorted(shas), "policy_logs": policy_logs, "renderers": sorted(renderers)})
     software = [r for r in renderers if any(s in r.lower() for s in ("llvmpipe", "softpipe", "osmesa", "none"))]
     if software:

@@ -19,18 +19,19 @@ Coverage target (B19), every row at least one task, each with a paraphrased inst
 
 ## Held-out skill matrix
 
-The matrix is separate from the hand-written tasks below and from Arena. Keep its generated JSON out of Git and
-do not train or tune on it. With pack `a4979fcf` and the engine dependencies installed:
+The matrix is separate from the hand-written tasks below and from Arena. Keep generated JSON out of Git.
+Use the development set for investigation (seed 72001 by default; `--seed` overrides it). Do not train or tune
+on the frozen set (seed 82001, hash-checked); use that set for gate comparisons. With pack `a4979fcf` installed:
 
 ```sh
-PYTHONPATH=pack/engine python -m tools.tasks_extra.skill_matrix "$HOME/skill-matrix-tasks" --seed 62001
+PYTHONPATH=pack/engine python -m tools.tasks_extra.skill_matrix "$HOME/skill-matrix-tasks" --seed-set frozen
 ```
 
-This produces 182 tasks: two randomized layouts for each engine-supported placement cell plus 18 two- or
-three-placement compositions. `_matrix/manifest.json` records the seed, pack revision, cell labels and unsupported
-categories. The engine can score washer/bolt stacks, but not nut-on-bolt goals or upside-down starts; these are
-recorded as unsupported, not failed. Task files use `visibility: public` for practice-engine access, not because
-they belong to the organizer's public suite.
+This produces 182 tasks, including two- or three-placement compositions. The engine's full task validator
+enumerates legal cells, including non-matching seats and washer/bolt stacks. Each single-skill cell has a
+plain and same-kind-decoy layout, and the compositions test both ordered and unordered execution.
+`_matrix/manifest.json` records the seed, pack revision, modifier and cell labels. The engine does not score
+nut-on-bolt goals or upside-down starts. Task files use `visibility: public` for practice-engine access only.
 
 For a comparable camera-only rollout use `RC_EVAL_TASK_PACK_DIR=$HOME/skill-matrix-tasks`, the eval profile,
 rollout seed `31001` and a pinned policy commit and weight revision. For example, after registering GPU and spend
@@ -41,7 +42,7 @@ tasks=$(jq -r '.tasks | keys | join(",")' "$HOME/skill-matrix-tasks/_matrix/mani
 RC_EVAL_TASK_PACK_DIR="$HOME/skill-matrix-tasks" RC_EVAL_COMMIT="$CODE_SHA" \
   RC_EVAL_IMAGE=v13-learned RC_EVAL_MAX_CONTAINERS=6 RC_EVAL_GPUS=L40S,A10G,L4 \
   bash tools/modal_mohamad.sh modal run -m tools.eval.modal_eval --revision "$WEIGHTS_SHA" \
-  --tasks "$tasks" --seeds 31001 --profile eval --pairs 1 --label skill-matrix --budget-usd 6
+  --tasks "$tasks" --seeds 31001 --profile eval --pairs 1 --act-budget 60 --label skill-matrix --budget-usd 6
 
 python -m tools.tasks_extra.skill_matrix_report "$HOME/skill-matrix-tasks/_matrix/manifest.json" \
   "Candidate=$EPISODES_JSON" > "$HOME/skill_matrix.md"
@@ -52,6 +53,27 @@ completion and partial points; one episode can contribute to several cells. The 
 For rollouts saved before matrix identity was recorded, regenerate the manifest and pass
 `--legacy-identity GENERATOR_SEED` only if you know the original generator seed. The report labels those results
 unverified; the flag never overrides a recorded identity.
+The original v1 seed-62001 matrix is archived by code pin `d74b603`; it is not the frozen v2 gate set.
+
+For a diagnostic comparison, repeat the rollout with the same inputs and
+`RC_ENGINE_GPU=none RC_EVAL_MAX_CONTAINERS=6`, adding `--privileged` and a different `--label`.
+This uses the candidate's pinned controller and weight config with engine scene estimates and goals, render-off
+on CPU. It also bypasses camera recovery and parsing, so treat the difference as an operational oracle gap,
+not an isolated perception-only effect. Report both modes and the paired per-cell gap:
+
+```sh
+python -m tools.tasks_extra.skill_matrix_report "$HOME/skill-matrix-tasks/_matrix/manifest.json" \
+  --camera "$CAMERA_EPISODES_JSON" --privileged "$ORACLE_EPISODES_JSON"
+```
+
+The pre-submit gate always displays a **skill matrix** column. To populate it, pass
+`--matrix-manifest "$HOME/skill-matrix-tasks/_matrix/manifest.json"` plus
+`--candidate-matrix "$EPISODES_JSON"` and/or `--baseline-matrix "$BASELINE_EPISODES_JSON"` to
+`python -m tools.eval.gate` alongside the usual gate arguments. Attach only the full fixed matrix for that
+policy commit and weights; identity-less legacy results are not gate inputs. This adds no Modal jobs, and neither a
+missing run nor an infrastructure-incomplete matrix changes the existing public/eval verdict.
+For camera-only ScenePolicy diagnostics, `--scene-trace` records policy phase transitions and the bound
+TaskSpec keyed by episode ID; it does not expose engine state to the policy.
 
 ## Tasks (29; one JSON file per task, all `"visibility": "public"`, no `wire_id`)
 
