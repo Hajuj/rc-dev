@@ -1,5 +1,7 @@
 import runpy
+from collections import deque
 from pathlib import Path
+from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,3 +35,36 @@ def test_kit_metrics_separate_bolt_states(monkeypatch) -> None:
     assert result["xy_under_3mm"] == 1
     assert result["latency_ms"]["p95"] == 12.0
     assert {"part_id": "nut_m36", "parts": 0} in summaries
+
+
+def test_arm_eval_stops_sending_actions_at_protective_stop(monkeypatch) -> None:
+    script_dir = ROOT / "tools" / "train" / "perception"
+    monkeypatch.syspath_prepend(str(script_dir))
+    monkeypatch.syspath_prepend(str(ROOT / "rc_sdk"))
+    eval_script = runpy.run_path(str(script_dir / "eval_parts_classify.py"))
+    response = {"episode_id": "ep", "done": True, "info": {
+        "protective_stop": {"limit": "speed:tcp", "value": 0.7, "step": 2},
+    }}
+    calls = []
+
+    def step(engine, path, payload):
+        calls.append((path, len(payload["action"]["actions"])))
+        return response
+
+    def queue(episode, xy, height):
+        episode.look_actions.extend([{}] * 20)
+        return True
+
+    policy = SimpleNamespace(state=SimpleNamespace(tracker=SimpleNamespace(reset=lambda: None)),
+                             cfg=SimpleNamespace(gripper_open=1.0), _queue_look=queue)
+    monkeypatch.setitem(eval_script["_arm_look"].__globals__, "post", step)
+    episode = SimpleNamespace(episode_id="ep", look_actions=deque())
+    render, status, final = eval_script["_arm_look"]("engine", {"step": 0}, (0, 0), policy, episode)
+    assert render is None and status == "protective_stop" and final is response
+    assert calls == [("/step", 16)]
+    stops = {}
+    eval_script["_record_stop"](final, stops, "task", 0)
+    eval_script["_record_stop"](final, stops, "task", 0)
+    assert eval_script["_safety_report"](stops)["counts"] == {
+        "box": 0, "J1": 0, "J3": 0, "flange_speed": 1, "other": 0,
+    }
