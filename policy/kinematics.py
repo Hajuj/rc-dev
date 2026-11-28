@@ -42,6 +42,7 @@ ARM_JOINTS: tuple[str, ...] = (
 TCP_SITE = "gripperframe"  # 2F-140 palm TCP: +z approach, +y finger-open (engine embodiment.py)
 TOOL0_BODY = "tool0"
 WRIST_CAMERA = "wrist"
+ELBOW_BODY = "forearm_link"  # its origin is the elbow joint (engine arm_limits.py)
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,7 @@ class Kinematics:
         self._tcp = self.model.site(TCP_SITE).id
         self._tool0 = self.model.body(TOOL0_BODY).id
         self._camera = self.model.camera(WRIST_CAMERA).id
+        self._elbow = self.model.body(ELBOW_BODY).id
         # Collision primitives of the arm and the wrist mount; the gripper's own geoms are excluded
         # because the fingers reach the table by design.
         self._clearance_geoms = [
@@ -152,6 +154,22 @@ class Kinematics:
     def tcp_jacobian(self, q: Sequence[float]) -> np.ndarray:
         """(6, 6) Jacobian of the TCP: rows linear (3) then angular (3), columns the six arm joints."""
         return self._jacobian(q, "tcp")
+
+    def step_speeds(self, target: Sequence[float], dq: Sequence[float], dt: float) -> tuple[float, float]:
+        """Commanded (TCP, elbow) speed in m/s of a joint-target change `dq` ending at `target`.
+
+        The engine's rule (arm_limits.SpeedScaler): position Jacobians of `gripperframe` and of the
+        `forearm_link` origin, evaluated at the new commanded target.
+        """
+        self._forward(target)
+        mujoco.mj_comPos(self.model, self.data)
+        jt = np.zeros((3, self.model.nv))
+        je = np.zeros((3, self.model.nv))
+        mujoco.mj_jacSite(self.model, self.data, jt, None, self._tcp)
+        mujoco.mj_jacBody(self.model, self.data, je, None, self._elbow)
+        dq = np.asarray(dq, dtype=float)
+        return (float(np.linalg.norm(jt[:, self._dof_adr] @ dq)) / dt,
+                float(np.linalg.norm(je[:, self._dof_adr] @ dq)) / dt)
 
     def _jacobian(self, q: Sequence[float], frame: str) -> np.ndarray:
         self._forward(q)
