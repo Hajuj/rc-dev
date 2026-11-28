@@ -181,7 +181,7 @@ class _ScriptedController:
 def detected_fixture(monkeypatch: pytest.MonkeyPatch) -> FixtureEstimate:
     fixture = FixtureEstimate((0.58, 0.04, TABLE_Z_M), -1.3)
     monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: fixture)
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [])
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **__: [])
     return fixture
 
 
@@ -253,7 +253,7 @@ def test_real_controller_plans_from_grounded_scene(
 
     part = PartEstimate("detected-bolt", "bolt_m24x70", (0.52, -0.25, -0.173),
                         (1.0, 0.0, 0.0, 0.0), StartState.LYING)
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [part])
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **__: [part])
     plan = Controller.plan
 
     def check_plan(controller, scene, spec, target_q, gripper, *, observed_gripper):
@@ -333,7 +333,8 @@ def test_step_zero_deadline_skips_remaining_perception(
 
     steps_detected = []
 
-    def detect_parts(_wrist, _camera, step):
+    def detect_parts(_wrist, _camera, step, *, left_bgr, right_bgr, fixture):
+        assert left_bgr is not None and right_bgr is not None
         steps_detected.append(step)
         return []
 
@@ -352,26 +353,42 @@ def test_step_zero_deadline_skips_remaining_perception(
     assert policy.act(obs) == action
     assert steps_detected == []
 
-    assert_well_formed(policy.act(sample_obs(FIXTURE_RETRY_STEPS, episode_id)))
-    assert steps_detected == [FIXTURE_RETRY_STEPS]
+    assert_well_formed(policy.act(dict(obs, step=1, images={})))
+    assert steps_detected == [0]
 
 
-def test_predicted_slow_stage_is_retried_on_fresh_call(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_always_slow_classical_fixture_resumes_at_parts(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
     estimate_s = ACT_CALL_LIMIT_S + 0.25
 
     def slow_fixture(*args):
         clock.now += estimate_s
+        return detected_fixture
+
+    parts_steps = []
+
+    def detect_parts(_wrist, _camera, step, **_side_views):
+        parts_steps.append(step)
+        return []
 
     monkeypatch.setattr("policy.perception.fixture.estimate_fixture", slow_fixture)
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: pytest.fail("started after the deadline"))
+    monkeypatch.setattr("policy.perception.parts.detect_parts", detect_parts)
 
-    for step in (0, FIXTURE_RETRY_STEPS):
-        action = policy.act(sample_obs(step, "slow-stage"))
-        assert_well_formed(action)
-        assert is_hold(action)
-    assert policy.episode.act_s == 2 * estimate_s
+    obs = sample_obs(episode_id="slow-stage")
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert is_hold(action)
+    assert not parts_steps
+    assert policy.episode.scene is None
+
+    assert_well_formed(policy.act(dict(obs, step=1)))
+    assert parts_steps == [0]
+    assert policy.episode.act_s == estimate_s
+    assert policy.episode.scene.fixture == detected_fixture
+    assert policy.episode.spec is not None
 
 
 def test_deferred_learned_fixture_falls_back_to_classical(
@@ -383,13 +400,17 @@ def test_deferred_learned_fixture_falls_back_to_classical(
 
     def slow_fixture(*_):
         clock.now += estimate_s
-        return detected_fixture
 
     monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=slow_fixture))
+    classical = iter((None, detected_fixture))
+    monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: next(classical))
+    monkeypatch.setattr(policy, "_recover_fixture", lambda *_: None)
     obs = sample_obs(0, "deferred-learned")
     action = policy.act(obs)
     assert_well_formed(action)
     assert is_hold(action)
+    assert policy.episode.scene is None
+    assert_well_formed(policy.act(dict(obs, step=1)))
     assert policy.episode.scene is None
 
     assert_well_formed(policy.act(dict(obs, step=FIXTURE_RETRY_STEPS)))
@@ -438,7 +459,7 @@ def test_close_looks_rebind_to_classified_track(
 
     coarse = [PartEstimate(f"p{i}", "", (x, -0.3, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
               for i, x in enumerate((0.55, 0.65))]
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: coarse)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **__: coarse)
     classes = iter(("washer_m33", "bolt_m24x70"))
     viewed = []
     clock = SimpleNamespace(now=0.0)
