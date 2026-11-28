@@ -154,6 +154,12 @@ def render_pair(manifest: dict, camera: dict, privileged: dict, seed: int, profi
         raise ValueError("paired report needs one camera result and one privileged result")
     if camera["meta"] != privileged["meta"] or camera.get("weights_sha") != privileged.get("weights_sha"):
         raise ValueError("paired results must have identical policy and weight pins")
+    def rollout_settings(result: dict) -> dict:
+        config = result["config"]
+        return {**config, "tasks": set(config["tasks"])}
+
+    if rollout_settings(camera) != rollout_settings(privileged):
+        raise ValueError("paired results must have identical rollout settings")
     indexed = {mode: result_index(manifest, value, seed, profile)
                for mode, value in (("camera", camera), ("oracle", privileged))}
     scheduled = {mode: set(value["config"]["tasks"])

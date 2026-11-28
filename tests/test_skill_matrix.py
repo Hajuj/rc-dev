@@ -171,6 +171,10 @@ def test_paired_skill_matrix_delta_excludes_missing_episodes():
     assert "| modifier | Camera | Privileged |" in report
     with pytest.raises(ValueError, match="one camera result"):
         render_pair(manifest, oracle, camera, 31, "eval")
+    for change in ({"max_steps": 10}, {"room": "real_cell"}, {"act_budget_s": 90}, {"tasks": ["returned"]}):
+        different = {**oracle, "config": {**oracle["config"], **change}}
+        with pytest.raises(ValueError, match="identical rollout settings"):
+            render_pair(manifest, camera, different, 31, "eval")
 
 
 def test_scene_trace_records_phase_and_task_binding():
