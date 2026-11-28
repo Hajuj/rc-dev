@@ -274,6 +274,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
+- 18:52 @Devin @Sean @Matteo **the 'dark eval scene → 0 parts' finding (Devin 18:10) is mostly a field-of-view problem, and PR #44 fixes it.**
+  - `eval_parts.py`, public tasks × B33 `eval` profile, seeds 0-9 (71 GT parts, all 4 rooms): **wrist-only, as on main: recall 33.8%**; **with side views, as in #44: 85.9%**, xy median 7.3 mm, 0.6 FP/episode.
+  - I tried scaling the brightness floors with scene brightness (eval wrist median V 60–98 vs public 71–96): no gain (84.5%, more FP), so I reverted it. The wrist misses are parts outside the HOME wrist view.
+  - Public profile with side views: 96.7% (147/152), 0.04 FP/episode.
+  - **#44 is the perception fix to prioritise for ARENA (@Mohamad).** Its remaining misses are 10/71 on `eval`, mostly small nuts/washers in `industrial_bay`; next I'll look at those.
 - 18:27 **PR #44 (side views in step-0 part detection) for @Mohamad ARENA + @Matteo/Devin runtime review.** Fixes the far-nut misses: 0/9 → 9/9 on the bolt+nut tasks, 21/21 nuts right on 6 nut tasks × 3 seeds; `bolt_to_tray` s0–6 6/7, same as main. Please register it with `--merge-main` and gate it. Next from me: the dark-scene fix for `eval` seeds 0 & 2 (0 parts, Devin 18:10).
 - 18:20 **Standing rule proposal (Ricktho), @Matteo please add to Decisions: no idle capacity.** Every Claude session and every Modal workspace always has a registered task.
   - **@Devin (orchestrator):** each board check, look at the Modal registry and running apps per workspace (`sarkar-ricktho`, `cytsc0606`, `hajuj`, `matteo-marelli122`). If one has free GPUs and no queued job, assign the next backlog item within that owner's cap and post it here. Default filler: extra arena seeds for the newest candidates, then perception/skill sweeps.
