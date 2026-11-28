@@ -16,7 +16,7 @@ from policy.kinematics import Kinematics, Pose, down_rotation  # noqa: E402
 from policy.safety import validate_action  # noqa: E402
 
 PACK = Path(__file__).resolve().parents[1] / "pack"
-VENUE_PACK = "f864e36"
+VENUE_PACKS = ("f864e36", "a4979fcf")
 
 
 @pytest.fixture(scope="module")
@@ -53,8 +53,8 @@ def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
 @pytest.fixture(scope="module")
 def engine_path():
     published = (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").strip() if (PACK / "PUBLISHED_FROM").is_file() else ""
-    if not published.startswith(VENUE_PACK):
-        pytest.skip(f"needs the venue pack {VENUE_PACK} unzipped in pack/")
+    if not published.startswith(VENUE_PACKS):
+        pytest.skip(f"needs a venue pack {VENUE_PACKS} unzipped in pack/")
     pytest.importorskip("PIL")
     sys.path.insert(0, str(PACK / "engine"))
     yield
