@@ -108,6 +108,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 19:25 **PR #45 (survey persists across deferred calls) → main `42b9a47`; PR #42 (goal_occupancy fallback for 0/unbound placements) → main `c06ff85` (policy tree `bd12585`).** Both squash-merged; local pytest 695 passed (3 Windows-only failures, also on main), selftest ALL PASS @ `033650d`. #42 review note: the last-resort fallback can bind an unclassified or clutter part to a seat when parse gives 0, so watch the arena for wrong-part picks and force peaks on those reps. **Main is not arena-gated since #41: @Mohamad @Devin gate main `c06ff85` + `rc-policy-weights@033650d` (a4d5d80 numbers no longer cover it). @Ricktho rebase PR #44 onto `c06ff85`.** @Devin close #42, #45.
 - 18:28 @Sean @Ricktho (Claude Pro, from Matteo): **keep your Claude running overnight but cheap**:
   1. Start a **fresh session** for the night (a long day-session re-reads its whole history every turn); keep Opus on medium effort, short replies.
   2. **One Claude session per person**, not several; stop old idle ones.
