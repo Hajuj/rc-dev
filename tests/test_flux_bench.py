@@ -593,6 +593,32 @@ def test_contact_releases_billed_completed_apps_missing_from_modal_list(tmp_path
     assert contact.phase_exposure("2026-11-28", 0., tmp_path, reserves) == pytest.approx((1., 3.5))
 
 
+def test_contact_retains_full_detached_reserve_until_billing_settles(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from tools.train.flux import contact_continuation as contact
+
+    app = {"app_id": "ap-detached", "description": "rc-b28-flux-lora", "state": "ephemeral (detached)"}
+    apps = [app]
+    billing = []
+    observed_stops = {}
+    monkeypatch.setattr(contact, "require_workspace", lambda: None)
+    monkeypatch.setattr(contact, "modal_json", lambda entry, *args: apps if entry == "app" else billing)
+    contact.record_detached_reserve(tmp_path, "ap-detached", 99.86)
+
+    def exposure():
+        return contact.phase_exposure("2026-11-28", 0., tmp_path, {}, stopped_unlisted=observed_stops)
+
+    assert exposure() == pytest.approx((0., 99.86))
+    app.update(state="stopped", stopped_at=datetime.now(timezone.utc).isoformat())
+    assert exposure() == pytest.approx((0., 99.86))
+    billing.append(dict(description=app["description"], object_id=app["app_id"], cost="2.50"))
+    apps.clear()
+    assert exposure() == pytest.approx((2.50, 97.36))
+    observed_stops["ap-detached"] -= contact.BILLING_LAG
+    assert exposure() == pytest.approx((2.50, 0.))
+
+
 def test_contact_reserves_unlogged_phase_apps_on_resume(tmp_path, monkeypatch):
     from datetime import datetime
 

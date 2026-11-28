@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +32,14 @@ TRAIN_RESERVE_USD = 2 * GPU_HOUR_USD * (SEGMENT_SECONDS + 420) / 3600
 JOB_RESERVES = {"train": TRAIN_RESERVE_USD, "publish": 0.10,
                 "holdout": EVALUATION_RESERVE_USD - 0.10, "rollout": ROLLOUT_RESERVE_USD}
 APP_URL = re.compile(rf"https://modal\.com/apps/{WORKSPACE}/[^/\s]+/(ap-\w+)")
+DETACHED_RESERVE_PREFIX = "b28-detached-"
+
+
+def record_detached_reserve(logs: Path, app_id: str, dollars: float) -> None:
+    if not re.fullmatch(r"ap-\w+", app_id) or not math.isfinite(dollars) or dollars <= 0:
+        raise ValueError("invalid detached app reservation")
+    with (logs / f"{DETACHED_RESERVE_PREFIX}{app_id}.json").open("x") as out:
+        json.dump(dollars, out)
 
 
 def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(),
@@ -52,6 +61,10 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
     tracked = set()
     if stopped_unlisted is None:
         stopped_unlisted = {}
+    detached_reserves = {
+        path.stem.removeprefix(DETACHED_RESERVE_PREFIX): float(json.loads(path.read_text()))
+        for path in logs.glob(f"{DETACHED_RESERVE_PREFIX}ap-*.json")
+    }
 
     def remaining(app_id, reserve, stopped_at):
         if (stopped_at is not None and now - stopped_at >= BILLING_LAG
@@ -72,7 +85,15 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
         elif app is None and match and re.search(
                 r"App completed\. View run at\s+" + re.escape(match[0]) + r"\s*$", log):
             stopped_at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-        unposted += remaining(app_id, reserve, stopped_at)
+        unposted += remaining(app_id, detached_reserves.get(app_id, reserve), stopped_at)
+    for app_id in detached_reserves.keys() - tracked - {launching_app}:
+        app = apps.get(app_id)
+        stopped_at = (datetime.fromisoformat(app["stopped_at"]) if app and app.get("stopped_at")
+                      else stopped_unlisted.get(app_id))
+        if stopped_at is not None:
+            stopped_unlisted[app_id] = stopped_at
+        unposted += remaining(app_id, detached_reserves[app_id], stopped_at)
+        tracked.add(app_id)
     if any(app_id not in tracked and app_id != launching_app
            and app["state"] != "stopped" and app["description"].startswith("rc-b28")
            for app_id, app in apps.items()):

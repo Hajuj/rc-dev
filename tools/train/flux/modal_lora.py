@@ -1169,7 +1169,9 @@ if modal is not None:
                         approval: str = ""):
         from datetime import datetime
 
-        from tools.train.flux.contact_continuation import JOB_RESERVES, PHASE_CAP_USD, ROLLOUT_RESERVE_USD, phase_exposure
+        from tools.train.flux.contact_continuation import (
+            JOB_RESERVES, PHASE_CAP_USD, ROLLOUT_RESERVE_USD, phase_exposure, record_detached_reserve,
+        )
         from tools.train.flux.continue_lora import active_task_budget, modal_json
 
         if (not 0 < budget <= PHASE_CAP_USD or baseline < 0 or resume < GATE_UPDATES or source == run_id
@@ -1189,6 +1191,7 @@ if modal is not None:
         data = json.loads(Path(manifest).read_text())
         updates = resume + max(PUBLISH_EVERY, seconds * 10)
         validate_run(data, run_id, updates, approval, resume, segment_seconds=seconds, detached=True)
+        record_detached_reserve(folder, app.app_id, reserve)
         print(json.dumps({"phase_posted": posted, "existing_commitments": committed, "train_reserve": reserve,
                           "eval_reserve": ROLLOUT_RESERVE_USD, "phase_budget": budget, "train_seconds": seconds,
                           "source": source, "resume": resume, "run": run_id}), flush=True)
