@@ -230,14 +230,14 @@ class TeamPolicy(Policy):
             raise _ActBudgetExceeded
 
     @contextmanager
-    def _act_stage(self, ep: EpisodeContext, stage: str) -> Iterator[None]:
+    def _act_stage(self, ep: EpisodeContext, stage: str, *, optional: bool = False) -> Iterator[None]:
         """Use history to defer work within a call, not to abandon it for the episode."""
         start = time.perf_counter()
         remaining = self._act_deadline - start
         if remaining <= 0.0:
             raise _ActBudgetExceeded
         estimate = ep.stage_s.get(stage, 0.0)
-        if self._act_stage_started and estimate >= remaining:
+        if (optional or self._act_stage_started) and estimate >= remaining:
             ep.stage_s[stage] = estimate / 2
             raise _ActBudgetExceeded
         self._act_stage_started = True
@@ -353,11 +353,13 @@ class TeamPolicy(Policy):
             return
         learned, classical, parts = None, None, ()
         if self.fixture_estimator is not None:
-            with self._act_stage(ep, "learned_fixture"):
-                try:
+            try:
+                with self._act_stage(ep, "learned_fixture", optional=True):
                     learned = self.fixture_estimator.estimate(wrist, camera)
-                except Exception as exc:  # noqa: BLE001
-                    _log(f"learned fixture estimate failed: {exc!r}")
+            except _ActBudgetExceeded:
+                pass
+            except Exception as exc:  # noqa: BLE001
+                _log(f"learned fixture estimate failed: {exc!r}")
         with self._act_stage(ep, "fixture"):
             try:
                 classical = estimate_fixture(wrist, camera)

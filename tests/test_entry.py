@@ -374,6 +374,30 @@ def test_predicted_slow_stage_is_retried_on_fresh_call(policy: TeamPolicy, monke
     assert policy.episode.act_s == 2 * estimate_s
 
 
+def test_deferred_learned_fixture_falls_back_to_classical(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    estimate_s = ACT_CALL_LIMIT_S + 0.25
+
+    def slow_fixture(*_):
+        clock.now += estimate_s
+        return detected_fixture
+
+    monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=slow_fixture))
+    obs = sample_obs(0, "deferred-learned")
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert is_hold(action)
+    assert policy.episode.scene is None
+
+    assert_well_formed(policy.act(dict(obs, step=FIXTURE_RETRY_STEPS)))
+    assert policy.episode.act_s == estimate_s
+    assert policy.episode.scene.fixture == detected_fixture
+    assert policy.episode.spec is not None
+
+
 def test_cumulative_budget_uses_hold_chunks_and_resets(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
