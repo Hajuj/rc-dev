@@ -51,6 +51,7 @@ export_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("torch==2.7.1+cpu", "torchvision==0.22.1+cpu", index_url="https://download.pytorch.org/whl/cpu")
     .pip_install("lerobot==0.4.3", "mujoco==4.0.1")
+    .env({"B20_VOLUME_ONLY": "1" if VOLUME_ONLY else "0"})
     .add_local_python_source("policy", "tools")
 )
 
