@@ -299,8 +299,14 @@ class TeamPolicy(Policy):
             classical = estimate_fixture(wrist, camera)
         except Exception as exc:  # noqa: BLE001
             _log(f"fixture estimate failed: {exc!r}")
+        # Side views only on the first pass, from HOME: parts beyond the wrist view (e.g. the far table end)
+        # are otherwise never found, and a moved arm would add false grey blobs to the side views.
+        side = {}
+        if not ep.coarse_parts:
+            side = {"left_bgr": decode_jpeg(_view(obs, "images", "left")),
+                    "right_bgr": decode_jpeg(_view(obs, "images", "right")), "fixture": fixture}
         try:
-            parts = tuple(detect_parts(wrist, camera, step))
+            parts = tuple(detect_parts(wrist, camera, step, **side))
         except Exception as exc:  # noqa: BLE001
             _log(f"part detection failed: {exc!r}")
         if not ep.coarse_parts:
