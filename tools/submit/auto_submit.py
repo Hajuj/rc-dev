@@ -324,6 +324,20 @@ def resolve_latest_main(repo_root: Path, fetch: bool = True) -> tuple[str, str]:
     raise ConfigError("Could not resolve latest main commit SHA from git.", exit_code=2)
 
 
+def ensure_head_matches_commit(repo_root: Path, commit: str) -> None:
+    """Refuse if local HEAD differs from `commit`, so gates test the exact submitted commit."""
+    head_proc = _git(repo_root, "rev-parse", "HEAD", check=False)
+    if head_proc.returncode != 0 or not head_proc.stdout.strip():
+        raise GateError("Could not resolve local HEAD commit SHA.", exit_code=12)
+    head_sha = head_proc.stdout.strip()
+    if head_sha != commit:
+        raise GateError(
+            f"Refusing to submit: local HEAD ({head_sha[:7]}) does not match target commit ({commit[:7]}). "
+            f"Run `git pull --ff-only origin main` so pytest and prepare_submission test the exact submitted commit.",
+            exit_code=12,
+        )
+
+
 def parse_latest_hf_model(board_text: str) -> ModelPin:
     """Parse the latest `model` entry under BOARD.md Pinned 'HF publishes'."""
     lines = board_text.splitlines()
@@ -1016,6 +1030,8 @@ def run_auto_submit(
         git_url, git_commit = resolve_latest_main(repo_root, fetch=fetch_git)
         repo_url = normalize_github_url(repo_url_override) if repo_url_override else git_url
         commit = commit_override or git_commit
+        if not commit_override:
+            ensure_head_matches_commit(repo_root, commit)
 
     if model_repo_override and revision_override:
         norm_repo = normalize_model_repo_id(model_repo_override)

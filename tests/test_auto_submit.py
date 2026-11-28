@@ -701,3 +701,44 @@ def test_model_override_normalizes_short_name_and_full_url(tmp_path: Path, mock_
         )
         assert outcome.payload["model_url"] == "https://huggingface.co/JobSeekers/rc-policy-weights"
 
+
+def test_refuses_when_local_head_trails_origin_main(tmp_path: Path, mock_ee: MockEngineExchange) -> None:
+    import subprocess
+
+    remote_repo = tmp_path / "remote.git"
+    local_repo = tmp_path / "local"
+    subprocess.run(["git", "init", "--bare", str(remote_repo)], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-b", "main", str(local_repo)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(
+        ["git", "-C", str(local_repo), "remote", "add", "origin", str(remote_repo)],
+        check=True,
+    )
+    board, results = _make_workspace(local_repo)
+    subprocess.run(["git", "-C", str(local_repo), "add", "BOARD.md", "docs/results.md"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+    # Advance origin/main by one commit, then rewind local HEAD by 1 commit.
+    (local_repo / "extra.txt").write_text("newer\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(local_repo), "add", "extra.txt"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "commit", "-m", "newer"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "push", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "reset", "--hard", "HEAD~1"], check=True, capture_output=True)
+
+    with pytest.raises(mod.GateError) as exc_info:
+        mod.run_auto_submit(
+            live=False,
+            repo_root=local_repo,
+            board_path=board,
+            results_path=results,
+            env={"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": TEST_COOKIE},
+            fetch_git=True,
+            pytest_runner=_pass_pytest,
+            prepare_runner=_pass_prepare,
+            log_fn=lambda _m: None,
+        )
+    assert "does not match target commit" in str(exc_info.value)
+    assert len(mock_ee.requests) == 0
+
