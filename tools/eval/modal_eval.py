@@ -1,0 +1,187 @@
+"""B22 on Modal: score the policy in this working tree over public + tasks_extra seeds, many episodes in parallel.
+
+    MODAL_PROFILE=<you> modal run -m tools.eval.modal_eval --revision <model sha> \
+        [--tasks default|public|extra|a,b] [--seeds 0-3] [--profile public|eval] [--room real_cell] \
+        [--pairs 4] [--shard-size 8] [--label nightly] [--record] [--note "..."]
+
+Each (task, seed) shard runs in one GPU container (L4, EGL; `RC_ENGINE_GPU` as in modal_engine.py) holding `--pairs`
+engine + policy-server pairs: the engine serves one episode at a time and the policy keeps one episode's state, so
+every pair is independent. Episodes go through the pack's runner in judged mode (tools/eval/run_eval.py: 60 s /act
+budget, 1,200 steps), and the results come back here for the same report table, runs/<HHMM>-<label>/ output and
+optional docs/results.md row as a local run.
+
+The policy is this working tree (policy/, rc_sdk/, manifest.json; uncommitted policy/ changes mark the commit
+`+dirty`) on the judged image's package versions (pins read from pack/runtime/locks/requirements.amd64.txt), with
+weights pulled from Hugging Face exactly like the judged /weights mount (default repo: <HF_ORG>/rc-policy-weights,
+`--revision` empty = main). `RC_EVAL_COMMIT=<sha>` scores that commit's policy instead (the pre-submit gate compares
+the candidate with the last submission). Peak memory is not measured here: use `practice run --judged` (B25).
+"""
+from __future__ import annotations
+
+import io
+import os
+import subprocess
+import tarfile
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any
+
+try:
+    import modal
+except ImportError as exc:  # dev-only: Modal is not in the judged image, which scans every .py (KSI-019)
+    raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
+
+from tools.eval.modal_engine import GPU, EngineProcesses, gl_renderer
+from tools.eval.shards import Job, by_task, judged_pins, lanes, parse_seeds, resolve_tasks, shard_jobs
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PACK_DIR = Path(os.environ.get("RC_PACK_DIR", REPO_ROOT / "pack"))
+LOCK = PACK_DIR / "runtime" / "locks" / "requirements.amd64.txt"
+REMOTE_PACK = "/opt/pack"  # rc_runner + rc_checks inside the container (run_eval reads RC_PACK_DIR)
+REMOTE_ENGINE = "/opt/engine"  # modal_engine.ENGINE_DIR: the engine processes run from here
+POLICY_BASE_PORT = 8080
+WARMUP_ACTS = 3
+MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS", "10"))
+# Score a committed policy (e.g. the last submission, for the pre-submit gate) instead of the working tree.
+SOURCE_COMMIT = os.environ.get("RC_EVAL_COMMIT", "")
+POLICY_PATHS = ("policy", "rc_sdk", "manifest.json")
+# What policy/ and the runner import, at the judged image's versions (the rest of the lock is not needed here).
+POLICY_PACKAGES = ("numpy", "scipy", "mujoco", "opencv-contrib-python-headless", "pillow", "torch", "safetensors",
+                   "mink", "daqp", "qpsolvers", "httpx", "huggingface-hub")
+SKIP = ["**/__pycache__", "**/.pytest_cache"]
+
+
+def _git(*args: str) -> bytes:
+    return subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, check=True).stdout
+
+
+def policy_source() -> Path:
+    """Where policy/, rc_sdk/ and manifest.json come from: the working tree, or RC_EVAL_COMMIT extracted to a tmp dir."""
+    if not SOURCE_COMMIT or not modal.is_local():
+        return REPO_ROOT
+    out = Path(tempfile.mkdtemp(prefix=f"rc-eval-{SOURCE_COMMIT[:8]}-"))
+    with tarfile.open(fileobj=io.BytesIO(_git("archive", SOURCE_COMMIT, *POLICY_PATHS))) as archive:
+        archive.extractall(out, filter="data")
+    return out
+
+
+SOURCE = policy_source()
+
+eval_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("libegl1", "libgl1", "libglx-mesa0", "libgl1-mesa-dri", "libosmesa6")
+    .pip_install(*(judged_pins(LOCK, POLICY_PACKAGES) if modal.is_local() else []))
+    .env({
+        "NVIDIA_DRIVER_CAPABILITIES": "all",
+        "PYTHONUNBUFFERED": "1",
+        "RC_EMBODIMENT": "ur12e_robotiq_2f140",
+        "RC_PACK_DIR": REMOTE_PACK,
+        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+    })
+    .add_local_dir(PACK_DIR / "engine" / "rc_engine", f"{REMOTE_ENGINE}/rc_engine", ignore=SKIP)
+    .add_local_dir(PACK_DIR / "runner" / "rc_runner", f"{REMOTE_PACK}/runner/rc_runner", ignore=SKIP)
+    .add_local_dir(PACK_DIR / "checks" / "rc_checks", f"{REMOTE_PACK}/checks/rc_checks", ignore=SKIP)
+    .add_local_dir(SOURCE / "policy", "/root/policy", ignore=SKIP)
+    .add_local_dir(SOURCE / "rc_sdk", "/root/rc_sdk", ignore=SKIP)
+    .add_local_file(SOURCE / "manifest.json", "/root/manifest.json")
+    .add_local_dir(REPO_ROOT / "tools", "/root/tools", ignore=SKIP)  # the harness itself: always this checkout
+)
+
+app = modal.App("rc-eval")
+
+
+def _run_lane(engine_url: str, policy_url: str, jobs: list[Job], settings: dict[str, Any]) -> tuple[list, list]:
+    """One engine + policy pair: its jobs task by task; an infra error loses that task's seeds, not the lane."""
+    from tools.eval.run_eval import EvalConfig, run_episodes
+
+    rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for i, (task, seeds) in enumerate(by_task(jobs)):
+        config = EvalConfig([task], seeds, settings["profile"], settings["room"], settings["act_budget_s"],
+                            settings["max_steps"])
+        try:
+            rows += run_episodes(engine_url, policy_url, config, warmup_acts=WARMUP_ACTS if i == 0 else 0)
+        except BaseException as exc:  # noqa: BLE001 - SystemExit from the runner too; reported, never silent
+            errors.append(f"{task} seeds {seeds}: {exc!r}"[:600])
+    return rows, errors
+
+
+@app.function(image=eval_image, gpu=GPU, cpu=8.0, memory=32768, timeout=3 * 3600, max_containers=MAX_CONTAINERS,
+              secrets=[modal.Secret.from_name("huggingface")], include_source=False)
+def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, settings: dict[str, Any]) -> dict[str, Any]:
+    from tools.eval.packs import build_task_packs
+    from tools.eval.run_eval import PolicyServer
+    from tools.hf_pull import pull
+
+    started = time.perf_counter()
+    weights, sha = pull(weights_repo, revision or None, out_dir="/tmp/weights")
+    packs = build_task_packs("/tmp/rc-packs")
+    work = lanes([tuple(job) for job in jobs], settings["pairs"])
+    with EngineProcesses(len(work), extra_args=("--task-packs", str(packs))) as engines, ExitStack() as stack:
+        servers = [stack.enter_context(PolicyServer(weights, port=POLICY_BASE_PORT + i)) for i in range(len(work))]
+        with ThreadPoolExecutor(max_workers=len(work)) as pool:
+            results = list(pool.map(lambda i: _run_lane(engines.urls[i], servers[i].url, work[i], settings),
+                                    range(len(work))))
+        gl = engines.gl
+    return {"rows": [row for rows, _ in results for row in rows], "errors": [e for _, errs in results for e in errs],
+            "weights_sha": sha, "renderer": gl_renderer(gl), "seconds": round(time.perf_counter() - started, 1)}
+
+
+def _local_meta(weights_repo: str, sha: str) -> dict[str, str]:
+    from tools.eval.run_eval import _git_commit, _pack_revision
+
+    commit = _git("rev-parse", "--short", SOURCE_COMMIT).decode().strip() if SOURCE_COMMIT else _git_commit()
+    return {"commit": commit, "pack": _pack_revision(), "weights": f"{weights_repo}@{sha[:7]}"}
+
+
+@app.local_entrypoint()
+def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str = "default", seeds: str = "0-3",
+         profile: str = "public", room: str = "", pairs: int = 4, shard_size: int = 8, act_budget: float = 60.0,
+         max_steps: int = 0, label: str = "modal-eval", record: bool = False, note: str = "") -> None:
+    from tools.eval.run_eval import EvalConfig, save_run
+    from tools.hf_pull import resolve_repo_id
+
+    if room and profile == "eval":
+        raise SystemExit("the engine refuses options.room with the eval profile")
+    if profile not in ("public", "eval"):
+        raise SystemExit(f"--profile must be public or eval, got {profile!r}")
+    repo = resolve_repo_id(weights_repo)
+    config = EvalConfig(resolve_tasks(tasks), parse_seeds(seeds), profile, room or None, act_budget, max_steps or None)
+    shards = shard_jobs(config.tasks, config.seeds, shard_size)
+    settings = {"profile": config.profile, "room": config.room, "act_budget_s": config.act_budget_s,
+                "max_steps": config.max_steps, "pairs": pairs}
+    print(f"[modal_eval] {len(config.tasks)} tasks x {len(config.seeds)} seeds = "
+          f"{sum(map(len, shards))} episodes in {len(shards)} containers ({pairs} pairs each, GPU {GPU})", flush=True)
+
+    rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+    shas: set[str] = set()
+    started = time.perf_counter()
+    for out in eval_shard.map(shards, kwargs={"weights_repo": repo, "revision": revision, "settings": settings},
+                              order_outputs=False, return_exceptions=True):
+        if isinstance(out, BaseException):
+            errors.append(f"shard failed: {out!r}"[:600])
+            continue
+        rows += out["rows"]
+        errors += out["errors"]
+        shas.add(out["weights_sha"])
+        print(f"[modal_eval] shard done: {len(out['rows'])} episodes in {out['seconds']} s "
+              f"({out['renderer']}); {len(rows)} so far", flush=True)
+    if len(shas) > 1:
+        errors.append(f"containers pulled different weight revisions: {sorted(shas)} (pass --revision)")
+    if not rows:
+        raise SystemExit("no episodes came back:\n" + "\n".join(errors))
+
+    missing = sum(map(len, shards)) - len(rows)
+    meta = _local_meta(repo, min(shas) if shas else "?")
+    note_text = note or label
+    if missing:
+        note_text += f"; {missing} episodes lost to infra errors"
+    save_run(rows, config, meta, label, record=record, note=note_text, source=f"eval (modal {GPU})",
+             extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
+                    "weights_sha": sorted(shas)})
+    if errors:
+        print(f"\n{len(errors)} infra errors ({missing} episodes missing):\n" + "\n".join(errors), flush=True)
