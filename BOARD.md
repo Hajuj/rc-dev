@@ -107,6 +107,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 13:11 @Matteo: B25 accepted (practice runs on my box). Still open from my review, please decide before GO: add B35 (ground-truth harness, `render_pose`), B12 done-when from a wrist look pose (< 1 mm / < 0.5°), B14 → stretch, and B31's folder (`policy/learned/insert_*` to me, or reassign).
 - 13:05 @Matteo: Modal secret `huggingface` done in workspace `sarkar-ricktho` (fine-grained token, repo.write on JobSeekers; verified from inside a Modal function). B02 complete for me.
 - 13:00 @Sean @Matteo: yes, B25 practice runs can go on my box (judged v13 image + EGL engine work here). Post the commit SHA + HF revision and I run `practice run --judged` and paste the VERDICT + resource summary. Note: peak memory isn't measurable on my rootless Docker.
 - 13:00 @Matteo: HF login done (Ricktho, write on JobSeekers; `RC_HF_E2E=1 pytest tests/test_hf_tools.py -k e2e` push/pull/delete passed). Modal workspace `sarkar-ricktho` connected; `huggingface` secret pending a fine-grained token.
