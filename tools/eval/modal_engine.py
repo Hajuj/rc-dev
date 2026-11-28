@@ -24,6 +24,7 @@ from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import TracebackType
+from typing import Any
 
 try:
     import modal
@@ -95,29 +96,61 @@ def post_json(url: str, body: dict, timeout: float = 60.0) -> dict:
 
 
 class EngineProcesses:
-    """Start `count` engine servers on consecutive ports and stop them on exit."""
+    """Start `count` engine servers on consecutive ports and stop them on exit.
+
+    With `log_dir`, each engine writes to `<log_dir>/engine-<port>.log` (not the container's stdout), and a start-up
+    failure carries that log's tail, so a sharded eval can say why one container's engine never came up.
+    """
 
     def __init__(self, count: int = 1, host: str = "127.0.0.1", base_port: int = BASE_PORT,
-                 gl: str | None = None, extra_args: tuple[str, ...] = ()) -> None:
+                 gl: str | None = None, extra_args: tuple[str, ...] = (), log_dir: Path | None = None,
+                 health_timeout_s: float = HEALTH_TIMEOUT_S, restarts: int = 0) -> None:
         self.count, self.host, self.base_port = count, host, base_port
         self.gl = gl or gl_backend()
         self.extra_args = extra_args
+        self.log_dir, self.health_timeout_s, self.restarts = log_dir, health_timeout_s, restarts
         self.procs: list[subprocess.Popen[bytes]] = []
+        self._logs: list[Any] = []
 
     @property
     def urls(self) -> list[str]:
         return [f"http://127.0.0.1:{self.base_port + i}" for i in range(self.count)]
 
+    def log_tail(self, index: int, lines: int = 20) -> str:
+        if self.log_dir is None:
+            return "(engine output went to stdout)"
+        path = self.log_dir / f"engine-{self.base_port + index}.log"
+        return "\n".join(path.read_text(errors="replace").splitlines()[-lines:]) if path.is_file() else "(no log)"
+
+    def _start(self, i: int) -> subprocess.Popen[bytes]:
+        cmd = ["python", "-m", "rc_engine", "--host", self.host, "--port", str(self.base_port + i), *self.extra_args]
+        log = (self.log_dir / f"engine-{self.base_port + i}.log").open("ab") if self.log_dir else None
+        self._logs.append(log)
+        return subprocess.Popen(cmd, cwd=ENGINE_DIR, env={**os.environ, "MUJOCO_GL": self.gl}, stdout=log,
+                                stderr=subprocess.STDOUT if log else None)
+
     def __enter__(self) -> EngineProcesses:
-        env = {**os.environ, "MUJOCO_GL": self.gl}
-        for i in range(self.count):
-            cmd = ["python", "-m", "rc_engine", "--host", self.host, "--port", str(self.base_port + i), *self.extra_args]
-            self.procs.append(subprocess.Popen(cmd, cwd=ENGINE_DIR, env=env))
-        deadline = time.monotonic() + HEALTH_TIMEOUT_S
-        for url, proc in zip(self.urls, self.procs):
-            while True:
-                if proc.poll() is not None:
-                    raise RuntimeError(f"engine on {url} exited with {proc.returncode}")
+        started = time.monotonic()
+        self.procs = [self._start(i) for i in range(self.count)]
+        try:
+            for i in range(self.count):
+                self._wait_ready(i)
+        except BaseException:
+            self.__exit__(None, None, None)  # __exit__ does not run when __enter__ raises
+            raise
+        print(f"[modal_engine] {self.count} engine(s) up in {time.monotonic() - started:.0f} s, MUJOCO_GL={self.gl}: "
+              f"{', '.join(self.urls)}", flush=True)
+        return self
+
+    def _wait_ready(self, i: int) -> None:
+        """Wait for engine i; one that never answers /readyz (its warm-up can hang) is restarted up to `restarts`
+        times before giving up, which is cheaper than losing the container."""
+        url = self.urls[i]
+        for attempt in range(1 + self.restarts):
+            deadline, ready = time.monotonic() + self.health_timeout_s, {}
+            while time.monotonic() < deadline:
+                if self.procs[i].poll() is not None:
+                    raise RuntimeError(f"engine on {url} exited with {self.procs[i].returncode}:\n{self.log_tail(i)}")
                 try:
                     ready = _get_json(f"{url}/readyz")
                 except (urllib.error.URLError, ConnectionError, TimeoutError):
@@ -125,12 +158,16 @@ class EngineProcesses:
                 if ready.get("error"):
                     raise RuntimeError(f"engine on {url} failed to load: {ready['error']}")
                 if ready.get("ready"):
-                    break
-                if time.monotonic() > deadline:
-                    raise TimeoutError(f"engine on {url} not ready after {HEALTH_TIMEOUT_S:.0f} s")
+                    return
                 time.sleep(0.5)
-        print(f"[modal_engine] {self.count} engine(s) up, MUJOCO_GL={self.gl}: {', '.join(self.urls)}", flush=True)
-        return self
+            if attempt < self.restarts:
+                print(f"[modal_engine] engine on {url} not ready after {self.health_timeout_s:.0f} s; restarting",
+                      flush=True)
+                self.procs[i].kill()
+                self.procs[i].wait(timeout=10)
+                self.procs[i] = self._start(i)
+        raise TimeoutError(f"engine on {url} not ready after {1 + self.restarts} x {self.health_timeout_s:.0f} s "
+                           f"(GPU {_nvidia_name()}, MUJOCO_GL={self.gl}, last /readyz {ready}):\n{self.log_tail(i)}")
 
     def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None,
                  tb: TracebackType | None) -> None:
@@ -141,6 +178,9 @@ class EngineProcesses:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        for log in self._logs:
+            if log is not None:
+                log.close()
 
 
 @dataclass

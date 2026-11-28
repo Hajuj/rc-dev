@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_sdk/rc_sdk
     sys.path.insert(0, str(ROOT / "rc_sdk"))
 
-from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD  # noqa: E402
+from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
+from policy.common.types import FixtureEstimate, PartEstimate, StartState  # noqa: E402
 from policy.entry import TeamPolicy  # noqa: E402
 
 SAMPLE_DIR = ROOT / "scripts" / "sample_obs"
@@ -108,6 +109,9 @@ def _fuzz_cases() -> list[tuple[str, dict]]:
     obs["proprio"]["joint_pos"] = [1e9, -1e9, 50.0, -50.0, 1e-300, float("inf")]
     obs["proprio"]["gripper"] = 7.0
     cases.append(("extreme proprio", obs))
+    obs = sample_obs(episode_id="fz-finite-extreme")
+    obs["proprio"]["joint_pos"] = [1e100] * 6
+    cases.append(("finite out-of-range proprio", obs))
     obs = sample_obs(episode_id="fz-short")
     obs["proprio"]["joint_pos"] = [0.0, 1.0]
     cases.append(("short proprio", obs))
@@ -127,6 +131,10 @@ def _fuzz_cases() -> list[tuple[str, dict]]:
 def test_fuzzed_observations_give_well_formed_actions(policy: TeamPolicy, label: str, obs: dict) -> None:
     for step in (0, 1, 2):
         assert_well_formed(policy.act(dict(obs, step=step)))
+
+
+def test_out_of_range_step_holds(policy: TeamPolicy) -> None:
+    assert is_hold(policy.act(sample_obs(10**12, "bad-step")))
 
 
 def test_repeated_step_returns_identical_action(policy: TeamPolicy) -> None:
@@ -155,11 +163,48 @@ class _ScriptedController:
     chunk = [{"type": "joint_delta", "values": [0.01, -0.02, 0.5, 0.0, 0.0, float(i)], "gripper": 0.5}
              for i in range(3)]
 
-    def plan(self, scene, spec, target_q, gripper):
+    def plan(self, scene, spec, target_q, gripper, *, observed_gripper):
         return self.chunk
 
 
-def test_controller_chunks_are_clamped_and_tracked(policy: TeamPolicy) -> None:
+@pytest.fixture
+def detected_fixture(monkeypatch: pytest.MonkeyPatch) -> FixtureEstimate:
+    fixture = FixtureEstimate((0.58, 0.04, TABLE_Z_M), -1.3)
+    monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: fixture)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [])
+    return fixture
+
+
+def test_real_controller_plans_from_grounded_scene(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.controller import Controller
+
+    part = PartEstimate("detected-bolt", "bolt_m24x70", (0.52, -0.25, -0.173),
+                        (1.0, 0.0, 0.0, 0.0), StartState.LYING)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [part])
+    plan = Controller.plan
+
+    def check_plan(controller, scene, spec, target_q, gripper, *, observed_gripper):
+        assert controller.kin is policy.kin
+        assert scene.fixture == detected_fixture and scene.parts == (part,)
+        assert [(p.part_track_id, p.seat) for p in spec.placements] == [(part.track_id, "tray")]
+        assert target_q == HOME_Q
+        assert gripper == 1.0 and observed_gripper == 0.42
+        return plan(controller, scene, spec, target_q, gripper, observed_gripper=observed_gripper)
+
+    monkeypatch.setattr(Controller, "plan", check_plan)
+    obs = sample_obs(0, "grounded")
+    obs["proprio"]["joint_pos"][0] += 0.01
+    obs["proprio"]["gripper"] = 0.42
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert action["type"] == "action_chunk"
+    assert any(any(a["values"]) for a in action["actions"])
+    assert policy.act(obs) == action
+
+
+def test_controller_chunks_are_clamped_and_tracked(policy: TeamPolicy, detected_fixture: FixtureEstimate) -> None:
     from policy.episode import TargetTracker
 
     policy.act(sample_obs(0, "track"))
@@ -179,9 +224,9 @@ def test_controller_chunks_are_clamped_and_tracked(policy: TeamPolicy) -> None:
     assert policy.state.gripper == 0.5
 
 
-def test_malformed_controller_output_holds(policy: TeamPolicy) -> None:
+def test_malformed_controller_output_holds(policy: TeamPolicy, detected_fixture: FixtureEstimate) -> None:
     class Bad:
-        def plan(self, *args):
+        def plan(self, *args, **kwargs):
             return [{"type": "joint_delta", "values": [float("nan")] * 6, "gripper": 1.0}]
 
     policy.act(sample_obs(0, "bad-ctrl"))
@@ -189,6 +234,82 @@ def test_malformed_controller_output_holds(policy: TeamPolicy) -> None:
     action = policy.act(sample_obs(1, "bad-ctrl"))
     assert_well_formed(action)
     assert is_hold(action)
+
+
+def test_perception_failure_is_cached(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args):
+        raise RuntimeError("perception failed")
+
+    monkeypatch.setattr(policy, "_perceive", fail)
+    obs = sample_obs(0, "perception-error")
+    action = policy.act(obs)
+    assert_well_formed(action)
+    assert is_hold(action)
+    assert policy.state._cache[("perception-error", 0)] == action
+    assert policy.act(obs) == action
+
+
+def test_close_looks_rebind_to_classified_track(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.entry_config import LOOK_SETTLE_STEPS
+    from policy.safety import joint_delta
+
+    coarse = [PartEstimate(f"p{i}", "", (x, -0.3, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
+              for i, x in enumerate((0.55, 0.65))]
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: coarse)
+    classes = iter(("washer_m33", "bolt_m24x70"))
+    viewed = []
+
+    def classify(wrist, camera, xy):
+        viewed.append(xy)
+        return PartEstimate("", next(classes), (*xy, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
+
+    def look(ep, xy, height):
+        ep.look_actions.append(joint_delta([0.01, 0, 0, 0, 0, 0], 1.0))
+        return True
+
+    monkeypatch.setattr("policy.perception.parts_classify.classify_part", classify)
+    monkeypatch.setattr(policy, "_queue_look", look)
+    obs = sample_obs(0, "look-rebind")
+    action = policy.act(obs)
+    assert not is_hold(action)
+    assert policy.act(obs) == action and not viewed
+    assert is_hold(policy.act(dict(obs, step=1))) and not viewed
+    assert not is_hold(policy.act(dict(obs, step=1 + LOOK_SETTLE_STEPS)))
+    assert policy.episode.spec is None
+    assert_well_formed(policy.act(dict(obs, step=2 + 2 * LOOK_SETTLE_STEPS)))
+    assert viewed == [p.position[:2] for p in coarse]
+    assert policy.episode.scene.part("p1").part_id == "bolt_m24x70"
+    assert policy.episode.spec.placements[0].part_track_id == "p1"
+
+
+def test_fixture_recovery_retries_after_wrist_move(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.entry_config import FIXTURE_RETRY_STEPS, LOOK_SETTLE_STEPS
+    from policy.safety import joint_delta
+
+    cameras = []
+
+    def estimate(wrist, camera):
+        cameras.append(camera.position.copy())
+        return detected_fixture if len(cameras) == 2 else None
+
+    def look(ep, xy, height):
+        ep.look_actions.append(joint_delta([0.01, 0, 0, 0, 0, 0], 1.0))
+        return True
+
+    monkeypatch.setattr("policy.perception.fixture.estimate_fixture", estimate)
+    monkeypatch.setattr("policy.perception.fixture.bright_top_face", lambda wrist: wrist[..., 0])
+    monkeypatch.setattr(policy, "_queue_look", look)
+    obs = sample_obs(0, "fixture-retry")
+    assert not is_hold(policy.act(obs)) and policy.episode.scene is None
+    assert is_hold(policy.act(dict(obs, step=1))) and len(cameras) == 1
+    obs["proprio"]["joint_pos"][0] += 0.01
+    assert_well_formed(policy.act(dict(obs, step=max(FIXTURE_RETRY_STEPS, 1 + LOOK_SETTLE_STEPS))))
+    assert len(cameras) == 2 and list(cameras[0]) != list(cameras[1])
+    assert policy.episode.scene.fixture == detected_fixture
 
 
 def test_step0_latency_and_steady_p95(policy: TeamPolicy) -> None:
@@ -204,3 +325,15 @@ def test_step0_latency_and_steady_p95(policy: TeamPolicy) -> None:
           f"(median {statistics.median(steady) * 1000:.3f} ms) over {len(steady)} calls")
     assert step0 < 1.0
     assert p95 < 0.05
+
+
+def test_first_call_p95_with_jpegs(policy: TeamPolicy) -> None:
+    policy.first_call_s.clear()
+    obs = sample_obs()
+    for i in range(20):
+        assert_well_formed(policy.act(dict(obs, episode_id=f"first-latency-{i}")))
+    first = sorted(policy.first_call_s)
+    assert len(first) == 20
+    p95 = first[18]
+    print(f"\n[test_entry] first-call p95 {p95 * 1000:.1f} ms over {len(first)} episodes")
+    assert p95 < 1.0
