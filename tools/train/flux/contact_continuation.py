@@ -10,6 +10,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from tools.train.flux.continue_lora import (
@@ -39,7 +40,21 @@ def record_detached_reserve(logs: Path, app_id: str, dollars: float) -> None:
     if not re.fullmatch(r"ap-\w+", app_id) or not math.isfinite(dollars) or dollars <= 0:
         raise ValueError("invalid detached app reservation")
     with (logs / f"{DETACHED_RESERVE_PREFIX}{app_id}.json").open("x") as out:
-        json.dump(dollars, out)
+        json.dump({"dollars": dollars}, out)
+
+
+def read_detached_reserve(path: Path) -> dict:
+    record = json.loads(path.read_text())
+    return record if isinstance(record, dict) else {"dollars": float(record)}
+
+
+def save_detached_stop(path: Path, record: dict, stopped_at: datetime) -> None:
+    stamp = stopped_at.isoformat()
+    if record.get("stopped_at") != stamp:
+        with TemporaryDirectory(dir=path.parent) as folder:
+            pending = Path(folder) / path.name
+            pending.write_text(json.dumps({**record, "stopped_at": stamp}))
+            pending.replace(path)
 
 
 def contact_reservations(logs: Path) -> dict[str, float]:
@@ -71,9 +86,20 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
     if stopped_unlisted is None:
         stopped_unlisted = {}
     detached_reserves = {
-        path.stem.removeprefix(DETACHED_RESERVE_PREFIX): float(json.loads(path.read_text()))
+        path.stem.removeprefix(DETACHED_RESERVE_PREFIX): (path, read_detached_reserve(path))
         for path in logs.glob(f"{DETACHED_RESERVE_PREFIX}ap-*.json")
     }
+
+    def detached_exposure(app_id, stopped_at):
+        path, record = detached_reserves[app_id]
+        if stopped_at is not None:
+            save_detached_stop(path, record, stopped_at)
+            stopped_unlisted[app_id] = stopped_at
+        elif app_id not in apps or apps[app_id]["state"] == "stopped":
+            stopped_at = stopped_unlisted.get(app_id)
+            if stopped_at is None and record.get("stopped_at"):
+                stopped_at = datetime.fromisoformat(record["stopped_at"])
+        return remaining(app_id, record["dollars"], stopped_at)
 
     def remaining(app_id, reserve, stopped_at):
         if (stopped_at is not None and now - stopped_at >= BILLING_LAG
@@ -94,14 +120,13 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
         elif app is None and match and re.search(
                 r"App completed\. View run at\s+" + re.escape(match[0]) + r"\s*$", log):
             stopped_at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-        unposted += remaining(app_id, detached_reserves.get(app_id, reserve), stopped_at)
+        unposted += (detached_exposure(app_id, stopped_at) if app_id in detached_reserves
+                     else remaining(app_id, reserve, stopped_at))
     for app_id in detached_reserves.keys() - tracked - {launching_app}:
         app = apps.get(app_id)
-        stopped_at = (datetime.fromisoformat(app["stopped_at"]) if app and app.get("stopped_at")
-                      else stopped_unlisted.get(app_id))
-        if stopped_at is not None:
-            stopped_unlisted[app_id] = stopped_at
-        unposted += remaining(app_id, detached_reserves[app_id], stopped_at)
+        stopped_at = (datetime.fromisoformat(app["stopped_at"])
+                      if app and app["state"] == "stopped" and app.get("stopped_at") else None)
+        unposted += detached_exposure(app_id, stopped_at)
         tracked.add(app_id)
     if any(app_id not in tracked and app_id != launching_app
            and app["state"] != "stopped" and app["description"].startswith("rc-b28")

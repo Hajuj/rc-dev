@@ -636,6 +636,23 @@ def test_contact_retains_full_detached_reserve_until_billing_settles(tmp_path, m
     assert exposure() == pytest.approx((2.50, 0.))
 
 
+def test_contact_does_not_restore_settled_detached_reserve_in_a_fresh_caller(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from tools.train.flux import contact_continuation as contact
+
+    stopped = datetime.now(timezone.utc) - contact.BILLING_LAG
+    apps = [dict(app_id="ap-detached", description="rc-b28-flux-lora", state="stopped",
+                 stopped_at=stopped.isoformat())]
+    billing = [dict(description="rc-b28-flux-lora", object_id="ap-detached", cost="2.50")]
+    (tmp_path / "b28-detached-ap-detached.json").write_text("99.86")
+    monkeypatch.setattr(contact, "require_workspace", lambda: None)
+    monkeypatch.setattr(contact, "modal_json", lambda entry, *args: apps if entry == "app" else billing)
+    assert contact.phase_exposure("2026-11-28", 0., tmp_path, {}) == pytest.approx((2.50, 0.))
+    apps.clear()
+    assert contact.phase_exposure("2026-11-28", 0., tmp_path, {}) == pytest.approx((2.50, 0.))
+
+
 def test_contact_reserves_unlogged_phase_apps_on_resume(tmp_path, monkeypatch):
     from datetime import datetime
 
