@@ -1,10 +1,17 @@
 """B22 pre-submit gate: verdict and run-reuse rules (tools/eval/gate.py), no Modal."""
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+from tools.eval import gate
+from tools.eval import run_eval
 from tools.eval.gate import Arm, compare, keyed, matches, wanted
+from tools.tasks_extra.skill_matrix import matrix_identity
 
 
 def _rows(outcomes: list[tuple[bool, float, float | None, int]], task: str = "t") -> list[dict]:
@@ -36,7 +43,8 @@ def test_profiles_are_separate_episodes() -> None:
     assert len(both) == 2
 
 
-def test_reuse_runs_that_cover_the_request() -> None:
+def test_reuse_runs_that_cover_the_request(monkeypatch) -> None:
+    monkeypatch.delenv("RC_EVAL_IMAGE", raising=False)
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[1],
                           capture_output=True, text=True).stdout.strip()
     arm = Arm("baseline", head, "a67a2c5dee192e70")
@@ -64,6 +72,110 @@ def test_reuse_runs_that_cover_the_request() -> None:
     assert matches(learned_payload, learned_arm, ["t"], [0, 1], "public", "f864e36a")
     assert not matches(payload, learned_arm, ["t"], [0, 1], "public", "f864e36a")
     assert not matches(learned_payload, arm, ["t"], [0, 1], "public", "f864e36a")
+
+    monkeypatch.setenv("RC_EVAL_IMAGE", "v13-learned")
+    assert not matches({**learned_payload, "evaluation_mode": "privileged"}, learned_arm, ["t"], [0],
+                       "public", "f864e36a")
+    assert matches(payload, arm, ["t"], [0], "public", "f864e36a")
+    assert matches({**payload, "eval_image": "scripted"}, arm, ["t"], [0], "public", "f864e36a")
+    legacy_learned = {**payload, "eval_image": "v13-learned"}
+    assert not matches(legacy_learned, arm, ["t"], [0], "public", "f864e36a")
+    assert matches(legacy_learned, learned_arm, ["t"], [0], "public", "f864e36a")
+    assert matches({**learned_payload, "eval_image": "scripted"}, learned_arm, ["t"], [0], "public", "f864e36a")
+    camera = {**learned_payload, "evaluation_mode": "camera"}
+    for provenance in ({}, {"scene_trace": True}):
+        assert not matches({**camera, **provenance}, learned_arm, ["t"], [0], "public", "f864e36a")
+    assert matches({**camera, "scene_trace": False}, learned_arm, ["t"], [0], "public", "f864e36a")
+
+
+def test_fixed_matrix_column_validates_policy_pin_and_schedule(monkeypatch) -> None:
+    manifest = {"pack": "a4979fcf123", "seed": 62001, "tasks": {"t": []}}
+    manifest["matrix_identity"] = matrix_identity(manifest)
+    monkeypatch.setattr(gate, "FROZEN_IDENTITY", manifest["matrix_identity"])
+    monkeypatch.setattr(gate, "_full_sha", lambda sha: sha)
+    arm = Arm("candidate", "testcommit", "c5bf13442")
+    payload = {"matrix_identity": manifest["matrix_identity"],
+               "meta": {"pack": "a4979fcf", "commit": "testcommit", "weights": "Org/model@c5bf134",
+                        "image": "v13-learned"},
+               "config": {"tasks": ["t"], "seeds": [31001], "profile": "eval", "act_budget_s": 60},
+               "episodes": [{"task": "t", "seed": 31001, "success": True, "score": 91.0}]}
+    column = gate.matrix_column(manifest, payload, arm, "Org/model")
+    assert (column["completed"], column["returned"], column["scheduled"], column["mean_points"]) == (1, 1, 1, 91)
+    assert column["image"] == "v13-learned"
+    result = {**compare({}, {}, expected=1), "skill_matrix": {"candidate": column}}
+    assert "| 1/1; 91.00 |" in gate.report_md(result, {"candidate": arm, "baseline": arm}, {}, "")
+    with pytest.raises(ValueError, match="policy pin"):
+        gate.matrix_column(manifest, payload, arm, "Org/another")
+    with pytest.raises(ValueError, match="camera-only"):
+        gate.matrix_column(manifest, {**payload, "evaluation_mode": "privileged"}, arm, "Org/model")
+    camera = {**payload, "evaluation_mode": "camera"}
+    for provenance in ({}, {"scene_trace": True}):
+        with pytest.raises(ValueError, match="tracing disabled"):
+            gate.matrix_column(manifest, {**camera, **provenance}, arm, "Org/model")
+    assert gate.matrix_column(manifest, {**camera, "scene_trace": False}, arm, "Org/model") == column
+    payload["config"]["tasks"] = []
+    with pytest.raises(ValueError, match="entire matrix"):
+        gate.matrix_column(manifest, payload, arm, "Org/model")
+
+
+@pytest.mark.parametrize("scene_trace", [False, True])
+def test_save_run_records_trace_mode(tmp_path, monkeypatch, scene_trace) -> None:
+    monkeypatch.setattr(run_eval, "REPO_ROOT", tmp_path)
+    config = run_eval.EvalConfig(["t"], [0], "public")
+    meta = {"commit": "candidate", "weights": "Org/model@abcdef0", "pack": "a4979fcf"}
+    path = run_eval.save_run([], config, meta, "trace", scene_trace=scene_trace)
+    assert json.loads((path / "episodes.json").read_text())["scene_trace"] is scene_trace
+
+
+def test_cache_rejects_matrix_results_from_another_seed_set(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("RC_EVAL_IMAGE", raising=False)
+    monkeypatch.setattr(gate, "_full_sha", lambda sha: sha)
+    monkeypatch.setattr(gate, "RUNS", tmp_path)
+    arm = Arm("candidate", "testcommit", "c5bf13442")
+    frozen, dev = (matrix_identity({"seed_set": mode, "seed": seed}) for mode, seed in
+                   (("frozen", 82001), ("dev", 72001)))
+    payload = {"matrix_identity": dev,
+               "meta": {"pack": "a4979fcf", "commit": arm.commit, "weights": "Org/model@c5bf134"},
+               "config": {"tasks": ["mx_001"], "seeds": [31001], "profile": "eval"},
+               "episodes": [{"task": "mx_001", "seed": 31001}]}
+    run = tmp_path / "run"
+    run.mkdir()
+    path = run / "episodes.json"
+    path.write_text(gate.json.dumps(payload))
+    monkeypatch.setattr(gate, "requested_matrix_identity", lambda: frozen)
+    assert gate.cached_run(arm, ["mx_001"], [31001], "eval", "a4979fcf") is None
+    payload["matrix_identity"] = frozen
+    path.write_text(gate.json.dumps(payload))
+    assert gate.cached_run(arm, ["mx_001"], [31001], "eval", "a4979fcf") == run
+    assert not matches(payload, arm, ["mx_001"], [31001], "eval", "a4979fcf")
+
+
+@pytest.mark.parametrize(("flags", "image", "pairs"),
+                         [([], "v13-learned", "1"), (["--image", "scripted"], "scripted", "4")])
+def test_gate_uses_requested_image_for_both_cache_and_launch(tmp_path, monkeypatch, flags, image, pairs) -> None:
+    seen_cache, seen_launch = [], []
+
+    def cache_miss(arm, *args):
+        seen_cache.append((arm.name, arm.image))
+        return None
+
+    def fake_popen(cmd, *, env, stdout, **kwargs):
+        seen_launch.append((env["RC_EVAL_COMMIT"], env["RC_EVAL_IMAGE"], cmd[cmd.index("--pairs") + 1]))
+        return SimpleNamespace(wait=lambda: 1)
+
+    monkeypatch.setenv("RC_EVAL_IMAGE", "v13-learned")
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gate, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(gate, "_full_sha", lambda ref: ref)
+    monkeypatch.setattr(gate, "LAUNCH_GAP_S", 0)
+    monkeypatch.setattr(gate, "cached_run", cache_miss)
+    monkeypatch.setattr(gate.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(run_eval, "_pack_revision", lambda: "a4979fcf")
+    assert gate.main(["--candidate-commit", "candidate", "--candidate-revision", "abcdef1",
+                      "--baseline-commit", "baseline", "--baseline-revision", "abcdef2",
+                      "--tasks", "mx_001", "--seeds", "31001", "--profiles", "eval", *flags]) == 1
+    assert sorted(seen_cache) == [("baseline", image), ("candidate", image)]
+    assert sorted(seen_launch) == [("baseline", image, pairs), ("candidate", image, pairs)]
 
 
 def test_gpu_budget_is_split_over_launched_arms_only() -> None:

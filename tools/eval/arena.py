@@ -535,11 +535,12 @@ def same_tree_run(sha: str, cand: Candidate, tasks: list[str], seeds: list[int],
     """A complete earlier run of a different commit with the identical policy tree (e.g. a BOARD-only commit)."""
     from dataclasses import replace
 
-    from tools.eval.gate import Arm, matches
+    from tools.eval.gate import Arm, matches, requested_matrix_identity
 
     want = policy_tree(sha)
     if not want:
         return None
+    identity = requested_matrix_identity()
     for path in sorted(RUNS.glob("*/episodes.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             payload = json.loads(path.read_text())
@@ -549,7 +550,8 @@ def same_tree_run(sha: str, cand: Candidate, tasks: list[str], seeds: list[int],
         if not commit or commit.endswith("+dirty") or policy_tree(commit) != want:
             continue
         other = git("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", check=False)
-        if other and matches(payload, replace(Arm(cand.name, other, cand.revision, image)), tasks, seeds, profile, pack):
+        if other and matches(payload, replace(Arm(cand.name, other, cand.revision, image)), tasks, seeds, profile, pack,
+                             matrix_identity=identity):
             return path.parent
     return None
 

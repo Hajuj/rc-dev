@@ -67,7 +67,8 @@ class EvalConfig:
         return options or None
 
 
-def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_acts: int = 3) -> list[dict[str, Any]]:
+def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_acts: int = 3,
+                 include_episode_id: bool = False) -> list[dict[str, Any]]:
     """Every (task, seed) through rc_runner.practice in judged mode; one row per episode (runner fields + raw act_ms)."""
     practice, episode, engine_client, policy_client = _runner()
     engine = engine_client.EngineClient(engine_url)
@@ -91,6 +92,8 @@ def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_ac
         row["act_ms"] = [round(float(x), 2) for x in result.act_ms]
         row["policy_seconds"] = round(float(result.policy_seconds), 3)
         row["protective_stop"] = stops.get(result.episode_id)  # {limit, value, step} or None
+        if include_episode_id:
+            row["episode_id"] = result.episode_id
     return rows
 
 
@@ -195,13 +198,14 @@ def results_row(summary: dict[str, dict[str, Any]], config: EvalConfig, meta: di
 
 def save_run(rows: list[dict[str, Any]], config: EvalConfig, meta: dict[str, str], label: str, *,
              record: bool = False, note: str = "", source: str = "eval (local)",
-             extra: dict[str, Any] | None = None) -> Path:
+             extra: dict[str, Any] | None = None, scene_trace: bool = False) -> Path:
     """Print the report table, save runs/<HHMM>-<label>/{episodes.json,report.md}, optionally append the ledger row."""
     summary = summarize(rows)
     table = report_table(summary, config, meta)
     out_dir = REPO_ROOT / "runs" / f"{time.strftime('%H%M')}-{label}"
     out_dir.mkdir(parents=True, exist_ok=True)
-    payload = {"config": config.__dict__, "meta": meta, **(extra or {}), "episodes": rows}
+    payload = {"config": config.__dict__, "meta": meta, **(extra or {}),
+               "scene_trace": scene_trace, "episodes": rows}
     (out_dir / "episodes.json").write_text(json.dumps(payload))
     (out_dir / "report.md").write_text(table + "\n")
     print(table)
@@ -229,9 +233,10 @@ class PolicyServer:
     """Our policy through the SDK server (`python -m rc_sdk`), like the class entry point is served."""
 
     def __init__(self, weights: Path, python: str = sys.executable, port: int = POLICY_PORT,
-                 log_path: Path | None = None) -> None:
+                 log_path: Path | None = None, entry_point: str | None = None) -> None:
         # One server per engine: the policy keeps one episode's state at a time (policy/episode.py).
         self.weights, self.python, self.port, self.log_path = weights, python, port, log_path
+        self.entry_point = entry_point
         self.proc: subprocess.Popen[bytes] | None = None
         self._log: Any = None
 
@@ -244,7 +249,10 @@ class PolicyServer:
                "PYTHONPATH": os.pathsep.join([str(REPO_ROOT / "rc_sdk"), str(REPO_ROOT)])}
         if self.log_path is not None:  # many servers in one container: keep their per-request lines out of stdout
             self._log = self.log_path.open("wb")
-        self.proc = subprocess.Popen([self.python, "-m", "rc_sdk", "--port", str(self.port)], cwd=REPO_ROOT, env=env,
+        command = [self.python, "-m", "rc_sdk", "--port", str(self.port)]
+        if self.entry_point:
+            command += ["--policy", self.entry_point]
+        self.proc = subprocess.Popen(command, cwd=REPO_ROOT, env=env,
                                      stdout=self._log, stderr=subprocess.STDOUT if self._log else None)
         deadline = time.monotonic() + READY_TIMEOUT_S
         while time.monotonic() < deadline:
@@ -267,12 +275,13 @@ class PolicyServer:
         if self._log is not None:
             self._log.close()
 
-    def log_tail(self, lines: int = 40) -> str:
+    def log_tail(self, lines: int | None = 40) -> str:
         """The server's own output (policy logs, tracebacks) without the per-request access lines."""
         if self.log_path is None or not self.log_path.is_file():
             return ""
         text = self.log_path.read_text(errors="replace").splitlines()
-        return "\n".join([line for line in text if not ACCESS_LINE.search(line)][-lines:])
+        clean = [line for line in text if not ACCESS_LINE.search(line)]
+        return "\n".join(clean if lines is None else clean[-lines:])
 
 
 def main(argv: list[str] | None = None) -> int:

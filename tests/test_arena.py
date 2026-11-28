@@ -7,6 +7,7 @@ import math
 import pytest
 
 from tools.eval import arena
+from tools.eval import gate as eval_gate
 
 
 def ep(task: str, seed: int, profile: str, points: float, success: bool = False, steps: int = 1200,
@@ -24,6 +25,29 @@ def test_eval_image_is_opt_in(monkeypatch, flags, image):
     monkeypatch.setattr(arena, "board", lambda: None)
     assert arena.main(["eval", "candidate", "--gpus", "4", *flags]) == 0
     assert seen == [("candidate", 4, image)]
+
+
+def test_same_tree_cache_requires_image_and_matrix_identity(tmp_path, monkeypatch):
+    candidate = arena.Candidate("candidate", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")
+    requested = {"generator_seed": 82001, "manifest_sha256": "frozen"}
+    monkeypatch.setattr(arena, "RUNS", tmp_path)
+    monkeypatch.setattr(arena, "policy_tree", lambda sha: "same tree")
+    monkeypatch.setattr(arena, "git", lambda *args, **kwargs: "older")
+    monkeypatch.setattr(eval_gate, "_full_sha", lambda sha: sha)
+    monkeypatch.setattr(eval_gate, "requested_matrix_identity", lambda: requested)
+    run = tmp_path / "run"
+    run.mkdir()
+    payload = {"meta": {"commit": "older", "weights": "JobSeekers/model@abcdef2", "pack": "a4979fcf",
+                        "image": "v13-learned"},
+               "config": {"tasks": ["mx_001"], "seeds": [31001], "profile": "eval"},
+               "episodes": [{"task": "mx_001", "seed": 31001}], "matrix_identity": requested}
+    path = run / "episodes.json"
+    path.write_text(json.dumps(payload))
+    args = (candidate.sha, candidate, ["mx_001"], [31001], "eval", "a4979fcf")
+    assert arena.same_tree_run(*args, "v13-learned") == run
+    assert arena.same_tree_run(*args, "scripted") is None
+    path.write_text(json.dumps({**payload, "matrix_identity": {"generator_seed": 72001, "manifest_sha256": "dev"}}))
+    assert arena.same_tree_run(*args, "v13-learned") is None
 
 
 @pytest.mark.parametrize(("flags", "image", "other_image"),

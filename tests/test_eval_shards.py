@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tools.eval.shards import (PUBLIC_TASKS, by_task, default_tasks, judged_pins, lanes, parse_seeds, resolve_tasks,
-                               shard_jobs)
+                               shard_jobs, validate_rollout_device)
 
 
 def test_default_tasks_are_public_then_every_extra_task() -> None:
@@ -19,6 +19,17 @@ def test_default_tasks_are_public_then_every_extra_task() -> None:
     assert resolve_tasks("extra") == extra
     with pytest.raises(ValueError):
         resolve_tasks(" , ")
+
+
+def test_learned_camera_requires_cuda_but_privileged_requires_cpu() -> None:
+    validate_rollout_device("v13-learned", privileged=False, gpu=True, pairs=1)
+    with pytest.raises(SystemExit, match="CUDA GPU"):
+        validate_rollout_device("v13-learned", privileged=False, gpu=False, pairs=1)
+    with pytest.raises(SystemExit, match="one policy per GPU"):
+        validate_rollout_device("v13-learned", privileged=False, gpu=True, pairs=2)
+    validate_rollout_device("v13-learned", privileged=True, gpu=False, pairs=4)
+    with pytest.raises(SystemExit, match="RC_ENGINE_GPU=none"):
+        validate_rollout_device("v13-learned", privileged=True, gpu=True, pairs=1)
 
 
 @pytest.mark.parametrize("spec, seeds", [("0-3", [0, 1, 2, 3]), ("5", [5]), ("0-1,10-11,1", [0, 1, 10, 11]),

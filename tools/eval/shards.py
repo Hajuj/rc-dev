@@ -23,6 +23,15 @@ POLICY_PACKAGES = ("numpy", "scipy", "mujoco", "opencv-contrib-python-headless",
 IMPORT_PACKAGES = {"cv2": "opencv-contrib-python-headless", "PIL": "pillow", "huggingface_hub": "huggingface-hub"}
 
 
+def validate_rollout_device(image: str, *, privileged: bool, gpu: bool, pairs: int) -> None:
+    if image not in ("scripted", "v13-learned"):
+        raise SystemExit(f"unknown RC_EVAL_IMAGE: {image!r}")
+    if privileged and gpu:
+        raise SystemExit("--privileged requires RC_ENGINE_GPU=none")
+    if image == "v13-learned" and not privileged and (pairs != 1 or not gpu):
+        raise SystemExit("v13-learned requires one policy per GPU (--pairs 1) and a CUDA GPU")
+
+
 def default_tasks() -> list[str]:
     """Public tasks first, then every tools/tasks_extra task (file stem = task id)."""
     return [*PUBLIC_TASKS, *sorted(path.stem for path in TASKS_EXTRA.glob("*.json"))]
