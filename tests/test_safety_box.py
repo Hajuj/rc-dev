@@ -146,6 +146,7 @@ def test_flux_hybrid_truncates_learned_chunk_at_timeout(kin, monkeypatch):
     from types import SimpleNamespace
 
     from policy.common.config import HOME_Q
+    from policy.common.types import FixtureEstimate, SceneEstimate
     from tools.train.flux import modal_rollout as rollout
 
     target = np.array(HOME_Q)
@@ -160,7 +161,11 @@ def test_flux_hybrid_truncates_learned_chunk_at_timeout(kin, monkeypatch):
     policy = rollout.HybridRolloutPolicy(core=SimpleNamespace(predict=lambda _: plan))
     policy.kin = kin
     policy.state = SimpleNamespace(target=target, gripper=1.)
-    ep = SimpleNamespace(episode_id="episode", scene=SimpleNamespace(part=lambda _: part),
+    class Scene(SceneEstimate):
+        def part(self, track_id):
+            return part
+
+    ep = SimpleNamespace(episode_id="episode", scene=Scene(FixtureEstimate((0.9, 0.3, -0.187), 0.)),
                          spec=SimpleNamespace(placements=[SimpleNamespace(part_track_id=1)]))
     policy._live_obs = {"episode_id": ep.episode_id, "step": rollout.HANDOFF_TIMEOUT_STEPS - 2,
                         "proprio": {"joint_pos": target}, "images": {}}
@@ -170,6 +175,27 @@ def test_flux_hybrid_truncates_learned_chunk_at_timeout(kin, monkeypatch):
     policy._live_obs["step"] += 2
     assert policy._plan(ep, 1.) is scripted
     assert policy.handoffs[ep.episode_id]["reason"] == "approach_timeout"
+
+
+def test_flux_hybrid_handoff_envelope_covers_fixture_other_parts_and_table():
+    from dataclasses import replace
+
+    from policy.common.config import TABLE_Z_M
+    from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate
+    from policy.config import ControllerParams
+    from tools.train.flux.modal_rollout import approach_clear
+
+    fixture = FixtureEstimate((0.5, 0., TABLE_Z_M), np.pi / 2)
+    scene = SceneEstimate(fixture)
+    grasp = np.array([0.3, -0.3, -0.07])
+    drop = ControllerParams().fingertip_below_tcp_m
+    assert approach_clear(np.array([0.5, 0.1, 0.14]), scene, grasp, drop)
+    assert not approach_clear(np.array([0.5, 0.1, 0.09]), scene, grasp, drop)
+    assert not approach_clear(np.array([0.3, 0.1, 0.06]), scene, grasp, drop)
+    other = PartEstimate("other", "", (0.7, -0.3, -0.16), (1., 0., 0., 0.))
+    tcp = np.array([0.7, -0.3, 0.12])
+    assert approach_clear(tcp, scene, grasp, drop)
+    assert not approach_clear(tcp, replace(scene, parts=(other,)), grasp, drop)
 
 
 def test_flux_probe_counts_engine_force_events_and_pairs_http_timings():

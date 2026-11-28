@@ -12,12 +12,15 @@ from time import perf_counter
 
 import numpy as np
 
-from policy.common.config import ELBOW_INDEX, JOINT_LIMIT_RAD
-from policy.controller.grasp import grasp_candidate
+from policy.common.config import ELBOW_INDEX, JOINT_LIMIT_RAD, TABLE_Z_M
+from policy.common.kit import KIT
+from policy.controller.grasp import MM, grasp_candidate
 from policy.controller.motion import limit_flange_speed
 from policy.entry import TeamPolicy
 from policy.episode import DT, EpisodeState, TargetTracker
 from policy.kinematics import Kinematics, nearest_equivalent
+from policy.perception.config import (FIXTURE_BLOCK_X_M, FIXTURE_BLOCK_Y_M, FIXTURE_TOP_ABOVE_TABLE_M,
+                                      FIXTURE_TRAY_WALL_Z_M, FIXTURE_TRAY_X_M, FIXTURE_TRAY_Y_M)
 from policy.safety import (FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M,
                            SAFETY_JOINT_MARGIN_RAD, chunk, hold, joint_delta)
 from tools.train.flux.modal_bench import MemoryPeaks, decode_jpegs
@@ -28,8 +31,42 @@ CHUNK_SIZE = 16
 ACT_LIMIT_SECONDS = 60.0
 TASKS = ["bolt_to_tray", "ex_bolt_m16_to_tray", "ex_bolt_m24_to_tray"]
 FLUX_FLANGE_SPEED_MPS = 0.25
-HANDOFF_DISTANCE_M = 0.03
+HANDOFF_DISTANCE_M = 0.06
+APPROACH_MIN_TCP_ABOVE_TABLE_M = 0.25
+APPROACH_GRIPPER_RADIUS_M = 0.105
 HANDOFF_TIMEOUT_STEPS = 400
+
+
+def part_extent_m(kit) -> float:
+    return MM * max(kit.length + kit.height, kit.across_flats, kit.outer_diameter)
+
+
+UNKNOWN_PART_EXTENT_M = max(map(part_extent_m, KIT.values()))
+
+
+def approach_clear(tcp, scene, grasp, fingertip_drop_m):
+    if (tcp[2] <= max(TABLE_Z_M + APPROACH_MIN_TCP_ABOVE_TABLE_M, grasp[2] + HANDOFF_DISTANCE_M)
+            or np.linalg.norm(tcp - grasp) <= HANDOFF_DISTANCE_M):
+        return False
+    fixture = scene.fixture
+    dx, dy, dz = tcp - fixture.position
+    c, s = np.cos(fixture.yaw), np.sin(fixture.yaw)
+    x, y = c * dx + s * dy, -s * dx + c * dy
+    horizontal_margin = APPROACH_GRIPPER_RADIUS_M + HANDOFF_DISTANCE_M
+    vertical_margin = fingertip_drop_m + HANDOFF_DISTANCE_M
+    for (x0, x1), (y0, y1), height in (
+            (FIXTURE_BLOCK_X_M, FIXTURE_BLOCK_Y_M, FIXTURE_TOP_ABOVE_TABLE_M),
+            (FIXTURE_TRAY_X_M, FIXTURE_TRAY_Y_M, FIXTURE_TRAY_WALL_Z_M)):
+        distance = np.hypot(max(x0 - x, x - x1, 0.), max(y0 - y, y - y1, 0.))
+        if distance <= horizontal_margin and dz <= height + vertical_margin:
+            return False
+    for part in scene.parts:
+        extent = part_extent_m(part.kit) if part.kit else UNKNOWN_PART_EXTENT_M
+        offset = tcp - part.position
+        if (np.linalg.norm(offset[:2]) <= extent + horizontal_margin
+                and offset[2] <= extent + vertical_margin):
+            return False
+    return True
 
 
 def governed_actions(kin, start, gripper, plan, *, speed_mps=FLANGE_SPEED_PLAN_MPS,
@@ -227,8 +264,7 @@ class HybridRolloutPolicy(TeamPolicy):
 
                 def clear(q):
                     tcp = self.kin.tcp(q).position
-                    return (np.linalg.norm(tcp - grasp) > HANDOFF_DISTANCE_M
-                            and tcp[2] > grasp[2] + HANDOFF_DISTANCE_M
+                    return (approach_clear(tcp, ep.scene, grasp, self.controller_params.fingertip_below_tcp_m)
                             and self.kin.table_clearance(q)[0] > HANDOFF_DISTANCE_M)
 
                 joints = np.asarray(obs["proprio"]["joint_pos"], dtype=float)
