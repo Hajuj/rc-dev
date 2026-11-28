@@ -35,7 +35,6 @@ BORES = ("bore_m16", "bore_m24", "bore_m30")
 POCKETS = ("hex_m24", "hex_m30", "hex_m36")
 # Sampling weights: the seven task parts dominate, the clutter-sized parts appear as task parts now and then.
 PART_WEIGHTS = {**{p: 6 for p in BOLTS}, **{p: 6 for p in NUTS}, "washer_m33": 8, **{p: 1 for p in SMALL}}
-MIN_PAD_GAP_M = 0.11
 JPEG_QUALITY = 90
 MAX_ATTEMPTS = 60
 
@@ -44,18 +43,32 @@ def kind_of(kit_id: str) -> str:
     return kit_id.split("_", 1)[0]
 
 
-def _spawn(rng: random.Random, kit_id: str, taken: list[tuple[float, float]], bounds: tuple) -> dict | None:
-    """A spawn pad away from the other pads. The engine rejects pads on the fixture or out of reach."""
-    (x_lo, x_hi), (y_lo, y_hi), reach = bounds
-    for _ in range(40):
-        x = rng.uniform(x_lo + 0.05, x_hi - 0.05)
+JITTER_M = (0.03, 0.02)
+
+
+def _spawn(rng: random.Random, kit_id: str, taken: list[tuple[float, float, float]], layout: dict) -> dict | None:
+    """A spawn pad that passes the engine's `_check_spawn_layout`: inside the spawn bounds and reach, clear of the
+    fixture, and far enough from the pads already `taken` (x, y, footprint) that two parts never spawn touching.
+    Sampled in the base frame, written in the task JSON's reference frame (the engine adds its layout shift)."""
+    (x_lo, x_hi), (y_lo, y_hi) = layout["x"], layout["y"]
+    (jx, jy), radius = JITTER_M, layout["footprint"][kit_id]
+    margin = radius + layout["fixture_clearance"]
+    (fx_lo, fx_hi), (fy_lo, fy_hi) = layout["fixture_x"], layout["fixture_y"]
+    for _ in range(60):
+        x = rng.uniform(x_lo + jx, x_hi - jx)
         # Most pads on the parts' side of the fixture (-y), like the public tasks; some anywhere legal.
-        y = rng.uniform(y_lo + 0.05, -0.08) if rng.random() < 0.8 else rng.uniform(y_lo + 0.05, y_hi - 0.05)
-        if math.hypot(x, y) > reach - 0.06 or any(math.hypot(x - tx, y - ty) < MIN_PAD_GAP_M for tx, ty in taken):
+        y = rng.uniform(y_lo + jy, -0.08) if rng.random() < 0.8 else rng.uniform(y_lo + jy, y_hi - jy)
+        if math.hypot(abs(x) + jx, abs(y) + jy) > layout["reach"]:
             continue
-        taken.append((x, y))
-        spawn: dict[str, Any] = {"xy": [round(x, 3), round(y, 3)], "jitter": [0.03, 0.02], "yaw_deg": 0,
-                                 "yaw_jitter_deg": 180 if kind_of(kit_id) == "bolt" else 30}
+        if fx_lo - margin < x + jx and x - jx < fx_hi + margin and fy_lo - margin < y + jy and y - jy < fy_hi + margin:
+            continue
+        spread = 2 * math.hypot(jx, jy) + 0.012
+        if any(math.hypot(x - tx, y - ty) < radius + other + spread for tx, ty, other in taken):
+            continue
+        taken.append((x, y, radius))
+        shift_x, shift_y = layout["shift"]
+        spawn: dict[str, Any] = {"xy": [round(x - shift_x, 4), round(y - shift_y, 4)], "jitter": list(JITTER_M),
+                                 "yaw_deg": 0, "yaw_jitter_deg": 180 if kind_of(kit_id) == "bolt" else 30}
         if kind_of(kit_id) == "bolt":
             spawn["pose"] = rng.choice(["lying", "lying", "standing", {"lying": 2, "standing": 1, "leaning": 1}])
         elif kind_of(kit_id) == "nut":
@@ -64,71 +77,86 @@ def _spawn(rng: random.Random, kit_id: str, taken: list[tuple[float, float]], bo
     return None
 
 
-def _destination(rng: random.Random, kit_id: str) -> str:
-    kind = kind_of(kit_id)
-    if kind == "bolt":
-        return rng.choices(["tray", "standing", "bore", "via_washer"], [3, 1.5, 5, 1.5])[0]
-    if kind == "nut":
-        return rng.choices(["tray", "pocket"], [3, 6])[0]
-    return rng.choices(["tray", "bore", "on_bolt", "under_bolt"], [3, 3, 1.5, 1.5])[0]
+GOAL_COUNT_WEIGHTS = {1: 35, 2: 45, 3: 15, 4: 5}
+SHAPE_WEIGHTS = {"bolt_hole": 22, "nut_pocket": 22, "washer_hole": 8, "tray": 24, "tray_standing": 7,
+                 "via_washer": 9, "on_bolt": 8}
+MAX_PARTS = 4                  # engine limit per task
+TWIN_SHARE = 0.25              # a tray goal repeats a kit part already going to the tray this often
 
 
-def random_task_doc(rng: random.Random, task_id: str, bounds: tuple) -> dict | None:
-    """One random task in the engine's JSON schema, or None when the draw cannot be laid out.
-    Legality (fit, stacks, spawn) is left to the engine's validator: the caller drops what it rejects."""
-    kit_ids = list(PART_WEIGHTS)
-    n_parts = rng.choices([1, 2, 3, 4], [3, 5, 3, 1])[0]
-    chosen = rng.choices(kit_ids, [PART_WEIGHTS[k] for k in kit_ids], k=n_parts)
-    names = [f"p{i}" for i in range(n_parts)]
-    taken: list[tuple[float, float]] = []
-    parts, goals, used_seats = [], [], set()
-    n_goals = rng.randint(1, n_parts)
-    order = list(range(n_parts))
-    rng.shuffle(order)
-    goal_idx, has_goal = order[:n_goals], set()
-    for i in range(n_parts):
-        spawn = _spawn(rng, chosen[i], taken, bounds)
+def _weighted(rng: random.Random, kit_ids: list[str]) -> str:
+    return rng.choices(kit_ids, [PART_WEIGHTS[k] for k in kit_ids])[0]
+
+
+def random_task_doc(rng: random.Random, task_id: str, layout: dict, legal: dict) -> dict | None:
+    """One random task in the engine's JSON schema, drawn goal-first so that multi-goal scenes, stacks, twins and
+    standing bolts are common. `legal` (from `Engine.legal_table`) keeps every draw inside the grammar."""
+    n_goals = rng.choices(list(GOAL_COUNT_WEIGHTS), list(GOAL_COUNT_WEIGHTS.values()))[0]
+    parts: list[dict] = []
+    goals: list[dict] = []
+    taken: list[tuple[float, float, float]] = []
+    used_seats: set[str] = set()
+    tray_kits: list[str] = []
+
+    def add_part(kit_id: str, pose: str | None = None) -> str | None:
+        if len(parts) >= MAX_PARTS:
+            return None
+        spawn = _spawn(rng, kit_id, taken, layout)
         if spawn is None:
             return None
-        parts.append({"id": names[i], "part": chosen[i], "spawn": spawn})
+        if pose:
+            spawn["pose"] = pose
+        parts.append({"id": f"p{len(parts)}", "part": kit_id, "spawn": spawn})
+        return parts[-1]["id"]
 
-    def partner(kind: str, exclude: int) -> int | None:
-        options = [j for j in range(n_parts) if j != exclude and j not in has_goal and kind_of(chosen[j]) == kind]
-        return rng.choice(options) if options else None
+    def free(seats: list[str]) -> list[str]:
+        return [s for s in seats if s not in used_seats]
 
-    for i in goal_idx:
-        if i in has_goal:
-            continue
-        dest = _destination(rng, chosen[i])
-        seat = rng.choice(BORES if dest in ("bore", "via_washer", "under_bolt") else POCKETS)
-        if dest == "tray":
-            goals.append({"part": names[i], "seat": "tray"})
-        elif dest == "standing":
-            goals.append({"part": names[i], "seat": "tray", "pose": "standing"})
-        elif dest in ("bore", "pocket"):
-            if seat in used_seats:
+    for _ in range(12):
+        if len(goals) >= n_goals or len(parts) >= MAX_PARTS:
+            break
+        shape = rng.choices(list(SHAPE_WEIGHTS), list(SHAPE_WEIGHTS.values()))[0]
+        if shape in ("bolt_hole", "nut_pocket", "washer_hole"):
+            kind = {"bolt_hole": "bolt", "nut_pocket": "nut", "washer_hole": "washer"}[shape]
+            options = [(k, s) for k in PART_WEIGHTS if kind_of(k) == kind for s in free(legal["seat"].get(k, []))]
+            if not options:
                 continue
-            used_seats.add(seat)
-            goals.append({"part": names[i], "seat": seat})
-        elif dest in ("via_washer", "under_bolt"):  # washer over a hole, bolt through it
-            other = partner("washer" if dest == "via_washer" else "bolt", i)
-            if other is None or seat in used_seats:
+            kit_id = _weighted(rng, sorted({k for k, _ in options}))
+            seat = rng.choice([s for k, s in options if k == kit_id])
+            name = add_part(kit_id)
+            if name:
+                used_seats.add(seat)
+                goals.append({"part": name, "seat": seat})
+        elif shape == "tray":
+            kit_id = rng.choice(tray_kits) if tray_kits and rng.random() < TWIN_SHARE else _weighted(rng, list(PART_WEIGHTS))
+            name = add_part(kit_id)
+            if name:
+                tray_kits.append(kit_id)
+                goals.append({"part": name, "seat": "tray"})
+        elif shape == "tray_standing":
+            name = add_part(rng.choice(BOLTS))
+            if name:
+                goals.append({"part": name, "seat": "tray", "pose": "standing"})
+        elif shape == "via_washer":
+            options = [(w, b, s) for (w, b), seats in legal["via_washer"].items() for s in free(seats)]
+            if not options or len(parts) > MAX_PARTS - 2:
                 continue
-            bolt, washer = (i, other) if dest == "via_washer" else (other, i)
-            used_seats.add(seat)
-            goals.append({"part": names[washer], "seat": seat})
-            goals.append({"part": names[bolt], "seat": seat, "on": names[washer]})
-            has_goal.add(other)
-        else:  # washer around a bolt that stands on its head and has no goal
-            other = partner("bolt", i)
-            if other is None:
+            washer_kit, bolt_kit, seat = rng.choice(options)
+            washer, bolt = add_part(washer_kit), add_part(bolt_kit)
+            if washer and bolt:
+                used_seats.add(seat)
+                goals += [{"part": washer, "seat": seat}, {"part": bolt, "seat": seat, "on": washer}]
+        else:  # washer around a bolt that stands on its head and keeps its place
+            if not legal["on_bolt"] or len(parts) > MAX_PARTS - 2:
                 continue
-            parts[other]["spawn"]["pose"] = "standing"
-            goals.append({"part": names[i], "on": names[other]})
-            has_goal.add(other)  # the base bolt takes no goal of its own
-        has_goal.add(i)
+            washer_kit, bolt_kit = rng.choice(legal["on_bolt"])
+            washer, bolt = add_part(washer_kit), add_part(bolt_kit, pose="standing")
+            if washer and bolt:
+                goals.append({"part": washer, "on": bolt})
     if not goals:
         return None
+    for _ in range(rng.choice([0, 0, 1, 1, 2])):          # parts with no goal: same-kind decoys and bystanders
+        add_part(_weighted(rng, list(PART_WEIGHTS)))
     clutter = [{"part": p} for p in rng.sample(SMALL, rng.randint(0, 4))]
     return {"task_id": task_id, "kind": "tabletop", "visibility": "public", "instruction": "Do the task.",
             "description": "random goal-scene task", "parts": parts, "goals": goals, "clutter": clutter,
@@ -152,7 +180,37 @@ class Engine:
         self._packs = tempfile.TemporaryDirectory(prefix="rc-packs-")
         build_task_packs(self._packs.name, with_tasks=False)
         variation.load_eval_profile(Path(self._packs.name))
-        self.bounds = (self.tabletop.SPAWN_X, self.tabletop.SPAWN_Y, self.tabletop.SPAWN_REACH)
+        tt = self.tabletop
+        self.layout = {"x": tt.SPAWN_X, "y": tt.SPAWN_Y, "reach": tt.SPAWN_REACH, "shift": tt.LAYOUT_SHIFT,
+                       "fixture_x": tt.FOOTPRINT_X, "fixture_y": tt.FOOTPRINT_Y,
+                       "fixture_clearance": tt._SPAWN_FIXTURE_CLEARANCE,  # noqa: SLF001 - the validator's own margin
+                       "footprint": {k: tt.KIT[k].footprint for k in PART_WEIGHTS}}
+        self.legal = self.legal_table()
+
+    def _valid(self, parts: list[tuple[str, str]], goals: list[dict]) -> bool:
+        """Does the engine's validator accept these goals? (`parts`: (kit id, start pose or ""), named p0, p1, ...)"""
+        doc = {"task_id": "probe", "kind": "tabletop", "visibility": "public", "instruction": "probe", "goals": goals,
+               "parts": [{"id": f"p{i}", "part": kit,
+                          "spawn": {"xy": [0.75, -0.15 - 0.23 * i], **({"pose": pose} if pose else {})}}
+                         for i, (kit, pose) in enumerate(parts)]}
+        try:
+            self.tabletop.TableTask.from_json(doc, default_visibility="public")
+            return True
+        except (ValueError, KeyError, TypeError):
+            return False
+
+    def legal_table(self) -> dict:
+        """Every legal single placement and stack, asked of the engine's own validator."""
+        kit_ids = list(PART_WEIGHTS)
+        seat = {k: [s for s in (*BORES, *POCKETS) if self._valid([(k, "")], [{"part": "p0", "seat": s}])]
+                for k in kit_ids}
+        washers = [k for k in kit_ids if kind_of(k) == "washer"]
+        via = {(w, b): [s for s in BORES if self._valid([(w, ""), (b, "")], [{"part": "p0", "seat": s},
+                                                                              {"part": "p1", "seat": s, "on": "p0"}])]
+               for w in washers for b in BOLTS}
+        on_bolt = [(w, b) for w in washers for b in BOLTS
+                   if self._valid([(w, ""), (b, "standing")], [{"part": "p0", "on": "p1"}])]
+        return {"seat": seat, "via_washer": {k: v for k, v in via.items() if v}, "on_bolt": on_bolt}
 
     def make(self, doc: dict) -> Any:
         task = self.tabletop.TableTask.from_json(doc, default_visibility="public")
@@ -212,7 +270,7 @@ def generate(out: Path, n_tasks: int, seeds_per_task: int, seed: int, eval_share
     started = time.perf_counter()
     while made < (len(fixed_tasks) if fixed_tasks is not None else n_tasks) and attempts < n_tasks * MAX_ATTEMPTS + 100:
         attempts += 1
-        doc = fixed_tasks[made] if fixed_tasks is not None else random_task_doc(rng, f"rand_{seed}_{made}", engine.bounds)
+        doc = fixed_tasks[made] if fixed_tasks is not None else random_task_doc(rng, f"rand_{seed}_{made}", engine.layout, engine.legal)
         if doc is None:
             continue
         try:
