@@ -3788,6 +3788,7 @@
    "median_steps": null,
    "n": 186,
    "over_safety_peaks": 0,
+   "policy_failures": 0,
    "protective_stops": 0
   },
   "proxy": {
@@ -3804,6 +3805,7 @@
    "median_steps": null,
    "n": 87,
    "over_safety_peaks": 0,
+   "policy_failures": 0,
    "protective_stops": 0
   },
   "public": {
@@ -3820,6 +3822,7 @@
    "median_steps": null,
    "n": 6,
    "over_safety_peaks": 0,
+   "policy_failures": 0,
    "protective_stops": 0
   },
   "ranked": {
@@ -3836,6 +3839,7 @@
    "median_steps": null,
    "n": 180,
    "over_safety_peaks": 0,
+   "policy_failures": 0,
    "protective_stops": 0
   },
   "wider": {
@@ -3852,6 +3856,7 @@
    "median_steps": null,
    "n": 93,
    "over_safety_peaks": 0,
+   "policy_failures": 0,
    "protective_stops": 0
   }
  },

@@ -67,6 +67,8 @@ ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the ju
 BOOTSTRAP_ROUNDS = 4000
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
+# Rep-ending failures on the policy's side (the judge shows them per hidden task: EE #38/#93 had policy_timeout).
+POLICY_FAILURES = ("policy_timeout", "policy_crashed", "policy_error", "act_budget_exceeded")
 SAFE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
@@ -214,6 +216,7 @@ def split_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "median_steps": statistics.median(r["steps"] for r in done) if done else None,
         "median_seconds": statistics.median(r["steps"] for r in done) / 20.0 if done else None,  # 20 Hz control
         "protective_stops": sum(1 for r in rows if r.get("end") == "protective_stop"),
+        "policy_failures": sum(1 for r in rows if r.get("failure") in POLICY_FAILURES),
         "over_safety_peaks": over,
         "clamped_reps": sum(1 for r in rows if r.get("clamps")),
         "act_p95_ms": max(p95s) if p95s else None,  # worst episode's p95: conservative
@@ -524,6 +527,9 @@ def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
         "act_budget": {"status": "PASS" if m["act_s_max_rep"] <= ACT_GATE_S else "FAIL",
                        "detail": f"max {m['act_s_max_rep']:.1f} s /act per rep (gate {ACT_GATE_S:.0f} s, judge "
                                  f"{ACT_BUDGET_S:.0f} s); worst-episode p95 {m['act_p95_ms']} ms"},
+        "policy_failures": {"status": "PASS" if m.get("policy_failures", 0) <= base.get("policy_failures", 0)
+                            else "FAIL", "detail": f"{m.get('policy_failures', 0)} reps ended by policy timeout/crash/"
+                                                   f"error/budget (banked {base.get('policy_failures', 0)})"},
         "complete": {"status": "PASS" if result.get("complete") else "FAIL",
                      "detail": f"{m['n']} of {result['expected']} episodes"},
     }
