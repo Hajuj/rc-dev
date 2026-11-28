@@ -1,4 +1,6 @@
 import json
+import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -17,7 +19,7 @@ from tools.train.flux.modal_bench import (
 )
 from tools.train.flux.modal_lora import (
     DATASET, DATASET_REV, HORIZON, PACK, approved_sources, cache_source_index, latent_frame_indices,
-    validate_run, window_starts,
+    publish_adapter, validate_run, window_starts,
 )
 
 
@@ -38,6 +40,38 @@ def test_droid_observation_keeps_ur_joint_order_and_camera_identity(sample):
     assert batch["task"] == [sample["task"]]
     for view in CAMERAS:
         np.testing.assert_array_equal(batch[f"images.{view}"], sample[f"observation.images.{view}"][None])
+
+
+def test_publish_adapter_preserves_provenance_without_shipping_the_optimizer(tmp_path, monkeypatch):
+    from tools import hf_push
+
+    checkpoint = tmp_path / "step-0025"
+    checkpoint.mkdir()
+    (checkpoint / "adapter_and_head.safetensors").write_bytes(b"adapter")
+    (checkpoint / "optimizer.pt").write_bytes(b"optimizer")
+    (checkpoint / "run.json").write_text(json.dumps({"step": 25, "config": {}, "training_sources": {"real_done": [0]}}))
+    (tmp_path / "LICENSE.md").write_text("license")
+
+    def license_file(repo, name, revision):
+        assert repo == "black-forest-labs/flux-3-action-droid"
+        assert len(revision) == 40
+        return tmp_path / name
+
+    def push(kind, folder, repo, *, message, board):
+        assert (kind, repo, board) == ("model", "adapter-test", False)
+        assert hf_push.check_model_folder(folder).errors == []
+        assert not (folder / "optimizer.pt").exists()
+        notice = (folder / "NOTICE").read_text()
+        assert "Copyright Black Forest Labs Inc." in notice
+        assert "JobSeekers modified the FLUX Model" in notice
+        assert "not a standalone" in (folder / "README.md").read_text()
+        assert json.loads((folder / "run.json").read_text())["training_sources"] == {"real_done": [0]}
+        assert json.loads((folder / "config.json").read_text())["text_encoder_id"] == "/weights/bf16/text_encoder"
+        return SimpleNamespace(url="url", sha="sha", files=7, total_bytes=100)
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=license_file))
+    monkeypatch.setattr(hf_push, "push", push)
+    assert publish_adapter(checkpoint, "adapter-test")["revision"] == "sha"
 
 
 def test_droid_observation_rejects_non_model_frame_shape(sample):

@@ -222,9 +222,12 @@ Audit camera identity, ordering, joint wraps and timestamp alignment before sign
 the job expects pre-audited coordinates and does not silently unwrap or reconstruct targets.
 For the resumed run, prefer B23's successful, stop-free `rc-act` demonstrations on
 pack `a4979fcf`. The `matteo-marelli122` token cannot see that volume in `hajuj`.
-Copy a sample shard and recorder schema to `rc-data/b23-act` for mapping before
-scheduling the full transfer or training. The current B20 Hub reader does not
-read B23 NPZ shards.
+The replacement source is the private Hub dataset `JobSeekers/rc-act-demos`.
+At 17:04 London the workspace secret authenticated as a JobSeekers member, but the
+dataset endpoint returned 404; an incomplete upload and a private-repo permission
+issue are not distinguishable from this response. Do not train until the pinned
+revision contains the complete success/stop-free `episodes.jsonl` and its matching
+NPZ files. The B20 LeRobot reader does not read this format.
 Fit per-channel state and action 1st/99th percentiles on approved training rows only;
 map the bounds to −1/+1 and use the checkpoint clip setting.
 
@@ -280,6 +283,13 @@ Update losses: 1.53757, 1.38562, 1.57791, 1.35062, 1.19735, 1.33481,
 1.11984, 1.00069, 1.42513, 1.72487, 1.21827, 1.33678, 1.22322, 1.30881,
 1.23671, 1.31814, 1.14763.
 
+**Public pilot artifact.** The organiser-only step-25 adapter and head were
+[published to JobSeekers](https://huggingface.co/JobSeekers/flux-droid-ur12e-lora/tree/52e938bc020c01774c09069e742eb096bffe929a)
+with `LICENSE.md`, the license's attribution in `NOTICE`, `ORIGIN.txt`, and
+training provenance. The 73.3 MiB artifact requires the pinned upstream DROID
+base and encoders and is not a standalone submission. Optimizer state is only
+on the private checkpoint volume.
+
 **Full-run estimate from this pilot.** On one B200 at $7.14/h, 512 cached
 windows at ~2.57 s/window (384 B23, 128 organiser) plus encoder setup would take
 ~23–25 min / ~$2.75–$3.00; 400 updates at the pilot's 1.36 s steady mean plus
@@ -287,6 +297,32 @@ setup/checkpoint margin would take ~11–15 min / ~$1.30–$1.80. Budget
 ~$5 compute plus data transfer, storage and evaluation. This sizing is provisional
 until B23 access, label mapping, split and cache throughput are verified. No
 full run launched.
+
+**Overnight plan (not launched).** Split B23 by episode before sampling windows;
+hold out seeds across task/profile groups and do not use the held-out episodes
+to fit normalization. Use three B23 microbatches per organiser microbatch.
+Start with the 400-update, one-B200 estimate above and a $10 compute/staging/eval
+allocation. Compare held-out loss and offline FP8r finite plans, 16-action p95,
+projected repetition time, and combined memory against the pilot before extending.
+No robot safety or task-completion claim follows from that check.
+
+If the first run merits an overnight continuation, reserve $10 for staging and
+final evaluation and limit continuation to **5 B200-hours (~$35.70)** under the
+remaining ~$50 allowance (total planned spend up to **~$45.70**). Use one GPU,
+not 16, and stop earlier if held-out loss stalls. Before extending, implement
+and test a resume from private optimizer/adapter/step state, including the sampler
+and RNG state; the current trainer can save but does not resume. Segment the run
+into at most 90 training minutes each so checkpoint upload and retry fit within
+a two-hour cadence. Keep optimizer state private; publish public adapter/head
+revisions using `::publish`, with upstream revision, license and attribution.
+An adapter revision is not a standalone judged snapshot. Freeze a candidate by
+10:30 Sunday London and publish and evaluate it by 11:30, so it is usable if the
+12:30 cutoff holds. Plan a final segment ending by 15:00 only if Matteo confirms
+the extension that morning. This is a horizon, not a commitment to keep a GPU
+allocated until 15:00; schedule segments within the five-hour allowance and keep
+the pre-12:30 candidate available. Run a judged-style rollout only if the safety
+integration is ready. None of the overnight stages are authorized by this plan
+alone.
 
 **Run limits.** The pilot has a 1,400-second timeout (~$2.78 listed compute).
 The full run's two-hour training timeout caps listed training compute at ~$14.29,

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
 from typing import Any
 
 import numpy as np
 
 from tools.train.flux.modal_bench import (
-    CAMERAS, DATASET, DATASET_REV, GIB, OFFLINE_STAGE, RGB_SHAPE, WEIGHTS_ROOT, MemoryPeaks,
+    CAMERAS, DATASET, DATASET_REV, GIB, MODEL, MODEL_REV, OFFLINE_STAGE, RGB_SHAPE, WEIGHTS_ROOT, MemoryPeaks,
     _percentiles, decode_jpegs, deny_hub_calls, encode_jpegs, estimate_act_seconds, load_offline_frames, modal,
 )
 
@@ -428,6 +430,40 @@ def benchmark_checkpoint(path: Path, calls: int, compiled_fp8r: bool = False) ->
             "sampled_combined_gib": memory.combined_gib, "memory_sampling_error": str(memory.error) if memory.error else None}
 
 
+def publish_adapter(path: Path, repo: str) -> dict[str, Any]:
+    from huggingface_hub import hf_hub_download
+
+    from tools.hf_push import push
+
+    run = json.loads((path / "run.json").read_text())
+    config = {**run["config"], "video_vae_id": "/weights/bf16/video_vae.safetensors",
+              "text_encoder_id": "/weights/bf16/text_encoder"}
+    with TemporaryDirectory() as staging:
+        folder = Path(staging)
+        shutil.copyfile(path / "adapter_and_head.safetensors", folder / "adapter_and_head.safetensors")
+        (folder / "config.json").write_text(json.dumps(config, indent=2))
+        (folder / "run.json").write_text(json.dumps({**run, "config": config}, indent=2))
+        shutil.copyfile(hf_hub_download(MODEL, "LICENSE.md", revision=MODEL_REV), folder / "LICENSE.md")
+        (folder / "NOTICE").write_text(
+            "This FLUX Model is licensed by Black Forest Labs Inc. under the FLUX Kommunity License. "
+            "Copyright Black Forest Labs Inc. IN NO EVENT SHALL BLACK FOREST LABS INC. BE LIABLE FOR ANY "
+            "CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, "
+            "ARISING FROM, OUT OF OR IN CONNECTION WITH USE OF THIS MODEL.\n\n"
+            "JobSeekers modified the FLUX Model with a UR12e LoRA and action head. "
+            "This checkpoint is not an official Black Forest Labs product.\n"
+        )
+        (folder / "ORIGIN.txt").write_text(f"{MODEL}\nRevision: {MODEL_REV}\nLicense: see LICENSE.md and NOTICE\n")
+        (folder / "README.md").write_text(
+            "# FLUX DROID UR12e LoRA checkpoint\n\n"
+            "Rank-16 LoRA weights and a six-joint plus gripper head only. "
+            "This is not a standalone judged /weights snapshot. Stage the frozen DROID BF16 "
+            "and FP8r weights and their encoders from the upstream revision in ORIGIN.txt. "
+            "Use tools/train/flux/modal_lora.py in Hajuj/rc-dev to merge the adapter for FP8r.\n"
+        )
+        result = push("model", folder, repo, message=f"B28 LoRA {path.parent.name} step {run['step']}", board=False)
+        return {"url": result.url, "revision": result.sha, "files": result.files, "bytes": result.total_bytes}
+
+
 if modal is not None:
     from tools.train.flux.modal_bench import cache, flux_image
 
@@ -435,6 +471,18 @@ if modal is not None:
     checkpoints = modal.Volume.from_name("rc-b28-flux-lora-checkpoints", create_if_missing=True)
     latent_data = modal.Volume.from_name("rc-data")
     job_image = flux_image.add_local_python_source("tools")
+
+    @app.function(image=job_image.add_local_python_source("policy"), env={"HF_HUB_OFFLINE": "0"},
+                  volumes={"/out": checkpoints.with_mount_options(read_only=True)},
+                  secrets=[modal.Secret.from_name("huggingface")], cpu=2, memory=8192, timeout=600)
+    def publish_checkpoint(run_id: str, step: int, repo: str):
+        return publish_adapter(Path("/out") / run_id / f"step-{step:04d}", repo)
+
+    @app.local_entrypoint()
+    def publish(run_id: str, step: int = PILOT_UPDATES, repo: str = "flux-droid-ur12e-lora"):
+        if not re.fullmatch(r"[\w-]+", run_id) or not 1 <= step <= MAX_UPDATES:
+            raise ValueError("a valid run ID and checkpoint step are required")
+        print(json.dumps(publish_checkpoint.remote(run_id, step, repo), indent=2))
 
     @app.function(image=job_image, volumes={"/cache": cache}, cpu=2, memory=8192, timeout=300)
     def check_window(episode: int) -> dict[str, Any]:
