@@ -20,6 +20,13 @@ FROZEN_IDENTITY = {
     "generator_seed": FROZEN_SEED,
     "manifest_sha256": "4ba5f2346a93b6d91600047d17412be89617f6990b9625e15a109e702df0f050",
 }
+# Bolts that start leaning on the fixture: a separate set, so that the frozen one above keeps its tasks and hash.
+LEANING_SEED = 92001
+LEANING_IDENTITY = {
+    "generator_seed": LEANING_SEED,
+    "manifest_sha256": "d0e1b110a1ed644c3befb05d9bc69832eb2fd339a193db9b5da9f3900bc8c35d",
+}
+FIXED_SETS = {"frozen": FROZEN_IDENTITY, "leaning": LEANING_IDENTITY}
 MATRIX_MANIFEST = Path("_matrix/manifest.json")
 STARTS = {"lying", "standing", "on_edge", "upside_down"}
 UNSUPPORTED = {
@@ -42,8 +49,9 @@ def load_matrix_identity(directory: Path) -> dict | None:
     identity = matrix_identity(manifest)
     if identity != manifest.get("matrix_identity"):
         raise ValueError(f"invalid matrix manifest identity: {path}")
-    if manifest.get("seed_set") == "frozen" and identity != FROZEN_IDENTITY:
-        raise ValueError(f"frozen matrix differs from the benchmark: {path}")
+    fixed = FIXED_SETS.get(manifest.get("seed_set"))
+    if fixed is not None and identity != fixed:
+        raise ValueError(f"{manifest['seed_set']} matrix differs from the benchmark: {path}")
     digests = {p.stem: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.glob("*.json")}
     if set(digests) != set(manifest["tasks"]) or digests != manifest.get("task_sha256"):
         raise ValueError(f"matrix task files do not match manifest: {path}")
@@ -85,11 +93,11 @@ def public_phrasings(assets: Path) -> set[str]:
             for text in phrases(json.loads(path.read_text(encoding="utf-8")))}
 
 
-def legal_placements(engine) -> list[Placement]:
+def legal_placements(engine, starts: set[str] = STARTS) -> list[Placement]:
     """Enumerate with TableTask.from_json, as in goal_scenes.Engine.legal_table."""
     legal = []
     for key, part in sorted(engine.KIT.items()):
-        for start in sorted(STARTS.intersection(engine.START_POSES[part.shape])):
+        for start in sorted(starts.intersection(engine.START_POSES[part.shape])):
             moves = [Placement(key, start, seat) for seat in engine.SEATS]
             moves.append(Placement(key, start, "tray_standing"))
             if part.shape == "washer":
@@ -166,7 +174,7 @@ def _instructions(clauses: list[str], ordered: bool, forbidden: set[str]) -> lis
 def _task(engine, rng: random.Random, task_id: str, moves: tuple[Placement, ...],
           forbidden: set[str], ordered: bool, decoy: bool) -> tuple[dict, list[dict]]:
     parts, goals, clauses = _assemble(moves)
-    exclusions = []
+    exclusions, note = [], ""
     if decoy:
         used = {key for key, _ in parts}
         kinds = {engine.KIT[move.part].shape for move in moves}
@@ -175,10 +183,16 @@ def _task(engine, rng: random.Random, task_id: str, moves: tuple[Placement, ...]
             key = rng.choice(options)
             start = next(move.start for move in moves if engine.KIT[move.part].shape == engine.KIT[key].shape)
             exclusions.append({"part": f"p{len(parts)}", "not_in": sorted({g.get("seat") or "tray" for g in goals})})
-            parts.append((key, start))
-            clauses.append(f"leave {_part_words(key)} alone")
-    doc = {"task_id": task_id, "kind": "tabletop", "visibility": "public",
-           "ordered": ordered, "goals": goals, "instructions": _instructions(clauses, ordered, forbidden)}
+            if start == "leaning":
+                # Only the goal bolt leans: a second one could leave it no room on the fixture's face, and the
+                # engine would then lay it down. The exclusion is its own sentence, not an ordered step.
+                parts.append((key, "lying"))
+                note = f" Leave {_part_words(key)} alone."
+            else:
+                parts.append((key, start))
+                clauses.append(f"leave {_part_words(key)} alone")
+    doc = {"task_id": task_id, "kind": "tabletop", "visibility": "public", "ordered": ordered, "goals": goals,
+           "instructions": [text + note for text in _instructions(clauses, ordered, forbidden)]}
     if exclusions:
         doc["decoys"] = exclusions
     # Sample on either side of the fixture in the reference task-file frame. The engine
@@ -204,14 +218,14 @@ def _task(engine, rng: random.Random, task_id: str, moves: tuple[Placement, ...]
 
 
 def generate(pack: Path, out: Path, seed: int | None = None, *, seed_set: str = "dev") -> dict:
-    if seed_set == "frozen":
+    if seed_set in FIXED_SETS:
         if seed is not None:
-            raise ValueError("the frozen generator seed cannot be changed")
-        seed = FROZEN_SEED
+            raise ValueError(f"the {seed_set} generator seed cannot be changed")
+        seed = FIXED_SETS[seed_set]["generator_seed"]
     elif seed_set == "dev":
         seed = DEV_SEED if seed is None else seed
-        if seed == FROZEN_SEED:
-            raise ValueError("the frozen generator seed is reserved for the frozen set")
+        if seed in (FROZEN_SEED, LEANING_SEED):
+            raise ValueError("the frozen and leaning generator seeds are reserved for their sets")
     else:
         raise ValueError(f"unknown seed set: {seed_set}")
     revision = (pack / "PUBLISHED_FROM").read_text(encoding="utf-8").strip()
@@ -220,11 +234,11 @@ def generate(pack: Path, out: Path, seed: int | None = None, *, seed_set: str = 
     engine = importlib.import_module("rc_engine.tasks.tabletop")
     forbidden = public_phrasings(pack / "engine" / "rc_engine" / "assets")
     rng = random.Random(seed)
-    legal = legal_placements(engine)
+    legal = legal_placements(engine, {"leaning"} if seed_set == "leaning" else STARTS)
     basic = [move for move in legal if not move.support]
     stacks = [move for move in legal if move.seat == "bolt_through_washer"]
     plans = [((move,), bool(move.bore), decoy) for move in legal for decoy in (False, True)]
-    for n_steps in (2, 3):
+    for n_steps in () if seed_set == "leaning" else (2, 3):
         for i in range(9):
             while True:
                 combo = tuple(rng.sample(basic, n_steps))
@@ -258,7 +272,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--pack", type=Path, default=REPO_ROOT / "pack")
-    parser.add_argument("--seed-set", choices=("dev", "frozen"), default="dev")
+    parser.add_argument("--seed-set", choices=("dev", *FIXED_SETS), default="dev")
     parser.add_argument("--seed", type=int, help="override the development generator seed only")
     args = parser.parse_args()
     manifest = generate(args.pack, args.out, args.seed, seed_set=args.seed_set)

@@ -9,7 +9,7 @@ from tools.eval.packs import REPO_ROOT
 from tools.eval import scene_trace
 from tools.eval.scene_trace import trace_state
 from tools.tasks_extra.skill_matrix import (
-    FROZEN_IDENTITY, generate, legal_placements, load_matrix_identity, matrix_identity, normalized, public_phrasings,
+    FROZEN_IDENTITY, LEANING_IDENTITY, generate, legal_placements, load_matrix_identity, matrix_identity, normalized, public_phrasings,
 )
 from tools.tasks_extra.skill_matrix_report import grouped_cells, metrics, render, render_pair, result_index
 
@@ -71,6 +71,28 @@ def test_skill_matrix_loads_covers_legal_cells_and_is_reproducible(tmp_path, eng
     changed.write_bytes(changed.read_bytes() + b"\n")
     with pytest.raises(ValueError, match="task files do not match"):
         load_matrix_identity(again)
+
+
+def test_leaning_set_is_separate_and_covers_every_leaning_placement(tmp_path, engine):
+    out = tmp_path / "leaning"
+    manifest = generate(PACK, out, seed_set="leaning")
+    assert manifest["matrix_identity"] == load_matrix_identity(out) == LEANING_IDENTITY != FROZEN_IDENTITY
+    legal = legal_placements(engine, {"leaning"})
+    assert len(legal) == 14 and len(manifest["tasks"]) == 28
+    cells = [cell for group in manifest["tasks"].values() for cell in group]
+    assert {cell["start"] for cell in cells} == {"leaning"}
+    assert {(c["part"], c["seat"], c["support"], c["bore"]) for c in cells} == {
+        (m.part, m.seat, m.support, m.bore) for m in legal}
+    assert "leaning" not in {move.start for move in legal_placements(engine)}  # the frozen set is unchanged
+    for path in out.glob("*.json"):
+        doc = json.loads(path.read_text())
+        assert [p["spawn"]["pose"] for p in doc["parts"]].count("leaning") == 1
+        assert all(bool(doc.get("decoys")) == (" Leave " in text) for text in doc["instructions"])
+        assert not any("followed by leave" in text or "then leave" in text for text in doc["instructions"])
+    with pytest.raises(ValueError, match="cannot be changed"):
+        generate(PACK, tmp_path / "bad", seed=1, seed_set="leaning")
+    with pytest.raises(ValueError, match="reserved"):
+        generate(PACK, tmp_path / "bad", seed=LEANING_IDENTITY["generator_seed"])
 
 
 def test_public_phrasings_include_conditional_variants(tmp_path):

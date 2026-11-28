@@ -35,6 +35,14 @@ nut-on-bolt goals or upside-down starts. Task files use `visibility: public` for
 The frozen 182-task set does not include bolts that start leaning. Its camera and privileged
 scores do not measure leaning-start performance, even though a bolt may end up leaning during a run.
 
+Use `--seed-set leaning` (seed 92001, hash-checked; a different output folder) for bolts that start leaning: on
+their head, tilted against the fixture's -y face. It has 28 tasks: the 14 legal placements, each plain and with a
+decoy. Decoys start lying, so they leave the goal bolt room to lean. Run it like the frozen set and report the two
+separately. It is diagnostic only (the gate's matrix column still takes just the frozen set), and nothing should be
+trained or tuned on it. The engine lays a bolt down when it finds no room for it to lean, so check the actual start
+(`env.reset`) before counting a run at another seed or profile as a leaning start.
+At rollout seed 31001, the engine's layout leans the goal bolt in all 28 tasks (eval and public profiles).
+
 For a comparable camera-only rollout use `RC_EVAL_TASK_PACK_DIR=$HOME/skill-matrix-tasks`, the eval profile,
 rollout seed `31001` and a pinned policy commit and weight revision. For example, after registering GPU and spend
 limits:
