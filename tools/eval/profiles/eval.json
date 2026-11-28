@@ -1,0 +1,14 @@
+{
+  "profile": "eval",
+  "light": {"azimuth_deg": 60, "elevation_deg": [40, 85], "intensity": [0.7, 1.3], "kelvin": [4000, 7500],
+            "ambient": [0.8, 1.2]},
+  "table_tint": 0.10,
+  "fixture_shade": 0.10,
+  "part_shade": 0.08,
+  "camera_jitter": {"pos_m": 0.05, "rot_deg": 3.0},
+  "sky_rotation": true,
+  "rooms": ["workshop", "office", "industrial_bay", "real_cell"],
+  "fixture_pose": {"xy_m": 0.06, "yaw_deg": 35},
+  "clutter": {"max": 4, "touching": true},
+  "notes": "B33: our wider-than-public stand-in for the organisers' private eval profile (one of each task's 4 judged reps uses theirs). Fixture, camera position and clutter go to the engine's hard bounds (variation.py: fixture ±6 cm/±35°, camera ±5 cm, clutter 0-4); light, shades and camera rotation are about twice the public ranges. The real eval profile may also add novel instruction phrasings and extra clutter parts (fields `instructions`, `clutter_parts`); those are covered by tools/tasks_extra and the parser tests, not here."
+}
