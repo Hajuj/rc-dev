@@ -356,7 +356,7 @@ def test_step_zero_deadline_skips_remaining_perception(
     assert steps_detected == [FIXTURE_RETRY_STEPS]
 
 
-def test_predicted_slow_stage_is_not_retried(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_predicted_slow_stage_is_retried_on_fresh_call(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
     estimate_s = ACT_CALL_LIMIT_S + 0.25
@@ -371,7 +371,7 @@ def test_predicted_slow_stage_is_not_retried(policy: TeamPolicy, monkeypatch: py
         action = policy.act(sample_obs(step, "slow-stage"))
         assert_well_formed(action)
         assert is_hold(action)
-    assert policy.episode.act_s == estimate_s
+    assert policy.episode.act_s == 2 * estimate_s
 
 
 def test_cumulative_budget_uses_hold_chunks_and_resets(policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -405,8 +405,9 @@ def test_cumulative_budget_uses_hold_chunks_and_resets(policy: TeamPolicy, monke
     assert policy.episode.act_s == 0.75
 
 
+@pytest.mark.parametrize("slow_first", [False, True], ids=["normal", "slow-first"])
 def test_close_looks_rebind_to_classified_track(
-    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch, slow_first: bool,
 ) -> None:
     from policy.entry_config import LOOK_SETTLE_STEPS
     from policy.safety import joint_delta
@@ -416,9 +417,14 @@ def test_close_looks_rebind_to_classified_track(
     monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: coarse)
     classes = iter(("washer_m33", "bolt_m24x70"))
     viewed = []
+    clock = SimpleNamespace(now=0.0)
+    if slow_first:
+        monkeypatch.setattr(entry, "time", SimpleNamespace(perf_counter=lambda: clock.now))
 
     def classify(wrist, camera, xy):
         viewed.append(xy)
+        if slow_first and len(viewed) == 1:
+            clock.now += ACT_CALL_LIMIT_S + 0.25
         return PartEstimate("", next(classes), (*xy, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
 
     def look(ep, xy, height):
@@ -427,14 +433,18 @@ def test_close_looks_rebind_to_classified_track(
 
     monkeypatch.setattr("policy.perception.parts_classify.classify_part", classify)
     monkeypatch.setattr(policy, "_queue_look", look)
-    obs = sample_obs(0, "look-rebind")
+    obs = sample_obs(0, f"look-rebind-{slow_first}")
     action = policy.act(obs)
     assert not is_hold(action)
     assert policy.act(obs) == action and not viewed
     assert is_hold(policy.act(dict(obs, step=1))) and not viewed
-    assert not is_hold(policy.act(dict(obs, step=1 + LOOK_SETTLE_STEPS)))
+    second_look = 1 + LOOK_SETTLE_STEPS
+    if slow_first:
+        assert is_hold(policy.act(dict(obs, step=second_look)))
+        second_look += 1
+    assert not is_hold(policy.act(dict(obs, step=second_look)))
     assert policy.episode.spec is None
-    assert_well_formed(policy.act(dict(obs, step=2 + 2 * LOOK_SETTLE_STEPS)))
+    assert_well_formed(policy.act(dict(obs, step=second_look + 1 + LOOK_SETTLE_STEPS)))
     assert viewed == [p.position[:2] for p in coarse]
     assert policy.episode.scene.part("p1").part_id == "bolt_m24x70"
     assert policy.episode.spec.placements[0].part_track_id == "p1"

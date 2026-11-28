@@ -149,6 +149,7 @@ class TeamPolicy(Policy):
         self.call_s: collections.deque[float] = collections.deque(maxlen=TIMING_WINDOW)
         self.first_call_s: list[float] = []
         self._act_deadline = math.inf
+        self._act_stage_started = False
 
     # ------------------------------------------------------------------ load
 
@@ -205,6 +206,7 @@ class TeamPolicy(Policy):
             assert ep is not None
             limit = ACT_STEP0_LIMIT_S if first or obs.get("step") == 0 else ACT_CALL_LIMIT_S
             self._act_deadline = t0 + min(limit, ACT_BUDGET_S - ep.act_s)
+            self._act_stage_started = False
             action = self._act(obs)
         except Exception as exc:  # noqa: BLE001 - act() must never raise
             _log(f"act failed, holding: {exc!r}")
@@ -223,15 +225,22 @@ class TeamPolicy(Policy):
             ep.act_s += time.perf_counter() - t0
         return action
 
-    def _check_act_deadline(self, estimate_s: float = 0.0) -> None:
-        if time.perf_counter() + estimate_s >= self._act_deadline:
+    def _check_act_deadline(self) -> None:
+        if time.perf_counter() >= self._act_deadline:
             raise _ActBudgetExceeded
 
     @contextmanager
     def _act_stage(self, ep: EpisodeContext, stage: str) -> Iterator[None]:
-        """Use the last stage duration for admission; in-flight native calls cannot be interrupted."""
-        self._check_act_deadline(ep.stage_s.get(stage, 0.0))
+        """Use history to defer work within a call, not to abandon it for the episode."""
         start = time.perf_counter()
+        remaining = self._act_deadline - start
+        if remaining <= 0.0:
+            raise _ActBudgetExceeded
+        estimate = ep.stage_s.get(stage, 0.0)
+        if self._act_stage_started and estimate >= remaining:
+            ep.stage_s[stage] = estimate / 2
+            raise _ActBudgetExceeded
+        self._act_stage_started = True
         try:
             yield
         finally:
@@ -338,8 +347,8 @@ class TeamPolicy(Policy):
         from policy.perception.parts import detect_parts
 
         step = obs["step"]
-        with self._act_stage(ep, "wrist"):
-            wrist, camera = self._wrist(obs)
+        self._check_act_deadline()
+        wrist, camera = self._wrist(obs)
         if wrist is None:
             return
         learned, classical, parts = None, None, ()
