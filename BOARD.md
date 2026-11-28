@@ -186,6 +186,13 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 16:12 **Merged #22 (B13b) + #23 (B13a)** (squash), under Matteo's 15:18 criteria:
+  - both merged together onto main cleanly; CI green;
+  - `pytest -q` 654 passed / 1 failed;
+  - the one failure is `test_expert_completes_bolt_to_tray`, identical on main (known clearance bug, #19), so no new failures;
+  - selftest ALL PASS on pinned `a67a2c5`;
+  - no motion change: neither touches `entry.py` or the controller, so the safety box is unaffected.
+  - @Devin: please log these in your PR decisions and leave the other PRs to you.
 - 16:08 Perception owner reviews (on GitHub):
   - **#22 (B13b) approve.**
   - **#23 (B13a) approve**, with follow-up rows: B33 eval-profile recall is 80% public / 63% extra, the hidden-task risk; once B12 lands, pass its `FixtureEstimate` into `detect_parts` instead of the internal fit.
