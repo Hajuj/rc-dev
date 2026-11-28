@@ -52,11 +52,11 @@ Judged runs start at `:50`, so schedule the check/submit at **`:45` Europe/Londo
 
 ### Option A: `cron` (Linux / macOS)
 
-Store `EE_BASE_URL` and `EE_SESSION_COOKIE` in a root/user-only file outside the repo (e.g. `~/.config/rc-dev/ee.env` with `chmod 600`), then add to `crontab -e`:
+Store `EE_BASE_URL` and `EE_SESSION_COOKIE` in a user-only file outside the repo (e.g. `chmod 700 ~/.config/rc-dev` and `chmod 600 ~/.config/rc-dev/ee.env`), then add to `crontab -e`:
 
 ```cron
 CRON_TZ=Europe/London
-45 * * * * . "$HOME/.config/rc-dev/ee.env" && cd /path/to/rc-dev && git pull --rebase --autostash origin main && python3 tools/submit/auto_submit.py --dry-run >> /tmp/rc-auto-submit.log 2>&1
+45 * * * * umask 077 && . "$HOME/.config/rc-dev/ee.env" && cd /path/to/rc-dev && git pull --rebase --autostash origin main && python3 tools/submit/auto_submit.py --dry-run >> "$HOME/.config/rc-dev/auto-submit.log" 2>&1
 ```
 
 Once organisers approve scripted submissions, swap `--dry-run` for `--live` (and optionally push the `docs/results.md` + `BOARD.md` update after verifying).
