@@ -24,13 +24,12 @@ Use a new output directory for each run.
 
 ## Run
 
-Launch PR #10's Modal jobs in **`hajuj`**, using `MODAL_TOKEN_ID` and
-`MODAL_TOKEN_SECRET` for the workspace's `devin` service user. Tokens override
-Modal profiles. Run `modal token info` before launching and stop if the
-workspace is not `hajuj`; setting a workspace label does not change billing.
-Set `RC_MODAL_WORKSPACE=hajuj`, `RC_MODAL_MAX_GPUS=40` and `RC_PERSON=Devin`
-for the workspace registry and run metadata. See `docs/modal-mohamad.md`
-(PR #34).
+Launch PR #10's Modal jobs in **`hajuj`** through `bash tools/modal_mohamad.sh <cmd>`
+(PR #34). It maps Devin's `MODAL_TOKEN_ID_MOHAMAD` / `MODAL_TOKEN_SECRET_MOHAMAD`
+to the plain Modal variables and sets `RC_MODAL_WORKSPACE=hajuj`,
+`RC_MODAL_MAX_GPUS=40` and `RC_PERSON=Devin`. A plain `modal ...` bills the
+team workspace. Check `bash tools/modal_mohamad.sh modal token info` prints
+`Workspace: hajuj` before launching. See `docs/modal-mohamad.md`.
 
 The shared workspace cap is **40 concurrent GPUs**, and Devin's total
 budget there is **$250**. Get Mohamad's approval before any single job
@@ -62,7 +61,7 @@ uses the equivalent process pool:
 PYTHONPATH=pack/engine python -m tools.tune.local --workers 4 \
   --tasks ex_bolt_m16_to_tray,ex_bolt_m24_to_tray --out runs/b32-local
 
-modal run -m tools.tune.modal_app \
+bash tools/modal_mohamad.sh modal run -m tools.tune.modal_app \
   --tasks ex_bolt_m16_to_tray,ex_bolt_m24_to_tray --budget-usd 9.99 \
   --out runs/b32-pilot
 ```
@@ -89,8 +88,8 @@ landed for tuning to improve them. The runtime must load
 ```sh
 # Set SAFETY_FIX_MAIN_SHA to the verified main commit carrying the fix.
 git merge-base --is-ancestor "${SAFETY_FIX_MAIN_SHA:?wait for Sean's fix}" HEAD &&
-RC_PACK_DIR="$PWD/pack" RC_MODAL_WORKSPACE=hajuj RC_MODAL_MAX_GPUS=40 RC_PERSON=Devin \
-modal run -m tools.tune.modal_app --tasks all \
+RC_PACK_DIR="$PWD/pack" \
+bash tools/modal_mohamad.sh modal run -m tools.tune.modal_app --tasks all \
   --iterations 4 --population 4 --elite 2 --optimizer-seed 32 \
   --train-start 0 --train-count 8 \
   --held-out-start 20000 --held-out-count 200 \
@@ -126,7 +125,7 @@ clearance, and real-arm safety limits out of the optimizer.
 Run the baseline sweep with the verified pack root via `RC_PACK_DIR`:
 
 ```sh
-RC_PACK_DIR=/path/to/unzipped-pack modal run -m tools.tune.diagnose_app \
+RC_PACK_DIR=/path/to/unzipped-pack bash tools/modal_mohamad.sh modal run -m tools.tune.diagnose_app \
   --seed-count 512 --budget-usd 10 --out runs/b32-diagnosis
 ```
 
