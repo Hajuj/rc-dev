@@ -342,7 +342,16 @@ def cache_source_index(shard: int, sources: int) -> int:
     return sources - 1 if shard % ACCUMULATION == ACCUMULATION - 1 else 0
 
 
+def validate_cache_windows(manifest: dict[str, Any], count: int):
+    sources = approved_sources(manifest)
+    minimum = ACCUMULATION if len(sources) > 1 else 1
+    if count < minimum:
+        raise ValueError(f"requires at least {minimum} windows to cache all approved sources")
+    return sources
+
+
 def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: int) -> dict[str, Any]:
+    approved = validate_cache_windows(manifest, count)
     import torch
     from safetensors.torch import save_file
 
@@ -354,7 +363,7 @@ def precompute_windows(manifest: dict[str, Any], dest: Path, count: int, seed: i
         raise RuntimeError("the cache job requires the pinned FLUX Action encoders") from exc
 
     sources, selected, selected_seeds = [], [], set()
-    for repo, revision, episodes in approved_sources(manifest):
+    for repo, revision, episodes in approved:
         if repo == B23:
             dataset = B23Windows(revision, episodes)
             sources.append((dataset, list(dataset.by_start), dataset.arrays))
@@ -864,9 +873,9 @@ if modal is not None:
     @app.local_entrypoint()
     def encode(manifest: str, cache_id: str, windows: int = PILOT_CACHE_WINDOWS, seed: int = 42):
         data = json.loads(Path(manifest).read_text())
-        approved_sources(data)
-        if windows < 1 or not re.fullmatch(r"[\w-]+", cache_id):
-            raise ValueError("requires positive window count and a valid cache ID")
+        validate_cache_windows(data, windows)
+        if not re.fullmatch(r"[\w-]+", cache_id):
+            raise ValueError("requires a valid cache ID")
         print(json.dumps(encode_windows.remote(data, cache_id, windows, seed), indent=2))
 
     @app.function(image=job_image, volumes={"/cache": cache, "/out": checkpoints,

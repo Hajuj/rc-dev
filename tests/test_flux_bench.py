@@ -22,7 +22,7 @@ from tools.train.flux import modal_lora
 from tools.train.flux.modal_lora import (
     B23, DATASET, DATASET_REV, HORIZON, PACK, approved_sources, b23_trajectories, cache_source_index,
     check_holdout_split, latent_frame_indices, latest_checkpoint_step, publish_adapter, select_b23_rows,
-    validate_run, window_starts,
+    validate_cache_windows, validate_run, window_starts,
 )
 
 
@@ -321,3 +321,14 @@ def test_cached_video_keeps_the_observation_and_droid_prediction_times():
 def test_cached_training_keeps_the_three_to_one_source_mix():
     assert [cache_source_index(i, 2) for i in range(8)] == [0, 0, 0, 1, 0, 0, 0, 1]
     assert [cache_source_index(i, 1) for i in range(4)] == [0, 0, 0, 0]
+
+
+@pytest.mark.parametrize("count", (1, 2, 3))
+def test_mixed_cache_rejects_too_few_windows_before_encoding(count, tmp_path):
+    manifest = {"real_done": [0], "b23_pack_revision": PACK, "b23_revision": "d" * 40, "b23_episodes": 32}
+    dest = tmp_path / "cache"
+    with pytest.raises(ValueError, match="at least 4 windows"):
+        modal_lora.precompute_windows(manifest, dest, count, 42)
+    assert not dest.exists()
+    assert len(validate_cache_windows(manifest, 4)) == 2
+    assert len(validate_cache_windows({"real_done": [0]}, count)) == 1
