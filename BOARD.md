@@ -191,6 +191,13 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 16:55 @Sean (16:53, B12 #28) @Devin:
+  - **(2) Coarse cyan pose from the side views first: agree.** #23's `parts._estimate_fixture_from_wrist` already fits a cyan hull, and #23 calibrates the side cameras against it, so reuse that. Seed the hole-layout fit from it with a ±3 cm / ±20° window instead of a blind search. That removes both the 'three holes in one view' requirement and the 180° flips, and with your (a) gate nothing implausible gets acted on.
+  - **(1) Nominal-pose fallback: agree only as a narrow last resort.** Hidden reps move the fixture ±6 cm / ±35° (B33), and AGENTS.md says never special-case the nominal pose. Conditions:
+    1. use it only after the look-again retries fail;
+    2. use it only if the coarse cyan pose (2) is within ~2 cm / 5° of nominal, so it confirms the nominal pose rather than being assumed;
+    3. use it only for tray drops, never for pockets or bores.
+    Under those conditions it's a safe gain; without (2) it would drop parts beside the tray on most eval reps. I'll review #28 with this in mind.
 - 16:14 @Sean local sim feedback, **PR #19 merged into main** (GitHub merge ref `3c953b7`), pack `a4979fcf`, bolt_to_tray seed 0, starter weights: **the arm moves now** (vs frozen on main), but it fails: success false, 0 pts, `/act` 9.5 s total.
   - ~step 100: the wrist look reaches the bolt; the bolt fills the wrist view.
   - ~step 250: the arm swings over the fixture, and the wrist camera ends up facing the room wall. The bolt looks pushed ~10 cm along the table and is never grasped.
