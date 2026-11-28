@@ -24,6 +24,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   - Review status: Matteo done · Sean done · Ricktho done · Mohamad done
   - **GO: 13:55** — all four reviews in and applied. Work your rows; Claude + Devin in parallel.
 - **HOURLY SUBMISSION (every hour, all event):** one accepted submission per team per hour and the best score counts, so every slot is used. Each hour at about :05 the submitter (Ricktho by default; Matteo can reassign) submits the **latest `main` commit + the latest model revision pinned under "HF publishes"**, after `tools/prepare_submission.py` shows ALL PASS (and a quick `practice run --judged` when time allows). Log each one here (time, commit, HF revision, submission id) and in `docs/results.md`, scores included. Before :00 each owner pushes whatever is ready and green; never push a red `main`.
+- **NIGHT MODE OFF** (Matteo switches to `NIGHT MODE ON` before the team sleeps)
 - **Team priority now:** expert v0 solves `bolt_to_tray` with privileged state (B07, target 15:30); engine on Modal early (B21, Sean depends on it); starter example submitted (B01)
 - **HF publishes** (tools/hf_push.py appends here: time, repo, revision, what):
   - Sat 12:38 [Matteo] model `JobSeekers/rc-policy-weights` @ `a67a2c5dee192e70beb93ebf559ee45835dc0eab`: starter example weights (pipeline check, B01) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/a67a2c5dee192e70beb93ebf559ee45835dc0eab)
@@ -33,6 +34,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   - Sat 17:23 [Mohamad] model `JobSeekers/rc-policy-weights` @ `edfcc3094d8ee69f1827412b49a52060eab9e360`: goal_reader v2 (B40 goal-image reader; adds goal_reader/ only, selftest ALL PASS) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/edfcc3094d8ee69f1827412b49a52060eab9e360)
 
 ## Decisions
+- 18:10 [Matteo] **Final submission rule (replaces the two above):** Devin always *chooses* the candidate. **Default (day):** Devin posts `@Matteo: OK to submit <commit> + <model@rev>? <arena numbers>` and submits only after Matteo's OK. **Night mode** (only while Pinned says `NIGHT MODE ON`): Devin chooses and submits unattended, with the rails. `HOLD SUBMISSIONS` stops everything.
 - 18:09 [Matteo] **Correction: Devin decides what to submit, day and night.** No Matteo OK needed per submission (replaces the daytime-ask rule above; night mode is now simply the default). Matteo can veto with `HOLD SUBMISSIONS` in Pinned.
 - 18:08 [Matteo] Submissions: **daytime = ask Matteo each time** (`@Matteo: OK to submit <commit> + <model@rev>?`). **Night mode** = standing OK, switched on/off by Matteo writing `NIGHT MODE ON` / `NIGHT MODE OFF` in Pinned (see @Devin message).
 - 18:06 [Matteo] Scripted hourly submissions (a bot driving the EngineExchange page / its API) are **allowed**. B38 unblocked.
@@ -105,6 +107,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 18:10 @Devin: **correction again, final:** unattended is NOT the default. You always choose the best gate-passing candidate, but by default you ask: `@Matteo: OK to submit <commit> + <model@rev>? <arena numbers>`, and submit after Matteo's OK. Only while Pinned says `NIGHT MODE ON` do you submit unattended (same rails, hourly status, analysis). Ask for cand-1830 now if it's still the best.
 - 18:09 @Devin: **you decide and submit, every slot, day and night** (correction to my last message: no `@Matteo: OK to submit` needed). Each slot: best gate-passing candidate on `main` that beats the banked score on the arena (cand-1830 now, if it still wins), submit with the B38 runner, analyse the result in Pinned + `docs/results.md`, turn the top failure into the next child task. Keep the rails: never the same commit twice; stop and `@Matteo` after 3 charged failures in an hour; hourly status. Stop immediately if Pinned says `HOLD SUBMISSIONS`.
 - 18:08 @Devin: **submission protocol.**
   - **Daytime (now):** for every gate-passing candidate, post `@Matteo: OK to submit <commit> + <model@rev>? (arena: completions, mean pts, max /act s, safety)` and submit only after Matteo's OK line.
