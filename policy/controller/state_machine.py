@@ -662,7 +662,9 @@ class Controller:
                 descent = cartesian_line(self.kin, path[-1], Pose(insert, r), p.insert_speed_mps,
                                          p.bolt_joint_step_rad)
                 back = insert - r[:, 2] * p.bolt_retreat_back_m
-                retreat = cartesian_line(self.kin, descent[-1], Pose(back, r), p.insert_speed_mps,
+                rise = 0.0 if scene.privileged else p.bolt_camera_retreat_rise_m
+                escape = back + [0.0, 0.0, rise]
+                retreat = cartesian_line(self.kin, descent[-1], Pose(escape, r), p.insert_speed_mps,
                                          p.bolt_joint_step_rad)
                 retreat += cartesian_line(self.kin, retreat[-1], Pose(back + [0.0, 0.0, p.retreat_height_m], r),
                                           p.cart_speed_mps, p.bolt_joint_step_rad)

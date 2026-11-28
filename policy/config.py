@@ -45,7 +45,8 @@ class ControllerParams:
     pad_fixture_margin_m: float = 0.005       # pads' lowest edge above the fixture top at release
     bolt_preinsert_above_m: float = 0.04      # tip this far above the top before the straight insert
     bolt_reorient_clearance_m: float = 0.06   # lowest bolt point above the fixture top while turning upright
-    bolt_retreat_back_m: float = 0.06         # back off along -approach after release, before lifting
+    bolt_retreat_back_m: float = 0.06         # back off along -approach after release
+    bolt_camera_retreat_rise_m: float = 0.025 # rise while backing off to clear the fixture with open pads
     bolt_motion_speed_mps: float = 0.25
     bolt_joint_step_rad: float = 0.025
     bolt_standing_grasp_fraction: float = 0.72

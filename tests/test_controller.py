@@ -100,6 +100,32 @@ def test_retreat_clears_fixture_before_next_placement(kin: Kinematics) -> None:
     np.testing.assert_allclose(settle, np.tile(targets[-1], (len(settle), 1)), atol=1e-9)
 
 
+@pytest.mark.parametrize("privileged", [False, True])
+def test_bolt_retreat_clears_fixture_while_backing_off_in_camera_mode(kin, monkeypatch, privileged) -> None:
+    from policy.common.types import FixtureEstimate, SceneEstimate
+    from policy.controller.state_machine import Controller
+
+    controller = Controller(kin)
+    q = np.asarray(HOME_Q)
+    rotation = np.eye(3)[:, [2, 0, 1]]
+    correction = np.array([0.0, 0.0, 0.0])
+    poses = []
+
+    def line(_kin, start, end, *_):
+        poses.append(end)
+        return [np.asarray(start)]
+
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", line)
+    monkeypatch.setattr(controller, "_check_bolt_path", lambda *_: None)
+    scene = SceneEstimate(FixtureEstimate((0.56, 0.01, -0.187), 0.0), (), privileged=privileged)
+    insert, _, _ = controller._plan_bolt_insert(scene, q, correction, rotation)
+    p = controller.params
+    rise = 0.0 if privileged else p.bolt_camera_retreat_rise_m
+    np.testing.assert_allclose(poses[-2].position, insert - rotation[:, 2] * p.bolt_retreat_back_m + [0, 0, rise])
+    np.testing.assert_allclose(poses[-1].position, insert - rotation[:, 2] * p.bolt_retreat_back_m
+                               + [0, 0, p.retreat_height_m])
+
+
 @pytest.mark.parametrize("drop_m", [0.105, 0.18])
 def test_tray_release_clears_fixture_with_gripper_and_part(drop_m: float) -> None:
     from policy.common.config import TABLE_Z_M
