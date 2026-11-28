@@ -56,6 +56,8 @@ def _report(label: str, samples: list[float]) -> None:
 @pytest.mark.parametrize("entry", _entry_points(), ids=str)
 def test_policy_latency(entry: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     module, name = entry.split(":")
+    if module == "policy.learned.act_sean":
+        pytest.importorskip("torch")
     if entry == EXAMPLE_ENTRY:
         for dependency in ("torch", "safetensors"):
             if importlib.util.find_spec(dependency) is None:
