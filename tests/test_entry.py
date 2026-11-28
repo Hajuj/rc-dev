@@ -333,7 +333,7 @@ def test_step_zero_deadline_skips_remaining_perception(
 
     steps_detected = []
 
-    def detect_parts(_wrist, _camera, step):
+    def detect_parts(_wrist, _camera, step, **_side_views):
         steps_detected.append(step)
         return []
 
