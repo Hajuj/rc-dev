@@ -93,6 +93,26 @@ def test_distinguishes_small_hex_nut_from_round_washer(camera: Camera, with_near
     np.testing.assert_allclose(estimate.position, [*xy, TABLE_Z_M + nut.height / 2000], atol=0.002)
 
 
+def test_classifies_hex_nut_with_chamfered_shadowed_outline(camera: Camera) -> None:
+    image = _blank()
+    xy = np.array([0.096, -0.245])
+    angles = np.arange(6) * (np.pi / 3) + 0.066
+    corners = 0.0128 * np.column_stack((np.cos(angles), np.sin(angles)))
+    following = np.roll(corners, -1, axis=0)
+    outline = np.stack((0.97 * corners + 0.03 * following, 0.03 * corners + 0.97 * following), axis=1)
+    outline = outline.reshape(-1, 2)
+    z = TABLE_Z_M + 0.0114
+    _fill(image, camera, np.column_stack((xy + outline, np.full(12, z))), (79, 79, 79))
+    _fill(image, camera, np.column_stack((xy + 0.95 * outline, np.full(12, z))), (200, 198, 197))
+    angles = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+    hole = xy + 0.0076 * np.column_stack((np.cos(angles), np.sin(angles)))
+    _fill(image, camera, np.column_stack((hole, np.full(len(hole), z))), (52, 81, 102))
+
+    estimate = classify_part(image, camera, camera.position[:2])
+    assert estimate.part_id == "nut_m16"
+    assert estimate.start_state == StartState.FLAT
+
+
 def test_blank_view_is_unresolved(camera: Camera) -> None:
     xy = tuple(camera.position[:2])
     estimate = classify_part(_blank(), camera, xy)

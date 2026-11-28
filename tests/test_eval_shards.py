@@ -66,3 +66,33 @@ def test_judged_pins_cover_the_policy_packages() -> None:
              "daqp", "qpsolvers", "httpx", "huggingface-hub")
     pins = judged_pins(lock, names)
     assert len(pins) == len(names) and "mujoco==4.0.1" in pins
+
+
+def test_planned_cost_ceiling() -> None:
+    from tools.eval.shards import planned_cost_usd
+
+    assert planned_cost_usd(186) == 2.23  # one gate arm: 31 tasks x 3 seeds x 2 profiles / 2
+    assert planned_cost_usd(1860) == 22.32  # the 16:41 scaled camera sweep
+    assert planned_cost_usd(0) == 0.0
+
+
+def test_protective_stop_details_are_kept_per_episode() -> None:
+    from tools.eval.run_eval import _end_label, record_protective_stops, summarize
+
+    class Engine:
+        def step(self, episode_id: str, step: int, action: object, **_: object) -> dict:
+            stop = {"limit": "speed:tcp", "value": 0.71, "step": 3} if step == 3 else None
+            return {"observation": {}, "done": stop is not None, "info": {"protective_stop": stop} if stop else {}}
+
+    engine = Engine()
+    stops = record_protective_stops(engine)
+    for k in range(4):
+        engine.step("ep1", k, None)
+    engine.step("ep2", 0, None)
+    assert stops == {"ep1": {"limit": "speed:tcp", "value": 0.71, "step": 3}}
+    rows = [{"task": "a", "seed": 0, "success": False, "score": 1.0, "steps": 3, "end_reason": "protective_stop",
+             "protective_stop": stops["ep1"]},
+            {"task": "a", "seed": 1, "success": False, "score": 0.0, "steps": 1200, "end_reason": "step_limit",
+             "protective_stop": None}]
+    assert _end_label(rows[0]) == "protective_stop:speed:tcp"
+    assert summarize(rows)["a"]["ended_by"] == "protective_stop:speed:tcp ×1, step_limit ×1"
