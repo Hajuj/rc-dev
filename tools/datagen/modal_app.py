@@ -101,8 +101,9 @@ def _capture(run: str, start: int, jobs: list[tuple[str, int, str | None, str]],
 
                 motion = {} if scan else {"action_source": ExpertActions(controller, tasks[task]),
                                           "action_uses_response": True}
-                recorded = record_episode(engines.urls[0], episodes, tasks[task], seed, None if scan else room,
-                                          profile, steps, SCAN_FRAME_EVERY if scan else 1, tracker,
+                recorded = record_episode(engines.urls[0], episodes, tasks[task], seed, profile=profile,
+                                          room=None if scan else room, max_steps=steps,
+                                          frame_every=SCAN_FRAME_EVERY if scan else 1, tracker=tracker,
                                           finish_metadata=finish, **motion)
                 directory = episodes / recorded["episode"]
                 meta = json.loads((directory / "meta.json").read_text())

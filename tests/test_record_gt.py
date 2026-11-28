@@ -4,6 +4,9 @@ from __future__ import annotations
 import base64
 import io
 import json
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -146,6 +149,26 @@ def test_record_step_zero_without_requesting_any_action(tmp_path, transcript):
     assert recorded["steps"] == 0 and recorded["files"] == 8
     assert len(calls) == 1 and calls[0][0] == "/reset" and calls[0][1]["max_steps"] == 1
     assert len(rows) == 1 and rows[0]["action"] is None
+
+
+@pytest.mark.parametrize("scan", [False, True])
+def test_modal_capture_sends_correct_reset_options(tmp_path, transcript, monkeypatch, scan):
+    pytest.importorskip("modal")
+    from tools.datagen import modal_app
+
+    task, _, _, responses, calls = transcript
+    monkeypatch.setattr(modal_app, "Path", lambda path: tmp_path if path == "/out" else Path(path))
+    monkeypatch.setattr(modal_app, "subprocess", SimpleNamespace(run=lambda *args, **kwargs: None))
+    monkeypatch.setattr(modal_app, "OUT_VOLUME", SimpleNamespace(commit=lambda: None))
+    monkeypatch.setattr(modal_app, "EngineProcesses",
+                        lambda **kwargs: nullcontext(SimpleNamespace(urls=["http://engine"], gl="egl")))
+    monkeypatch.setattr(record_gt, "load_tasks", lambda _: {task["task_id"]: task})
+    catalog = {kit: {} for kit, _ in responses[0]["render_pose"]["parts"].values()}
+
+    result = modal_app._capture("run", 0, [(task["task_id"], 3, "office", "public")], 0, catalog, scan=scan)
+
+    assert result["episodes"] == 1
+    assert calls[0][1]["options"] == ({"profile": "public"} if scan else {"profile": "public", "room": "office"})
 
 
 @pytest.mark.parametrize("room", ["..", "office/workshop", "office\\workshop"])
