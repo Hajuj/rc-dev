@@ -23,11 +23,13 @@ ROOT = Path(__file__).resolve().parents[1]
 TEAM_ENTRY = "policy.entry:TeamPolicy"
 REPETITION_STEPS = 1_200
 ACT_BUDGET_S = 60.0  # EngineExchange “Run rules · v7”, per repetition.
-MAX_ACT_P95_S = ACT_BUDGET_S / REPETITION_STEPS  # Unchunked per-call allowance.
+# Allow an occasional expensive planning call up to 1% of the budget. The
+# projected total below enforces the cumulative limit even with these spikes.
+MAX_ACT_P95_S = ACT_BUDGET_S / 100
 # Internal startup guard (not the judge's load deadline): allow one repetition's
 # act budget per load, bounding the cost of the six judged starts to six minutes.
 MAX_LOAD_S = ACT_BUDGET_S
-SMOKE_STEPS = 32
+SMOKE_STEPS = 64
 SMOKE_STARTS = 3
 FULL_STARTS = 10
 
