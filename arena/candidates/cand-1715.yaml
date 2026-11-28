@@ -1,8 +1,8 @@
 name: cand-1715
 owner: Devin
-branch: devin/candidate-1715
-sha: 914f6984a46d36498388bf16b70bf58b25101bf7
+branch: arena/cand-1715
+sha: d0dc1a4f9a1cc4b044abecdb0a915b3aee2daf29
 weights_repo: JobSeekers/rc-policy-weights
 revision: a67a2c5dee192e70beb93ebf559ee45835dc0eab
 entrypoint: policy.entry:TeamPolicy
-notes: Safe survey and fixture-clearing retreat with B12 silhouette localization.
+notes: [devin/candidate-1715 merged on main]
