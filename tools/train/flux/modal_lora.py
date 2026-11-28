@@ -975,7 +975,10 @@ def publish_adapter(path: Path, repo: str) -> dict[str, Any]:
         shutil.copyfile(path / "adapter_and_head.safetensors", folder / "adapter_and_head.safetensors")
         (folder / "config.json").write_text(json.dumps(config, indent=2))
         (folder / "run.json").write_text(json.dumps({**run, "config": config}, indent=2))
-        shutil.copyfile(hf_hub_download(MODEL, "LICENSE.md", revision=MODEL_REV), folder / "LICENSE.md")
+        license_file = WEIGHTS_ROOT / "LICENSE.md"
+        if not license_file.is_file():
+            license_file = Path(hf_hub_download(MODEL, "LICENSE.md", revision=MODEL_REV))
+        shutil.copyfile(license_file, folder / "LICENSE.md")
         (folder / "NOTICE").write_text(
             "This FLUX Model is licensed by Black Forest Labs Inc. under the FLUX Kommunity License. "
             "Copyright Black Forest Labs Inc. IN NO EVENT SHALL BLACK FOREST LABS INC. BE LIABLE FOR ANY "
@@ -1005,7 +1008,8 @@ if modal is not None:
     latent_data = modal.Volume.from_name("rc-data")
     job_image = flux_image.add_local_python_source("tools")
 
-    @app.function(image=job_image.add_local_python_source("policy"), env={"HF_HUB_OFFLINE": "0"},
+    @app.function(image=job_image.add_local_python_source("policy"),
+                  env={"HF_HUB_OFFLINE": "0", "HF_HOME": "/tmp/b28-hf"},
                   volumes={"/out": checkpoints.with_mount_options(read_only=True)},
                   secrets=[modal.Secret.from_name("huggingface")], cpu=2, memory=8192, timeout=600)
     def publish_checkpoint(run_id: str, step: int, repo: str):
@@ -1125,7 +1129,7 @@ if modal is not None:
         print(json.dumps(worker.remote(data, run_id, updates, seed, approval, cache_id, gpus, resume,
                                        warm_run, warm_step, segment_seconds), indent=2))
 
-    @app.function(image=job_image.add_local_python_source("policy"),
+    @app.function(image=job_image.add_local_python_source("policy"), env={"HF_HOME": "/tmp/b28-hf"},
                   volumes={"/cache": cache.with_mount_options(read_only=True), "/out": checkpoints,
                            "/data": latent_data.with_mount_options(read_only=True)},
                   secrets=[modal.Secret.from_name("huggingface")], gpu="B200:2", cpu=8,

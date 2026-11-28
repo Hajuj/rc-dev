@@ -94,6 +94,8 @@ def stage_weights() -> dict[str, Any]:
     """Build a /weights-style tree of links into persistent HF cache blobs, without touching manifests."""
     started = perf_counter()
     seconds = {}
+    license_snapshot = _snapshot(MODEL, MODEL_REV, ["LICENSE.md"])
+    _link_weight(WEIGHTS_ROOT / "LICENSE.md", license_snapshot / "LICENSE.md")
     for variant, folder in VARIANTS.items():
         stage_started = perf_counter()
         files = _package_files(variant)

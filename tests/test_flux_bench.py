@@ -46,7 +46,8 @@ def test_droid_observation_keeps_ur_joint_order_and_camera_identity(sample):
         np.testing.assert_array_equal(batch[f"images.{view}"], sample[f"observation.images.{view}"][None])
 
 
-def test_publish_adapter_preserves_provenance_without_shipping_the_optimizer(tmp_path, monkeypatch):
+@pytest.mark.parametrize("staged_license", [False, True])
+def test_publish_adapter_preserves_provenance_without_shipping_the_optimizer(tmp_path, monkeypatch, staged_license):
     from tools import hf_push
 
     checkpoint = tmp_path / "step-0025"
@@ -55,8 +56,10 @@ def test_publish_adapter_preserves_provenance_without_shipping_the_optimizer(tmp
     (checkpoint / "optimizer.pt").write_bytes(b"optimizer")
     (checkpoint / "run.json").write_text(json.dumps({"step": 25, "config": {}, "training_sources": {"real_done": [0]}}))
     (tmp_path / "LICENSE.md").write_text("license")
+    monkeypatch.setattr(modal_lora, "WEIGHTS_ROOT", tmp_path if staged_license else tmp_path / "not-staged")
 
     def license_file(repo, name, revision):
+        assert not staged_license
         assert repo == "black-forest-labs/flux-3-action-droid"
         assert len(revision) == 40
         return tmp_path / name
@@ -65,6 +68,7 @@ def test_publish_adapter_preserves_provenance_without_shipping_the_optimizer(tmp
         assert (kind, repo, board) == ("model", "adapter-test", False)
         assert hf_push.check_model_folder(folder).errors == []
         assert not (folder / "optimizer.pt").exists()
+        assert (folder / "LICENSE.md").read_text() == "license"
         notice = (folder / "NOTICE").read_text()
         assert "Copyright Black Forest Labs Inc." in notice
         assert "JobSeekers modified the FLUX Model" in notice
