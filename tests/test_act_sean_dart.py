@@ -52,3 +52,20 @@ def test_dart_recovers_complete_success_without_rerunning_seed(tmp_path):
     assert recovered == [{**row, "file": name}]
     assert pending == [broken]
     assert (out / name).read_bytes() == (prior / name).read_bytes()
+
+
+def test_dart_restart_reuses_committed_seed_in_current_shard(tmp_path):
+    pytest.importorskip("mujoco")
+    from tools.train.act_sean.dart import recover
+
+    shard = tmp_path / "shard-000"
+    (shard / "episodes").mkdir(parents=True)
+    done, missing = Episode(TASKS[0], 5000, "public"), Episode(TASKS[0], 5001, "eval")
+    name = f"episodes/{done.task}__{done.profile}__{done.seed}.npz"
+    row = {**vars(done), "success": True, "protective_stop": False}
+    np.savez(shard / name, meta=np.frombuffer(json.dumps(row).encode(), dtype=np.uint8))
+
+    recovered, pending = recover([done, missing], shard, [])
+
+    assert recovered == [{**row, "file": name}]
+    assert pending == [missing]

@@ -175,7 +175,7 @@ def recover(episodes: list[Episode], directory: Path, previous: list[Path]) -> t
     recovered, pending = [], []
     for ep in episodes:
         name = f"episodes/{ep.task}__{ep.profile}__{ep.seed}.npz"
-        for shard in previous:
+        for shard in (directory, *previous):
             source = shard / name
             if not source.is_file():
                 continue
@@ -190,7 +190,8 @@ def recover(episodes: list[Episode], directory: Path, previous: list[Path]) -> t
             if ((row["task"], row["seed"], row["profile"]) != (ep.task, ep.seed, ep.profile)
                     or not row["success"] or row["protective_stop"]):
                 continue
-            shutil.copy2(source, directory / name)
+            if shard != directory:
+                shutil.copy2(source, directory / name)
             recovered.append({**row, "file": name})
             break
         else:
