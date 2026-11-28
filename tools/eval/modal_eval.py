@@ -44,6 +44,9 @@ REMOTE_PACK = "/opt/pack"  # rc_runner + rc_checks inside the container (run_eva
 REMOTE_ENGINE = "/opt/engine"  # modal_engine.ENGINE_DIR: the engine processes run from here
 POLICY_BASE_PORT = 8080
 WARMUP_ACTS = 3
+ENGINE_READY_S = 90.0  # engines are ready in seconds, but ~1 start in 4 hangs in warm-up: restart it in place
+ENGINE_RESTARTS = 2
+SHARD_RETRIES = 2  # infra errors only: a shard that raises (engine never ready, container lost) runs again
 MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS", "10"))
 # GPU fallbacks in order: L4s alone queued 10-13 min, and any NVIDIA GPU renders through EGL. RC_ENGINE_GPU=none: CPU.
 GPUS: list[str] | None = None if GPU is None else [
@@ -113,7 +116,8 @@ def _run_lane(engine_url: str, policy_url: str, jobs: list[Job], settings: dict[
 
 
 @app.function(image=eval_image, gpu=GPUS, cpu=8.0, memory=32768, timeout=3 * 3600, max_containers=MAX_CONTAINERS,
-              secrets=[modal.Secret.from_name("huggingface")], include_source=False)
+              secrets=[modal.Secret.from_name("huggingface")], include_source=False,
+              retries=modal.Retries(max_retries=SHARD_RETRIES, initial_delay=1.0))
 def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, settings: dict[str, Any]) -> dict[str, Any]:
     from tools.eval.packs import build_task_packs
     from tools.eval.run_eval import PolicyServer
@@ -123,13 +127,17 @@ def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, setting
     weights, sha = pull(weights_repo, revision or None, out_dir="/tmp/weights")
     packs = build_task_packs("/tmp/rc-packs")
     work = lanes([tuple(job) for job in jobs], settings["pairs"])
-    with EngineProcesses(len(work), extra_args=("--task-packs", str(packs))) as engines, ExitStack() as stack:
-        servers = [stack.enter_context(PolicyServer(weights, port=POLICY_BASE_PORT + i)) for i in range(len(work))]
+    with EngineProcesses(len(work), extra_args=("--task-packs", str(packs)), log_dir=Path("/tmp"),
+                         health_timeout_s=ENGINE_READY_S, restarts=ENGINE_RESTARTS) as engines, ExitStack() as stack:
+        servers = [stack.enter_context(PolicyServer(weights, port=POLICY_BASE_PORT + i,
+                                                    log_path=Path(f"/tmp/policy-{i}.log"))) for i in range(len(work))]
         with ThreadPoolExecutor(max_workers=len(work)) as pool:
             results = list(pool.map(lambda i: _run_lane(engines.urls[i], servers[i].url, work[i], settings),
                                     range(len(work))))
         gl = engines.gl
     return {"rows": [row for rows, _ in results for row in rows], "errors": [e for _, errs in results for e in errs],
+            "policy_logs": {", ".join(f"{t}/{s}" for t, s in work[i]): server.log_tail()
+                            for i, server in enumerate(servers)},
             "weights_sha": sha, "renderer": gl_renderer(gl), "seconds": round(time.perf_counter() - started, 1)}
 
 
@@ -167,6 +175,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
 
     rows: list[dict[str, Any]] = []
     errors: list[str] = []
+    policy_logs: dict[str, str] = {}
     shas: set[str] = set()
     gpus: set[str] = set()
     started = time.perf_counter()
@@ -177,6 +186,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
             continue
         rows += out["rows"]
         errors += out["errors"]
+        policy_logs.update(out["policy_logs"])
         shas.add(out["weights_sha"])
         gpus.add(_gpu_name(out["renderer"]))
         print(f"[modal_eval] shard done: {len(out['rows'])} episodes in {out['seconds']} s "
@@ -194,6 +204,9 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     save_run(rows, config, meta, label, record=record, note=note_text,
              source=f"eval (modal {'+'.join(sorted(gpus))})",
              extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
-                    "weights_sha": sorted(shas)})
+                    "weights_sha": sorted(shas), "policy_logs": policy_logs})
+    noisy = [lane for lane, text in policy_logs.items() if "Traceback" in text or "error" in text.lower()]
+    if noisy:
+        print(f"\npolicy logged errors in {len(noisy)} lane(s) (episodes.json 'policy_logs'): {noisy[:3]}", flush=True)
     if errors:
         print(f"\n{len(errors)} infra errors ({missing} episodes missing):\n" + "\n".join(errors), flush=True)
