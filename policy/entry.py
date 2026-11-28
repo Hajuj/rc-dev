@@ -77,6 +77,19 @@ def _fixture_estimates_disagree(primary: FixtureEstimate, classical: FixtureEsti
 
 
 @dataclass
+class _FixtureFrame:
+    step: int
+    wrist: Any
+    camera: Any
+    side_images: tuple[Any, Any] | None = None
+    learned: FixtureEstimate | None = None
+    classical: FixtureEstimate | None = None
+    learned_done: bool = False
+    classical_done: bool = False
+    parts: tuple[PartEstimate, ...] | None = None
+
+
+@dataclass
 class EpisodeContext:
     """Scene, task and pre-grasp survey state for one episode."""
 
@@ -93,6 +106,7 @@ class EpisodeContext:
     next_fixture_step: int = 0
     act_s: float = 0.0
     stage_s: dict[str, float] = field(default_factory=dict)
+    fixture_frame: _FixtureFrame | None = None
 
 
 def decode_jpeg(payload: Any) -> Any:
@@ -270,6 +284,7 @@ class TeamPolicy(Policy):
         if cached is not None:
             return cached
         if ACT_BUDGET_S - ep.act_s <= ACT_BUDGET_RESERVE_S:
+            ep.fixture_frame = None
             chunk = {"type": "action_chunk", "actions": [hold(state.gripper)] * MAX_CHUNK}
             return state.commit(ep.episode_id, step, chunk)
         try:
@@ -286,6 +301,7 @@ class TeamPolicy(Policy):
         except _ActBudgetExceeded:
             actions = []
         except Exception as exc:  # noqa: BLE001 - cache the fail-safe reply as well
+            ep.fixture_frame = None
             _log(f"act failed, holding: {exc!r}")
             actions = []
         if not actions:
@@ -312,9 +328,10 @@ class TeamPolicy(Policy):
         if ep.look_actions or step < ep.look_ready_step:
             return
         if ep.scene is None:
-            if step < ep.next_fixture_step:
-                return
-            ep.next_fixture_step = step + FIXTURE_RETRY_STEPS
+            if ep.fixture_frame is None:
+                if step < ep.next_fixture_step:
+                    return
+                ep.next_fixture_step = step + FIXTURE_RETRY_STEPS
             self._perceive(ep, obs)
             if ep.scene is None:
                 return
@@ -346,44 +363,54 @@ class TeamPolicy(Policy):
         from policy.perception.fixture import estimate_fixture
         from policy.perception.parts import detect_parts
 
-        step = obs["step"]
-        self._check_act_deadline()
-        wrist, camera = self._wrist(obs)
-        if wrist is None:
-            return
-        learned, classical, parts = None, None, ()
-        if self.fixture_estimator is not None:
-            try:
-                with self._act_stage(ep, "learned_fixture", optional=True):
-                    learned = self.fixture_estimator.estimate(wrist, camera)
-            except _ActBudgetExceeded:
-                pass
-            except Exception as exc:  # noqa: BLE001
-                _log(f"learned fixture estimate failed: {exc!r}")
-        with self._act_stage(ep, "fixture"):
-            try:
-                classical = estimate_fixture(wrist, camera)
-            except Exception as exc:  # noqa: BLE001
-                _log(f"fixture estimate failed: {exc!r}")
+        frame = ep.fixture_frame
+        if frame is None:
+            self._check_act_deadline()
+            wrist, camera = self._wrist(obs)
+            if wrist is None:
+                return
+            side_images = None if ep.coarse_parts else (_view(obs, "images", "left"), _view(obs, "images", "right"))
+            frame = ep.fixture_frame = _FixtureFrame(obs["step"], wrist, camera, side_images=side_images)
+        if not frame.learned_done:
+            if self.fixture_estimator is not None:
+                try:
+                    with self._act_stage(ep, "learned_fixture", optional=True):
+                        frame.learned = self.fixture_estimator.estimate(frame.wrist, frame.camera)
+                except _ActBudgetExceeded:
+                    pass
+                except Exception as exc:  # noqa: BLE001
+                    _log(f"learned fixture estimate failed: {exc!r}")
+            frame.learned_done = True
+        if not frame.classical_done:
+            with self._act_stage(ep, "fixture"):
+                try:
+                    frame.classical = estimate_fixture(frame.wrist, frame.camera)
+                except Exception as exc:  # noqa: BLE001
+                    _log(f"fixture estimate failed: {exc!r}")
+            frame.classical_done = True
+        learned, classical = frame.learned, frame.classical
         fixture = learned if learned is not None else classical
-        with self._act_stage(ep, "parts"):
-            try:
-                side = {}
-                if not ep.coarse_parts:
-                    side = {"left_bgr": decode_jpeg(_view(obs, "images", "left")),
-                            "right_bgr": decode_jpeg(_view(obs, "images", "right")), "fixture": fixture}
-                parts = tuple(detect_parts(wrist, camera, step, **side))
-            except Exception as exc:  # noqa: BLE001
-                _log(f"part detection failed: {exc!r}")
+        if frame.parts is None:
+            with self._act_stage(ep, "parts"):
+                try:
+                    side = {}
+                    if frame.side_images is not None:
+                        left, right = frame.side_images
+                        side = {"left_bgr": decode_jpeg(left), "right_bgr": decode_jpeg(right), "fixture": fixture}
+                    frame.parts = tuple(detect_parts(frame.wrist, frame.camera, frame.step, **side))
+                except Exception as exc:  # noqa: BLE001
+                    _log(f"part detection failed: {exc!r}")
+                    frame.parts = ()
         if not ep.coarse_parts:
-            ep.coarse_parts = parts
+            ep.coarse_parts = frame.parts
         if fixture is None or (
             learned is not None and classical is not None and _fixture_estimates_disagree(learned, classical)
         ):
             with self._act_stage(ep, "recover"):
-                self._recover_fixture(ep, wrist, camera)
-            return
-        ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=step)
+                self._recover_fixture(ep, frame.wrist, frame.camera)
+        else:
+            ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=frame.step)
+        ep.fixture_frame = None
 
     def _recover_fixture(self, ep: EpisodeContext, wrist: Any, camera: Any) -> None:
         import numpy as np
