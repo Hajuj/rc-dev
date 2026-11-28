@@ -219,9 +219,15 @@ def load_auth(env: dict[str, str] | os._Environ[str] | None = None) -> AuthConfi
             "Export them in your shell or Devin secrets; never commit them to the repo.",
             exit_code=2,
         )
-    if not (base_url.startswith("http://") or base_url.startswith("https://")):
+    parsed = urllib.parse.urlsplit(base_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ConfigError(
-            "EE_BASE_URL must start with http:// or https://",
+            "EE_BASE_URL must be a valid https:// URL (http:// allowed only for localhost/127.0.0.1).",
+            exit_code=2,
+        )
+    if parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ConfigError(
+            "EE_BASE_URL must use https:// for non-local hosts to protect EE_SESSION_COOKIE in transit.",
             exit_code=2,
         )
     return AuthConfig(base_url=base_url, session_cookie=cookie)

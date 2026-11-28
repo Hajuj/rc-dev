@@ -515,6 +515,15 @@ def test_missing_env_vars_fails_clearly() -> None:
         mod.load_auth(env={"EE_BASE_URL": "https://example.com"})
     assert "EE_SESSION_COOKIE" in str(exc_info2.value)
 
+    # Plain HTTP is rejected for remote hosts to protect session cookies in transit.
+    with pytest.raises(mod.ConfigError) as exc_info3:
+        mod.load_auth(env={"EE_BASE_URL": "http://www.aiengine.exchange", "EE_SESSION_COOKIE": TEST_COOKIE})
+    assert "https://" in str(exc_info3.value)
+
+    # Loopback HTTP remains allowed for local mock servers.
+    auth_local = mod.load_auth(env={"EE_BASE_URL": "http://127.0.0.1:8080", "EE_SESSION_COOKIE": TEST_COOKIE})
+    assert auth_local.base_url == "http://127.0.0.1:8080"
+
 
 def test_secret_masked_even_when_echoed_in_http_error(mock_ee: MockEngineExchange) -> None:
     mock_ee.post_responses = [(401, {"error": f"bad cookie: {TEST_COOKIE}"})]
