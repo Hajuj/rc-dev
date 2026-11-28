@@ -1170,7 +1170,7 @@ if modal is not None:
         from datetime import datetime
 
         from tools.train.flux.contact_continuation import (
-            JOB_RESERVES, PHASE_CAP_USD, ROLLOUT_RESERVE_USD, phase_exposure, record_detached_reserve,
+            PHASE_CAP_USD, ROLLOUT_RESERVE_USD, contact_reservations, phase_exposure, record_detached_reserve,
         )
         from tools.train.flux.continue_lora import active_task_budget, modal_json
 
@@ -1181,8 +1181,7 @@ if modal is not None:
         if started.utcoffset() is None:
             raise ValueError("phase start must include a timezone")
         folder = Path(logs)
-        reserves = {path.stem: JOB_RESERVES[path.stem.split("-")[2]]
-                    for path in folder.glob("b28-contact-*.log") if path.stem.split("-")[2] in JOB_RESERVES}
+        reserves = contact_reservations(folder)
         posted, committed = phase_exposure(billing_start, baseline, folder, reserves, phase_start=started,
                                             launching_app=app.app_id)
         if active_task_budget(modal_json("app", "list", "--json", "--limit", "0")) + 2 > 30:

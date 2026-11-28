@@ -9,12 +9,17 @@ import os
 import re
 import statistics
 import subprocess
-import sys
 import tarfile
+from datetime import date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from tools.run_meta import REPO_ROOT
+from tools.train.flux.contact_continuation import (
+    PHASE_CAP_USD, ROLLOUT_RESERVE_USD, contact_reservations, phase_exposure, rollout_fits,
+)
+from tools.train.flux.continue_lora import WORKSPACE, modal_json, run_job
 
 SCENE_COMMIT = "da204bf1d2d92379412c77c06f4f85809536a8e7"
 SCENE_WEIGHTS = "c5bf1347983bb2f64cca7b5d9370902bb5440f25"
@@ -71,6 +76,14 @@ def stage_scene(destination):
         packaged.extractall(destination, filter="data")
 
 
+def check_rollout_budget(logs, billing_start, phase_start, baseline, budget):
+    posted, committed = phase_exposure(str(billing_start), baseline, logs, contact_reservations(logs),
+                                       phase_start=phase_start)
+    if not rollout_fits(posted, committed, budget):
+        raise RuntimeError(f"phase cap refuses waypoint rollout: posted=${posted:.2f}, "
+                           f"commitments=${committed:.2f}, rollout=${ROLLOUT_RESERVE_USD:.2f}, cap=${budget:.2f}")
+
+
 def main():
     from huggingface_hub import snapshot_download
 
@@ -78,11 +91,22 @@ def main():
     parser.add_argument("revision", help="full Hugging Face SHA in JobSeekers/flux-droid-ur12e-lora")
     parser.add_argument("--output", type=Path, help="new output directory for the JSON, trajectories and gate")
     parser.add_argument("--stage-only", action="store_true", help="validate pinned inputs without using Modal")
+    parser.add_argument("--logs", type=Path, help="shared B28 continuation log directory")
+    parser.add_argument("--billing-start", type=date.fromisoformat)
+    parser.add_argument("--phase-start", type=datetime.fromisoformat)
+    parser.add_argument("--baseline", type=float, help="posted B28 USD before the phase")
+    parser.add_argument("--budget", type=float, default=PHASE_CAP_USD)
     args = parser.parse_args()
     if not re.fullmatch("[0-9a-f]{40}", args.revision):
         parser.error("revision must be a full immutable Hugging Face SHA")
     if not args.stage_only and (args.output is None or args.output.exists() or not args.output.parent.is_dir()):
         parser.error("--output must be a new directory under an existing parent")
+    if not args.stage_only and (args.logs is None or not args.logs.is_dir() or args.billing_start is None
+                               or args.phase_start is None or args.phase_start.utcoffset() is None
+                               or args.baseline is None or not 0 <= args.baseline < float("inf")
+                               or not 0 < args.budget <= PHASE_CAP_USD):
+        parser.error("paid trials require the shared --logs, --billing-start, timezone-aware --phase-start, "
+                     "--baseline and a budget within the phase cap")
 
     adapter = Path(snapshot_download(ADAPTER_REPO, revision=args.revision,
                                      allow_patterns=["run.json", "adapter_and_head.safetensors"]))
@@ -104,24 +128,21 @@ def main():
         print(json.dumps(pins), flush=True)
         if args.stage_only:
             return
-        from tools.train.flux.continue_lora import active_task_budget, modal_json, require_workspace
-
-        require_workspace()
+        check_rollout_budget(args.logs, args.billing_start, args.phase_start, args.baseline, args.budget)
         apps = modal_json("app", "list", "--limit", "0", "--json")
-        if active_task_budget(apps) + 1 > 30 or any(
-                a["description"] == "rc-b28-flux-rollout" and a["state"] != "stopped" for a in apps):
-            raise RuntimeError("no GPU headroom for a new single-GPU B28 rollout")
+        if any(a["description"] == "rc-b28-flux-rollout" and a["state"] != "stopped" for a in apps):
+            raise RuntimeError("a B28 rollout is already active")
         output = args.output.resolve()
         output.mkdir()
-        env = {**os.environ, "RC_MODAL_WORKSPACE": "matteo-marelli122", "RC_PERSON": os.environ.get("RC_PERSON", "Devin"),
+        env = {**os.environ, "RC_MODAL_WORKSPACE": WORKSPACE, "RC_PERSON": os.environ.get("RC_PERSON", "Devin"),
                "RC_FLUX_ROLLOUT_POLICY_DIR": str(Path(directory) / "policy"), "RC_FLUX_SCENE_WEIGHTS_DIR": scene_weights,
                "RC_FLUX_ADAPTER_DIR": str(adapter),
                "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO_ROOT / "rc_sdk"), os.environ.get("PYTHONPATH")]))}
-        subprocess.run([sys.executable, "-m", "modal", "run", "-m", "tools.train.flux.modal_rollout::main",
-                        "--waypoint-trial", "--step", str(step), "--seeds", ",".join(map(str, SEEDS)),
-                        "--denoising-steps", "2", "--adapter-revision", args.revision,
-                        "--artifact", str(output / "trajectories.json.gz"), "--results-file", str(output / "results.json")],
-                       cwd=REPO_ROOT, env=env, check=True)
+        run_job(f"b28-contact-rollout-manual-{uuid4().hex}", "main", 1, ROLLOUT_RESERVE_USD, args.logs,
+                "--waypoint-trial", "--step", str(step), "--seeds", ",".join(map(str, SEEDS)),
+                "--denoising-steps", "2", "--adapter-revision", args.revision,
+                "--artifact", str(output / "trajectories.json.gz"), "--results-file", str(output / "results.json"),
+                module="tools.train.flux.modal_rollout", env=env)
     from tools.train.flux.modal_rollout import WAYPOINT_TASKS
 
     result = json.loads((output / "results.json").read_text())

@@ -457,7 +457,9 @@ environment authenticated to `matteo-marelli122`, pass any published FLUX adapte
 revision (the example is step 4900) and a new output directory:
 
 ```sh
-python -m tools.train.flux.waypoint_eval 103abe0bd60d740c0f760bfcb3df09ddca4a8d08 --output runs/b28-waypoint-4900
+python -m tools.train.flux.waypoint_eval 103abe0bd60d740c0f760bfcb3df09ddca4a8d08 \
+  --output runs/b28-waypoint-4900 --logs ~/.local/rc-b28-continuation/contact-watcher \
+  --billing-start 2026-11-28 --phase-start 2026-11-28T19:59:00+00:00 --baseline 36.88918 --budget 150
 ```
 
 The command stages `arch/scene-cand@da204bf` and reader weights from
@@ -469,8 +471,10 @@ replies. The output includes raw per-repetition metrics and trajectories and a
 `gate.json` with paired point differences and seed-blocked 95% confidence interval.
 A public-simulation pass requires zero hybrid protective stops, zero hybrid reps
 at or above 150 N, and a positive lower confidence bound versus scripted-only.
-It is not a judged or real-arm readiness decision. Replace `--output ...` with
-`--stage-only` to check the exact inputs without launching Modal.
+It is not a judged or real-arm readiness decision. Use the corresponding accounting
+arguments and shared log directory for another phase. The trial reserves $3 against
+posted spend and outstanding commitments before launching. For an input-only
+smoke test, pass just the revision and `--stage-only`.
 
 **After separate export approval.** BFL Sam cleared a public ungated Reality Check
 judging re-upload at 15:23 via Ricktho. Build an offline-loadable snapshot by merging the

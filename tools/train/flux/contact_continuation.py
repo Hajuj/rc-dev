@@ -42,6 +42,15 @@ def record_detached_reserve(logs: Path, app_id: str, dollars: float) -> None:
         json.dump(dollars, out)
 
 
+def contact_reservations(logs: Path) -> dict[str, float]:
+    return {log.stem: JOB_RESERVES[log.stem.split("-")[2]] for log in logs.glob("b28-contact-*.log")
+            if log.stem.split("-")[2] in JOB_RESERVES}
+
+
+def rollout_fits(posted: float, committed: float, budget: float) -> bool:
+    return posted + committed + ROLLOUT_RESERVE_USD <= budget
+
+
 def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(),
                    phase_start=None, stopped_unlisted=None, launching_app=None):
     require_workspace()
@@ -131,11 +140,7 @@ def run(args) -> None:
     waypoint_step = getattr(args, "waypoint_step", None)
     run_flags = ("--run-id", args.run_id)
     args.logs.mkdir(parents=True, exist_ok=True)
-    reservations = {
-        log.stem: JOB_RESERVES[log.stem.split("-")[2]]
-        for log in args.logs.glob("b28-contact-*.log")
-        if log.stem.split("-")[2] in JOB_RESERVES
-    }
+    reservations = contact_reservations(args.logs)
     stopped_unlisted = dict.fromkeys(getattr(args, "stopped_unlisted_app", ()))
     if (initial_app := APP_URL.search(initial_log)) is not None:
         stopped_unlisted.setdefault(initial_app[1], None)
@@ -227,7 +232,7 @@ def run(args) -> None:
             published_already = False
             if rollout:
                 posted, unpaid = exposure()
-                if posted + unpaid + ROLLOUT_RESERVE_USD > args.budget:
+                if not rollout_fits(posted, unpaid, args.budget):
                     print(f"Budget cannot cover paired rollout at {step}", flush=True)
                 else:
                     unpaid += ROLLOUT_RESERVE_USD

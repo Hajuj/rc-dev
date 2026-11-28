@@ -330,6 +330,23 @@ def test_waypoint_summary_pairs_seeds_and_rejects_unsafe_hybrid():
         summarize({"scripted": scripted, "hybrid": hybrid[:-1]}, tasks)
 
 
+def test_manual_waypoint_phase_cap_counts_detached_and_rollout_reserves(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from tools.train.flux import contact_continuation as contact, waypoint_eval
+
+    started = datetime.fromisoformat("2026-11-28T19:59:00+00:00")
+    app = {"app_id": "ap-detached", "description": "rc-b28-flux-lora", "state": "ephemeral (detached)"}
+    billing = [dict(description=app["description"], object_id="ap-settled", cost="50")]
+    monkeypatch.setattr(contact, "require_workspace", lambda: None)
+    monkeypatch.setattr(contact, "modal_json", lambda entry, *args: [app] if entry == "app" else billing)
+    contact.record_detached_reserve(tmp_path, "ap-detached", 97.)
+    waypoint_eval.check_rollout_budget(tmp_path, started.date(), started, 0., 150.)
+    (tmp_path / "b28-contact-rollout-other.log").touch()
+    with pytest.raises(RuntimeError, match="commitments=\\$100.00, rollout=\\$3.00"):
+        waypoint_eval.check_rollout_budget(tmp_path, started.date(), started, 0., 150.)
+
+
 def test_warm_start_checks_gate_provenance_without_optimizer_access(tmp_path):
     manifest = {"real_done": [0], "b23_pack_revision": PACK, "b23_revision": "d" * 40, "b23_episodes": 6}
     assert validate_run(manifest, "next", 403, "mohamad-go", warm_run="gate", warm_step=400)
