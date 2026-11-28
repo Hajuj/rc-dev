@@ -123,8 +123,8 @@ def train(data: Path, out: Path, epochs: int, batch: int, lr: float, workers: in
           device_name: str | None) -> dict:
     device = torch.device(device_name or ("cuda" if torch.cuda.is_available() else
                                           "mps" if torch.backends.mps.is_available() else "cpu"))
-    train_set = GoalShards(sorted(data.glob("train-*")), limit)
-    tests = {p.name: GoalShards([p]) for p in sorted(data.glob("test-*"))}
+    train_set = GoalShards(sorted(p for p in data.glob("train-*") if p.is_dir()), limit)
+    tests = {p.name: GoalShards([p]) for p in sorted(data.glob("test-*")) if p.is_dir()}
     print(f"[goal_reader] device {device}; train {len(train_set)}; tests { {k: len(v) for k, v in tests.items()} }", flush=True)
     loader = DataLoader(train_set, batch_size=batch, shuffle=True, num_workers=workers, drop_last=True,
                         persistent_workers=workers > 0, pin_memory=device.type == "cuda")
