@@ -38,3 +38,10 @@
 |---|---|---|---|---|---|---|---|---|---|---|
 | Sat 22:01 | arena/sean-act-v2@dfadc35 (on 6d8dd84) | JobSeekers/rc-act-sean-v2@92ebdf17136c66a7297bec832e90a762f0b3855b | ARENA v2, 31 tasks, pack a4979fcf, public + eval | 0–2 | 4/186 (4 public, 0 eval) | 1.000 (4 completions) | 153 | 42.2 ms | Not measured | **NO PROMOTE:** 1.325 ranked vs 7.961 banked; 136 protective stops, 175 reps ≥150 N (peak 1,511.8 N), 0 clamped reps. Max /act 14.254 s/rep. Both banked safety counts were zero. No phase label in peak telemetry: 112/175 peaks had closed jaw and closed target (<0.2), 21 open/open (≥0.8), 21 open→close command, 7 closed→open command, 14 mixed. This is a gripper-state breakdown, not phase attribution. |
 | Sat 23:13 | arena/sean-act-v2@dfadc35 (on 6d8dd84) | JobSeekers/rc-act-sean-v2@a620dbcf64137f61c7ba8044483e256446dd819b | v13-learned pre-check, pack a4979fcf, public `bolt_to_tray` and `bolt_and_nut_to_fixture` | 0–2 | 1/6 | 1.000 | 325 | 46.6 ms | Not measured | **No full gate:** 1 TCP-speed protective stop, 5 reps ≥150 N (peak 829.6 N), 0 clamped reps; max /act 3.4 s/rep. |
+
+### B41 — scene-v3-bolt-9 versus official #186 (-7)
+
+| When (London) | Code / weights | Suite | Completed | Mean Q | Median completed steps | Result |
+|---|---|---|---|---|---|---|
+| Sat 23:57 | `f37b174` / `JobSeekers/rc-policy-weights@c5bf134` | Arena v2 learned, pack a4979fcf, 2 public + 29 proxy tasks, both profiles, seeds 0–2 | 173/186 | 0.809 | 310 | **Gate PASS, no promotion:** ranked 88.80 vs 89.42, +0/−2 paired completions, paired Δ −0.82 (95% CI −1.91 to −0.08). Zero stops, clamps, ≥150 N reps (89.19 N max), or abnormal endings. Worst-episode /act p95 379.2 ms; max 10.427 s/rep. Judged max load 11.07 s across six starts, peak 4.247 GiB, /act p95 3.21 ms. |
+| Sat 23:49 | Same pin | Two public tasks, public profile, v13-learned, pack a4979fcf, seeds 0–9 | 18/20 | 0.84 | 198 | 83.27 vs −7 at 83.30; tray 10/10 (101.79), assembly 8/10 (64.74). Zero stops, clamps, or ≥150 N reps (83.76 N max); one policy timeout (assembly seed 8); worst-episode /act p95 75.7 ms, max 9.1 s/rep. |
