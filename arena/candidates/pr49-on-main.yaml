@@ -1,0 +1,8 @@
+name: pr49-on-main
+owner: Ricktho
+branch: arena/pr49-on-main
+sha: a195e74bc098cadbc1ee7a86c875543490afcec0
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: main 6d8dd84 (cand-1900-force) + #49 classifier mask tie-break (#44 already in main) [ricktho/classify-mask-tiebreak merged on main]
