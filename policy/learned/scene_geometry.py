@@ -7,7 +7,7 @@ numpy only.
 from __future__ import annotations
 
 import math
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -139,6 +139,11 @@ def rest_height(kit_id: str, state: str, tilt: float = 0.0) -> float:
     return 0.25 * (kit.across_flats + kit.shank_diameter) * MM
 
 
+def lying_bolt_rise(kit: Any) -> float:
+    """Angle (rad) by which a lying bolt's head direction points above the horizontal (4.5-4.9° for the kit)."""
+    return math.asin(min(1.0, 0.5 * (kit.across_flats - kit.shank_diameter) / kit.length))
+
+
 def yaw_quaternion(yaw: float) -> tuple[float, float, float, float]:
     return (math.cos(0.5 * yaw), 0.0, 0.0, math.sin(0.5 * yaw))
 
@@ -159,7 +164,12 @@ def part_orientation(kit_id: str, state: str, yaw: float, tilt: float = 0.0) -> 
             return _matrix_quat(np.column_stack([x, y, np.cross(x, y)]))
         if state == StartState.HEAD_UP.value:
             return _matrix_quat(np.array([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]))   # +x up
-        return yaw_quaternion(yaw)
+        # Lying: the head rests on a hex flat and the shank end on the table, so the head end is the higher one.
+        # The few degrees matter: the bolt-into-hole plan is built on the held bolt's axis.
+        rise = lying_bolt_rise(kit)
+        x = np.array([c * math.cos(rise), s * math.cos(rise), math.sin(rise)])
+        y = np.array([-s, c, 0.0])
+        return _matrix_quat(np.column_stack([x, y, np.cross(x, y)]))
     if state == StartState.FLAT.value:
         return yaw_quaternion(yaw)
     # On edge: body +z horizontal along `yaw`, body +x up.

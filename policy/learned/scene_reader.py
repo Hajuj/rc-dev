@@ -38,6 +38,7 @@ FIXTURE_GOOD_RMS_M = 0.002     # a fit this tight on six or more keypoints has c
 MERGE_RADIUS_M = 0.03          # two detections of one kind closer than this are the same part
 BLOCK_MARGIN_M = 0.004         # detections inside the block's footprint (shrunk by this) are dropped
 BLOCK_X_MM, BLOCK_Y_MM = (-26.0, 125.0), (-115.0, 115.0)
+FOOTPRINT_HALF_MM = (125.0, 115.0)   # fixture_v3.json footprint 250 x 230, centred on the fixture origin
 MAX_TILT_RAD = math.radians(50.0)
 RECTIFIED = "rectified"        # config.json "direction_frame" of weights trained on rectified headings
 TILT_HEAD = "heads.tilt."      # weights trained before the tilt head existed load without it (bolts read upright)
@@ -240,6 +241,12 @@ def fixture_local(fixture: FixtureEstimate, xy: Sequence[float]) -> tuple[float,
     return (c * dx + s * dy) / MM, (-s * dx + c * dy) / MM
 
 
+def fixture_distance(fixture: FixtureEstimate, xy: Sequence[float]) -> float:
+    """Distance (m) from a base-frame xy to the fixture's footprint (tray and block); 0 inside it."""
+    lx, ly = fixture_local(fixture, xy)
+    return math.hypot(max(abs(lx) - FOOTPRINT_HALF_MM[0], 0.0), max(abs(ly) - FOOTPRINT_HALF_MM[1], 0.0)) * MM
+
+
 def better_fixture(a: FixtureEstimate | None, b: FixtureEstimate | None) -> FixtureEstimate | None:
     if a is None or b is None:
         return a or b
@@ -274,17 +281,22 @@ def scene_estimate(fixture: FixtureEstimate, detections: Sequence[PartDetection]
 
 
 def refreshed(scene: SceneEstimate, track_id: str, detections: Sequence[PartDetection],
-              radius_m: float) -> SceneEstimate | None:
+              radius_m: float, near_xy: Sequence[float] | None = None) -> SceneEstimate | None:
     """`scene` with `track_id` moved to where a new look shows it: the nearest detection of the same kind within
-    `radius_m` of its last position (same kit id preferred). None when the look does not show it."""
+    `radius_m` of `near_xy` (default: its last position), same kit id preferred, that is not another known part
+    still where the scene has it. None when the look does not show it."""
     part = scene.part(track_id)
     if part is None or part.kit is None:
         return None
+    centre = part.position[:2] if near_xy is None else near_xy
+    others = [p.position[:2] for p in scene.parts if p.track_id != track_id and p.kit is not None
+              and p.kit.kind == part.kit.kind]
     candidates = [d for d in detections if d.kind == part.kit.kind and
-                  math.dist(d.position[:2], part.position[:2]) < radius_m]
+                  math.dist(d.position[:2], centre) < radius_m and
+                  not any(math.dist(d.position[:2], xy) < MERGE_RADIUS_M for xy in others)]
     if not candidates:
         return None
-    best = min(candidates, key=lambda d: (d.kit_id != part.part_id, math.dist(d.position[:2], part.position[:2])))
+    best = min(candidates, key=lambda d: (d.kit_id != part.part_id, math.dist(d.position[:2], centre)))
     # Keep the kit id of the first identification: a part does not change size, a second look can misjudge it.
     update = part_estimate(track_id, replace(best, kit_id=part.part_id, position=(
         best.position[0], best.position[1], TABLE_Z_M + rest_height(part.part_id, best.state, best.tilt))),

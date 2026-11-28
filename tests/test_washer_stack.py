@@ -30,7 +30,9 @@ def test_washer_approach_clears_tip_and_targets_bearing_face(bolt_id: str) -> No
 
 
 def test_bolt_stack_holds_when_pose_has_not_refreshed_after_lift() -> None:
-    controller = Controller()
+    from dataclasses import replace
+
+    controller = Controller(params=replace(DEFAULT_PARAMS, bolt_through_washer_by_insert=0))   # the stack skill
     controller.state.phase = Phase.REORIENT
     controller.state.stack_lift_scene_step = 10
     bolt = PartEstimate("bolt", "bolt_m30x100", (0.6, -0.1, 0.0), (1.0, 0.0, 0.0, 0.0))
@@ -40,3 +42,15 @@ def test_bolt_stack_holds_when_pose_has_not_refreshed_after_lift() -> None:
     actions = controller.plan(scene, spec, HOME_Q, 0.0)
     assert controller.done
     assert all(action["gripper"] == 0.0 and not any(action["values"]) for action in actions)
+
+
+def test_bolt_through_washer_uses_the_insert_skill_by_default() -> None:
+    """A bolt through a washer over a bore is planned as a bolt into that hole (no observed held pose needed)."""
+    controller = Controller()
+    bolt = PartEstimate("bolt", "bolt_m24x70", (0.62, -0.30, -0.1715), (0.968, 0.0, -0.041, 0.247))
+    washer = PartEstimate("ring", "washer_m33", (0.7, -0.35, -0.1845), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.559, 0.019, -0.187), yaw=-1.338), (bolt, washer))
+    spec = TaskSpec((Placement("bolt", "bore_m24", on="ring"),))
+    actions = controller.plan(scene, spec, HOME_Q, 1.0)
+    assert controller.state.bolt_hole and controller.state.phase == Phase.DESCEND and not controller.state.notes
+    assert any(any(action["values"]) for action in actions)
