@@ -177,3 +177,67 @@ def test_washer_over_bore_gets_a_block_look(policy: ScenePolicy, monkeypatch: py
     ep.spec = TaskSpec((Placement("part0", "tray"),))                           # a tray placement is never verified
     controller.state.bore_retries += 1
     assert not policy._needs_verify(ep)                                         # noqa: SLF001
+
+
+def test_ordered_drop_recovery_checks_block_before_abandoning_washer(policy, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from policy.common.types import PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller.state_machine import Controller, Phase
+    from policy.learned.scene_policy import DROP_BLOCK_LOOK, DROP_LOOK, Episode
+
+    controller = Controller(policy.kin, visual_recovery=True)
+    controller.state.drop_xy = (0.66, 0.05)
+    ep = Episode("drop-block", controller)
+    washer = PartEstimate("ring", "washer_m33", (0.62, -0.30, TABLE_Z_M + 0.0025), (1, 0, 0, 0))
+    ep.scene = SceneEstimate(FixtureEstimate((0.56, 0.02, TABLE_Z_M), -1.34), (washer,))
+    ep.spec = TaskSpec((Placement("ring", "tray"),), ordered=True)
+    ep.look_purpose, ep.relook_track = DROP_LOOK, washer.track_id
+    monkeypatch.setattr(policy, "_camera", lambda *_: object())
+    monkeypatch.setattr(policy, "_rgb", lambda *_: object())
+    monkeypatch.setattr(policy, "_refresh_part", lambda *a, **kw: False)
+    monkeypatch.setattr(policy, "_look_joints", lambda *a, **kw: HOME_Q)
+    monkeypatch.setattr(policy, "_queue_look", lambda *_: True)
+    monkeypatch.setattr(policy, "state", SimpleNamespace(target=HOME_Q))
+    found = (0.66, 0.05, TABLE_Z_M + 0.1175)
+    monkeypatch.setattr("policy.learned.block_view.washer_on_block", lambda *_: found)
+
+    assert policy._after_look(ep, {})
+    assert ep.look_purpose == DROP_BLOCK_LOOK and controller.drop_recovery_xy is not None
+    assert not policy._after_look(ep, {})
+    assert controller.drop_recovery_xy is None and controller.state.phase is Phase.PREGRASP
+    assert controller.state.placement_index == 0 and ep.scene.part("ring").position == found
+
+
+def test_drop_recovery_tries_block_height_when_table_look_cannot_queue(policy, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from policy.common.types import PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller.state_machine import Controller
+    from policy.learned.scene_policy import BLOCK_LOOK_HEIGHT_M, DROP_BLOCK_LOOK, RELOOK_HEIGHT_M, Episode
+
+    controller = Controller(policy.kin, visual_recovery=True)
+    controller.state.drop_xy = (0.66, 0.05)
+    ep = Episode("drop-no-table-look", controller, stage="run")
+    washer = PartEstimate("ring", "washer_m33", (0.62, -0.30, TABLE_Z_M + 0.0025), (1, 0, 0, 0))
+    ep.scene = SceneEstimate(FixtureEstimate((0.56, 0.02, TABLE_Z_M), -1.34), (washer,))
+    ep.spec = TaskSpec((Placement("ring", "tray"),), ordered=True)
+    heights = []
+    action = {"type": "joint_delta", "values": [0.0] * 6, "gripper": 1.0}
+
+    def look_joints(xy, height, **kwargs):
+        assert xy == controller.drop_recovery_xy
+        heights.append(height)
+        return HOME_Q if height == BLOCK_LOOK_HEIGHT_M else None
+
+    def queue_look(episode, goal):
+        if goal is None:
+            return False
+        episode.look_actions.append(action)
+        return True
+
+    monkeypatch.setattr(policy, "state", SimpleNamespace(target=HOME_Q))
+    monkeypatch.setattr(policy, "_look_joints", look_joints)
+    monkeypatch.setattr(policy, "_queue_look", queue_look)
+    assert policy._next_actions(ep, {}, 0) == [action]
+    assert heights == [RELOOK_HEIGHT_M, BLOCK_LOOK_HEIGHT_M]
+    assert ep.look_purpose == DROP_BLOCK_LOOK and ep.relooks == 1
+    assert controller.drop_recovery_xy is not None and controller.state.placement_index == 0

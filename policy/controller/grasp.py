@@ -73,6 +73,23 @@ def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) 
     return GraspCandidate(position, yaws, drop_m=tcp_z - TABLE_Z_M)
 
 
+def retry_grasp(part: PartEstimate, grasp: GraspCandidate, attempt: int,
+                params: ControllerParams) -> GraspCandidate:
+    kit = part.kit
+    if not attempt or kit is None:
+        return grasp
+    position = grasp.position.copy()
+    lift = 0.0
+    if kit.kind == PartKind.BOLT:
+        axis = quat_to_matrix(part.orientation)[:, 0]
+        if abs(axis[2]) < 0.3:
+            lift = max(0.0, TABLE_Z_M + params.fingertip_clear_tcp_m - position[2])
+            if attempt > 1:
+                position[:2] -= axis[:2] * min(params.pad_half_width_m, kit.length * MM / 8)
+    position[2] += lift
+    return GraspCandidate(position, grasp.yaws, grasp.drop_m + lift)
+
+
 def tray_center(fixture: FixtureEstimate) -> tuple[np.ndarray, float]:
     """Base-frame centre of the tray floor and the heading of its long side (fixture +y)."""
     c, s = math.cos(fixture.yaw), math.sin(fixture.yaw)
