@@ -329,8 +329,10 @@ RUNTIME_PATHS = ("policy/", "rc_sdk/", "manifest.json", "scripts/", "tests/", "t
 def merged_on_main(name: str, branch: str) -> str:
     """origin/main + the branch, merged in a throwaway worktree and pushed as arena/<name>: what would ship.
     Conflicts in ledgers/docs (docs/results.md, BOARD.md) take main's side; any runtime conflict stops it."""
-    git("fetch", "--quiet", "origin", "main", branch)
-    main_sha, head = git("rev-parse", "origin/main"), git("rev-parse", f"origin/{branch}")
+    branches = [b for b in branch.split("+") if b]  # "a+b": several PRs merged on main in order
+    git("fetch", "--quiet", "origin", "main", *branches)
+    main_sha = git("rev-parse", "origin/main")
+    heads = [git("rev-parse", f"origin/{b}") for b in branches]
     tmp = RUNS / "wt" / f"arena-merge-{name}"
     if tmp.exists():
         git("worktree", "remove", "--force", str(tmp), check=False)
@@ -339,16 +341,16 @@ def merged_on_main(name: str, branch: str) -> str:
     try:
         def in_tmp(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
             return subprocess.run(["git", *args], cwd=tmp, capture_output=True, text=True, check=check)
-        msg = f"[Mohamad] arena: {branch} merged on main {main_sha[:7]} (scoring tree, not for merging)"
-        if in_tmp("merge", "--no-ff", "--no-edit", "-m", msg, head, check=False).returncode != 0:
-            conflicts = in_tmp("diff", "--name-only", "--diff-filter=U").stdout.split()
-            runtime = [f for f in conflicts if f.startswith(RUNTIME_PATHS)]
-            if runtime or not conflicts:
-                raise SystemExit(f"[arena] {branch} conflicts with main in {runtime or 'the merge'}: ask the owner "
-                                 "to rebase")
-            in_tmp("checkout", "--ours", "--", *conflicts)
-            in_tmp("add", "--", *conflicts)
-            in_tmp("commit", "--no-edit", "-m", msg)
+        for b, head in zip(branches, heads):
+            msg = f"[Mohamad] arena: {b} merged on main {main_sha[:7]} (scoring tree, not for merging)"
+            if in_tmp("merge", "--no-ff", "--no-edit", "-m", msg, head, check=False).returncode != 0:
+                conflicts = in_tmp("diff", "--name-only", "--diff-filter=U").stdout.split()
+                runtime = [f for f in conflicts if f.startswith(RUNTIME_PATHS)]
+                if runtime or not conflicts:
+                    raise SystemExit(f"[arena] {b} conflicts in {runtime or 'the merge'}: ask the owner to rebase")
+                in_tmp("checkout", "--ours", "--", *conflicts)
+                in_tmp("add", "--", *conflicts)
+                in_tmp("commit", "--no-edit", "-m", msg)
         merged = in_tmp("rev-parse", "HEAD").stdout.strip()
     finally:
         git("worktree", "remove", "--force", str(tmp), check=False)
