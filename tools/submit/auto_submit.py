@@ -14,6 +14,7 @@ Usage:
 
 Environment variables (NEVER commit or write to files):
     EE_BASE_URL          EngineExchange origin, e.g. https://www.aiengine.exchange
+    EE_SESSION_ID        Session ID from the EngineExchange Policy runs page URL
     EE_SESSION_COOKIE    Browser session cookie header value (masked in all output)
     EE_SUBMIT_BODY_MAP   Optional JSON object overriding POST /api/submissions field names
 """
@@ -22,6 +23,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import statistics
@@ -59,13 +61,11 @@ UNCHARGED_FAILURE_CODES = frozenset({
     "evidence_recording_failed",
 })
 
-# Exact POST /api/submissions request body keys are not documented in pack/docs/api.md.
-# Override via EE_SUBMIT_BODY_MAP or --body-field-map once verified in browser DevTools.
 DEFAULT_SUBMIT_BODY_FIELDS: dict[str, str] = {
     "repo_url": "repo_url",
-    "commit": "commit",
-    "model_url": "model_url",
-    "model_revision": "model_revision",
+    "commit": "ref",
+    "model_url": "weights_repo",
+    "model_revision": "weights_revision",
 }
 
 HF_PUBLISHES_MARKER = "- **HF publishes**"
@@ -124,6 +124,7 @@ class SubmissionHttpError(AutoSubmitError):
 class AuthConfig:
     base_url: str
     session_cookie: str
+    session_id: str | None = None
 
     def secrets(self) -> tuple[str, ...]:
         parts: list[str] = [self.session_cookie]
@@ -203,10 +204,11 @@ def mask_secrets(text: str, secrets: Iterable[str]) -> str:
 
 
 def load_auth(env: dict[str, str] | os._Environ[str] | None = None) -> AuthConfig:
-    """Load EE_BASE_URL and EE_SESSION_COOKIE exclusively from environment variables."""
+    """Load the EngineExchange origin, session ID and cookie from the environment."""
     source = os.environ if env is None else env
     base_url = (source.get("EE_BASE_URL") or "").strip().rstrip("/")
     cookie = (source.get("EE_SESSION_COOKIE") or "").strip()
+    session_id = (source.get("EE_SESSION_ID") or "").strip()
 
     missing: list[str] = []
     if not base_url:
@@ -230,7 +232,9 @@ def load_auth(env: dict[str, str] | os._Environ[str] | None = None) -> AuthConfi
             "EE_BASE_URL must use https:// for non-local hosts to protect EE_SESSION_COOKIE in transit.",
             exit_code=2,
         )
-    return AuthConfig(base_url=base_url, session_cookie=cookie)
+    if parsed.hostname in {"www.aiengine.exchange", "aiengine.exchange"} and not session_id:
+        raise ConfigError("Set EE_SESSION_ID from the Policy runs URL (/sessions/<id>/policy).", exit_code=2)
+    return AuthConfig(base_url=base_url, session_cookie=cookie, session_id=session_id or None)
 
 
 # ------------------------------------------------------------------ Time
@@ -453,16 +457,18 @@ def build_submit_payload(
     repo_url: str,
     commit: str,
     model_url: str,
-    model_revision: str,
+    model_revision: str | None,
     field_map: dict[str, str] | None = None,
 ) -> dict[str, str]:
     fmap = field_map or DEFAULT_SUBMIT_BODY_FIELDS
-    return {
+    payload = {
         fmap["repo_url"]: repo_url,
         fmap["commit"]: commit,
         fmap["model_url"]: model_url,
-        fmap["model_revision"]: model_revision,
     }
+    if model_revision:
+        payload[fmap["model_revision"]] = model_revision
+    return payload
 
 
 # ------------------------------------------------------------ Cooldown logic
@@ -569,6 +575,9 @@ class EngineExchangeClient:
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> tuple[int, Any]:
+        if self.auth.session_id is not None:
+            session = urllib.parse.quote(self.auth.session_id, safe="")
+            path = f"/api/sessions/{session}/rc/{path.removeprefix('/api/')}"
         url = f"{self.auth.base_url}{path}"
         headers = {
             "Accept": "application/json",
@@ -608,8 +617,9 @@ class EngineExchangeClient:
             )
 
     def list_submissions(self) -> list[dict[str, Any]]:
-        status, body = self._request("GET", "/api/submissions")
-        self._check_auth_error(status, "/api/submissions", body)
+        path = "/api/submissions?limit=50"
+        status, body = self._request("GET", path)
+        self._check_auth_error(status, path, body)
         if status != 200:
             raise SubmissionHttpError(
                 self._mask(f"GET /api/submissions returned {status}: {body}"),
@@ -627,6 +637,36 @@ class EngineExchangeClient:
             self._mask(f"Unexpected GET /api/submissions payload shape: {type(body).__name__}"),
             status=status,
         )
+
+    def get_cooldown(self) -> CooldownStatus | None:
+        path = "/api/submission-cooldown"
+        status, body = self._request("GET", path)
+        self._check_auth_error(status, path, body)
+        if status == 404 and self.auth.session_id is None:
+            return None  # Older standalone gateways only expose submission history.
+        if status != 200:
+            raise SubmissionHttpError(
+                self._mask(f"GET {path} returned {status}: {body}"), status=status, retryable=status >= 500,
+            )
+        remaining = body.get("remaining_seconds") if isinstance(body, dict) else None
+        if type(remaining) not in (int, float) or remaining < 0 or not math.isfinite(remaining):
+            raise SubmissionHttpError(f"GET {path} did not return valid remaining_seconds.", status=status)
+        return CooldownStatus(active=remaining > 0, remaining_seconds=remaining)
+
+    def accepts_weights_revision(self) -> bool:
+        path = "/api/rules"
+        status, body = self._request("GET", path)
+        self._check_auth_error(status, path, body)
+        if status == 404 and self.auth.session_id is None:
+            return True  # Preserve pinned submissions on standalone gateways without /api/rules.
+        if status != 200:
+            raise SubmissionHttpError(
+                self._mask(f"GET {path} returned {status}: {body}"), status=status, retryable=status >= 500,
+            )
+        mode = body.get("runtime_mode") if isinstance(body, dict) else None
+        if not isinstance(mode, str) or not mode:
+            raise SubmissionHttpError(f"GET {path} did not return a runtime_mode.", status=status)
+        return mode == "pinned_image"
 
     def create_submission(
         self,
@@ -1140,24 +1180,26 @@ def run_auto_submit(
         )
     log_fn("Gate 2/2 PASS: prepare_submission.py ALL PASS")
 
-    # (c) Cooldown check via GET /api/submissions
+    # (c) Check the server's cooldown just before creating a submission.
     client = EngineExchangeClient(auth=auth, sleep_fn=sleep_fn)
-    submissions = client.list_submissions()
-    cooldown = check_cooldown(submissions, now=now_fn(), cooldown_seconds=cooldown_seconds)
+    cooldown = client.get_cooldown()
+    if cooldown is None:
+        cooldown = check_cooldown(client.list_submissions(), now=now_fn(), cooldown_seconds=cooldown_seconds)
     if cooldown.active:
         mins = cooldown.remaining_seconds / 60.0
-        log_fn(
-            f"Skipping submission: cooldown active ({mins:.1f} min remaining; "
-            f"last charged submission #{cooldown.last_submission_id})."
-        )
+        last = f"; last charged submission #{cooldown.last_submission_id}" if cooldown.last_submission_id else ""
+        log_fn(f"Skipping submission: cooldown active ({mins:.1f} min remaining{last}).")
         return RunOutcome(action="skipped_cooldown", cooldown=cooldown)
     log_fn("Cooldown check PASS: ready to submit.")
 
+    accepts_revision = client.accepts_weights_revision()
+    if live and not accepts_revision:
+        raise ConfigError("Refusing live submission: this session cannot pin the tested weights revision.", exit_code=2)
     payload = build_submit_payload(
         repo_url=repo_url,
         commit=commit,
         model_url=pin.model_url,
-        model_revision=pin.revision,
+        model_revision=pin.revision if accepts_revision else None,
         field_map=field_map,
     )
 

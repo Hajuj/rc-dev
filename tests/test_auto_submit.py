@@ -36,6 +36,8 @@ SAMPLE_RESULTS = """# Results ledger (append only)
 TEST_COOKIE = "ee_session=super_secret_token_value_987654321"
 TEST_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 TEST_REPO_URL = "https://github.com/Hajuj/rc-dev"
+TEST_SESSION_ID = "test-session"
+SESSION_API = f"/api/sessions/{TEST_SESSION_ID}/rc/"
 
 
 class MockEngineExchange:
@@ -44,6 +46,8 @@ class MockEngineExchange:
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
         self.submissions_list: list[dict[str, Any]] = []
+        self.cooldown_response: tuple[int, Any] = (404, {"error": "unknown route"})
+        self.rules_response: tuple[int, Any] = (200, {"runtime_mode": "pinned_image"})
         self.post_responses: list[tuple[int, Any]] = []
         self.get_sub_responses: dict[str, list[tuple[int, Any]]] = {}
         self.log_responses: dict[str, tuple[int, Any]] = {}
@@ -77,22 +81,29 @@ class MockEngineExchange:
 
             def do_GET(self) -> None:  # noqa: N802
                 self._record("GET")
-                if self.path == "/api/submissions":
+                path = "/api/" + self.path.removeprefix(SESSION_API) if self.path.startswith(SESSION_API) else self.path
+                if path == "/api/submission-cooldown":
+                    self._send(*parent.cooldown_response)
+                    return
+                if path == "/api/rules":
+                    self._send(*parent.rules_response)
+                    return
+                if path == "/api/submissions?limit=50":
                     with parent._lock:
                         data = list(parent.submissions_list)
                     self._send(200, data)
                     return
-                if self.path == "/api/rank":
+                if path == "/api/rank":
                     code, payload = parent.rank_response
                     self._send(code, payload)
                     return
-                if self.path.startswith("/api/submissions/") and self.path.endswith("/log"):
-                    sub_id = self.path.split("/")[3]
+                if path.startswith("/api/submissions/") and path.endswith("/log"):
+                    sub_id = path.split("/")[3]
                     code, payload = parent.log_responses.get(sub_id, (404, {"error": "not found"}))
                     self._send(code, payload)
                     return
-                if self.path.startswith("/api/submissions/"):
-                    sub_id = self.path.split("/")[3]
+                if path.startswith("/api/submissions/"):
+                    sub_id = path.split("/")[3]
                     with parent._lock:
                         queue = parent.get_sub_responses.get(sub_id)
                         if not queue:
@@ -110,7 +121,7 @@ class MockEngineExchange:
                 raw = self.rfile.read(length) if length else b""
                 body = json.loads(raw.decode("utf-8")) if raw else None
                 self._record("POST", body=body)
-                if self.path == "/api/submissions":
+                if self.path in ("/api/submissions", f"{SESSION_API}submissions"):
                     with parent._lock:
                         if parent.post_responses:
                             code, payload = parent.post_responses.pop(0)
@@ -191,6 +202,7 @@ def test_happy_path_live_submit_polls_and_logs(tmp_path: Path, mock_ee: MockEngi
     mock_ee.submissions_list = [
         {"id": 99, "state": "scored", "accepted_at": "2026-11-28T13:30:00Z"}
     ]
+    mock_ee.cooldown_response = (200, {"remaining_seconds": 0})
     mock_ee.post_responses = [(201, {"id": 101, "state": "queued"})]
     mock_ee.get_sub_responses["101"] = [
         (200, {"id": 101, "state": "queued", "progress": {"phase": "queue"}}),
@@ -204,7 +216,7 @@ def test_happy_path_live_submit_polls_and_logs(tmp_path: Path, mock_ee: MockEngi
         repo_root=tmp_path,
         board_path=board,
         results_path=results,
-        env={"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": TEST_COOKIE},
+        env={"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": TEST_COOKIE, "EE_SESSION_ID": TEST_SESSION_ID},
         repo_url_override=TEST_REPO_URL,
         commit_override=TEST_COMMIT,
         poll_interval_s=0.0,
@@ -224,11 +236,14 @@ def test_happy_path_live_submit_polls_and_logs(tmp_path: Path, mock_ee: MockEngi
     posts = mock_ee.posts()
     assert len(posts) == 1
     assert posts[0]["cookie"] == TEST_COOKIE
+    assert posts[0]["path"] == f"{SESSION_API}submissions"
+    assert mock_ee.requests[0]["path"] == f"{SESSION_API}submission-cooldown"
+    assert mock_ee.requests[1]["path"] == f"{SESSION_API}rules"
     assert posts[0]["body"] == {
         "repo_url": TEST_REPO_URL,
-        "commit": TEST_COMMIT,
-        "model_url": "https://huggingface.co/JobSeekers/rc-policy-weights",
-        "model_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ref": TEST_COMMIT,
+        "weights_repo": "https://huggingface.co/JobSeekers/rc-policy-weights",
+        "weights_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     }
 
     # Verify docs/results.md appended and BOARD.md Pinned updated.
@@ -473,6 +488,61 @@ def test_uncharged_failure_does_not_trigger_cooldown() -> None:
     assert cd.active is False
 
 
+@pytest.mark.parametrize("response,error", [
+    ((200, {"remaining_seconds": 17}), None),
+    ((200, {"remaining_seconds": "0"}), mod.SubmissionHttpError),
+    ((404, {"error": "missing route"}), mod.SubmissionHttpError),
+])
+def test_scoped_server_cooldown_blocks_post(tmp_path: Path, mock_ee: MockEngineExchange, response, error) -> None:
+    board, results = _make_workspace(tmp_path)
+    mock_ee.cooldown_response = response
+    kwargs = dict(
+        live=True,
+        repo_root=tmp_path,
+        board_path=board,
+        results_path=results,
+        env={"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": TEST_COOKIE, "EE_SESSION_ID": TEST_SESSION_ID},
+        repo_url_override=TEST_REPO_URL,
+        commit_override=TEST_COMMIT,
+        pytest_runner=_pass_pytest,
+        prepare_runner=_pass_prepare,
+    )
+    if error:
+        with pytest.raises(error, match="submission-cooldown"):
+            mod.run_auto_submit(**kwargs)
+    else:
+        outcome = mod.run_auto_submit(**kwargs)
+        assert outcome.action == "skipped_cooldown"
+        assert outcome.cooldown == mod.CooldownStatus(active=True, remaining_seconds=17)
+    assert [(r["method"], r["path"]) for r in mock_ee.requests] == [
+        ("GET", f"{SESSION_API}submission-cooldown"),
+    ]
+
+
+def test_unsupported_revision_is_omitted_only_in_dry_run(tmp_path: Path, mock_ee: MockEngineExchange) -> None:
+    board, results = _make_workspace(tmp_path)
+    mock_ee.cooldown_response = (200, {"remaining_seconds": 0})
+    mock_ee.rules_response = (200, {"runtime_mode": "repository_image"})
+    kwargs = dict(
+        repo_root=tmp_path,
+        board_path=board,
+        results_path=results,
+        env={"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": TEST_COOKIE, "EE_SESSION_ID": TEST_SESSION_ID},
+        repo_url_override=TEST_REPO_URL,
+        commit_override=TEST_COMMIT,
+        pytest_runner=_pass_pytest,
+        prepare_runner=_pass_prepare,
+    )
+    assert mod.run_auto_submit(**kwargs).payload == {
+        "repo_url": TEST_REPO_URL,
+        "ref": TEST_COMMIT,
+        "weights_repo": "https://huggingface.co/JobSeekers/rc-policy-weights",
+    }
+    with pytest.raises(mod.ConfigError, match="cannot pin"):
+        mod.run_auto_submit(live=True, **kwargs)
+    assert mock_ee.posts() == []
+
+
 def test_dry_run_default_never_posts_and_masks_secrets(tmp_path: Path, mock_ee: MockEngineExchange) -> None:
     board, results = _make_workspace(tmp_path)
     orig_board = board.read_text(encoding="utf-8")
@@ -523,6 +593,8 @@ def test_missing_env_vars_fails_clearly() -> None:
     # Loopback HTTP remains allowed for local mock servers.
     auth_local = mod.load_auth(env={"EE_BASE_URL": "http://127.0.0.1:8080", "EE_SESSION_COOKIE": TEST_COOKIE})
     assert auth_local.base_url == "http://127.0.0.1:8080"
+    with pytest.raises(mod.ConfigError, match="EE_SESSION_ID"):
+        mod.load_auth(env={"EE_BASE_URL": "https://www.aiengine.exchange", "EE_SESSION_COOKIE": TEST_COOKIE})
 
 
 def test_secret_masked_even_when_echoed_in_http_error(mock_ee: MockEngineExchange) -> None:
@@ -699,7 +771,7 @@ def test_model_override_normalizes_short_name_and_full_url(tmp_path: Path, mock_
             prepare_runner=_pass_prepare,
             log_fn=lambda _m: None,
         )
-        assert outcome.payload["model_url"] == "https://huggingface.co/JobSeekers/rc-policy-weights"
+        assert outcome.payload["weights_repo"] == "https://huggingface.co/JobSeekers/rc-policy-weights"
 
 
 def test_refuses_when_local_head_trails_origin_main(tmp_path: Path, mock_ee: MockEngineExchange) -> None:
@@ -911,4 +983,3 @@ def test_failed_push_preserves_local_results_and_unrelated_edits(tmp_path: Path)
     assert "id=303" in results.read_text(encoding="utf-8")
     assert "id #303" in board.read_text(encoding="utf-8")
     assert other.read_text(encoding="utf-8") == "edited during judging\n"
-
