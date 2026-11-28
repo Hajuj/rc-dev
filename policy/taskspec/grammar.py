@@ -107,7 +107,8 @@ def _is_size_word(tok: str) -> bool:
 
 # ------------------------------------------------------------------------------------------- clauses
 
-_CLAUSE_SPLIT = frozenset({";", ".", ",", ":", "?", "and", "plus", "also"})
+_COORD_SPLIT = frozenset({"and", "plus", "also"})
+_CLAUSE_SPLIT = frozenset({";", ".", ",", ":", "?"}) | _COORD_SPLIT
 _ORDER_SPLIT = frozenset({"before", "after", "once", "first", "until"})
 _NEG_SPLIT = frozenset({"without"})
 _DESC_SPLIT = frozenset({"while", "whilst"})
@@ -133,6 +134,7 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     heading = 0
     current: list[str] = []
     prefix: list[str] = []
+    delayed: list[str] | None = None
 
     def close() -> None:
         nonlocal current, prefix
@@ -140,10 +142,22 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             clauses.append(prefix + current)
         current, prefix = [], []
 
+    def finish_prerequisites() -> None:
+        nonlocal delayed
+        close()
+        if delayed is not None:
+            clauses.append(delayed)
+            delayed = None
+
     i = 0
     while i < len(tokens):
         tok = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+        if delayed is not None and not (tok == "next" and nxt == "to"):
+            if (tok in _ORDER_SPLIT or tok in C.ORDER_WORDS or tok in _NEG_SPLIT or tok in _DESC_SPLIT
+                    or (tok in _CLAUSE_SPLIT and
+                        (tok not in _COORD_SPLIT or not _has_until_placement(tokens, i + 1)))):
+                finish_prerequisites()
         if tok == "next" and nxt == "to":
             current.append(tok)
         elif tok == "followed" and nxt == "by":
@@ -161,9 +175,10 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             if tok == "until" and current:
                 start = i + (2 if nxt == "after" else 1)
                 if _has_until_placement(tokens, start):
-                    swaps.append(len(clauses))
                     if current[0] == "dont" and len(current) > 1:
                         current = current[1:]
+                    delayed = prefix + current
+                    current = []
                     i = start - 1
             if tok == "before" and not current and not clauses:
                 swaps.append(0)                    # "Before A, B": B runs first
@@ -185,7 +200,7 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
         else:
             current.append(tok)
         i += 1
-    close()
+    finish_prerequisites()
     for idx in reversed(swaps):
         if idx + 1 < len(clauses):
             clauses[idx], clauses[idx + 1] = clauses[idx + 1], clauses[idx]
