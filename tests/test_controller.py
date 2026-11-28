@@ -48,11 +48,12 @@ def test_retry_grasp_changes_contact_along_shank_without_lowering_pads() -> None
     assert initial.position[2] < lifted.position[2]
 
 
-def test_visual_carry_loss_discards_remaining_loaded_path(kin, monkeypatch) -> None:
+@pytest.mark.parametrize("phase", [Phase.INSERT, Phase.RELEASE, Phase.LAY_RELEASE])
+def test_visual_carry_loss_discards_remaining_loaded_path(kin, monkeypatch, phase) -> None:
     controller = Controller(kin, visual_recovery=True)
     q = np.asarray(HOME_Q)
     monkeypatch.setattr(kin, "tcp", lambda _q: Pose(np.array([0.5, -0.2, TABLE_Z_M + 0.6]), np.eye(3)))
-    controller.state.phase = Phase.INSERT
+    controller.state.phase = phase
     controller._queue.append((q + 0.01, 0.0))
     part = PartEstimate("b", "bolt_m16x50", (0.52, -0.2, TABLE_Z_M + 0.01), (1, 0, 0, 0))
     scene = SceneEstimate(FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0), (part,))

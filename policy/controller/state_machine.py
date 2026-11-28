@@ -160,7 +160,9 @@ class Controller:
         """Return 1-16 joint_delta actions (within the action boundary)."""
         target = np.asarray(target_q, float)
         self._plan_start = target
-        if (self.visual_recovery and self.state.phase in (Phase.INSERT, Phase.ALIGN_BOLT, Phase.STACK_RELEASE)
+        if (self.visual_recovery and gripper == CLOSED
+                and self.state.phase in (Phase.INSERT, Phase.ALIGN_BOLT, Phase.RELEASE,
+                                         Phase.LAY_RELEASE, Phase.STACK_RELEASE)
                 and observed_gripper is not None and observed_gripper <= self.params.empty_grip_reading):
             self._recover_drop(scene, spec, target, gripper)
         if self.drop_recovery_xy is not None:
