@@ -1,0 +1,30 @@
+name: tests
+
+# Runs on every PR and push to main, on GitHub's runners (no team Claude/Devin usage).
+# Packages pinned to the judged image (pack runtime/locks/requirements.amd64.txt) where tests need them.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  pytest-and-selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install image-pinned packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy==2.2.6 mujoco==4.0.1 mink==1.4.0 daqp==0.11.2 scipy==1.18.1 \
+            pillow==13.0.0 opencv-contrib-python-headless==4.13.0.92 safetensors "huggingface_hub>=1.0,<2" pytest
+      - name: pytest
+        run: python -m pytest -q
+      - name: selftest (manifest entry point, example weights)
+        run: |
+          python scripts/make_example_weights.py /tmp/example-weights
+          python scripts/selftest.py --weights /tmp/example-weights | tee /tmp/selftest.log
+          tail -n 1 /tmp/selftest.log | grep -E "^(ALL PASS|CONTRACT ONLY)"
