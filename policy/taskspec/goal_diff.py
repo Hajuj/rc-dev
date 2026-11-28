@@ -208,27 +208,33 @@ def reconcile(spec: TaskSpec, diff: GoalDiff, scene: SceneEstimate) -> TaskSpec:
         elif not p.part_track_id and not (p.seat or p.on):
             spare = sorted(s for s in filled - claimed
                            if p.seat_kind is None or SEATS[s].kind is p.seat_kind) or sorted(filled - claimed)
-            for seat_id in spare:
-                track = _part_for_seat(seat_id, scene, taken, allow_nearest=True)
-                if track:
-                    notes.append(f"goal-diff: bound unbound -> {track}->{seat_id}")
-                    placements[idx] = replace(p, part_track_id=track, seat=seat_id, seat_kind=SEATS[seat_id].kind)
-                    taken.add(track)
-                    claimed.add(seat_id)
-                    changed = True
+            matched = False
+            for allow_nearest in (False, True):
+                for seat_id in spare:
+                    track = _part_for_seat(seat_id, scene, taken, allow_nearest=allow_nearest)
+                    if track:
+                        notes.append(f"goal-diff: bound unbound -> {track}->{seat_id}")
+                        placements[idx] = replace(p, part_track_id=track, seat=seat_id, seat_kind=SEATS[seat_id].kind)
+                        taken.add(track)
+                        claimed.add(seat_id)
+                        changed = True
+                        matched = True
+                        break
+                if matched:
                     break
 
-    # Pass 3: add any remaining unclaimed filled seats (nearest-size allowed when parse gave 0 placements).
-    for seat_id in sorted(filled - claimed):
-        if SEATS[seat_id].kind is SeatKind.HOLE and any(p.seat == seat_id for p in placements):
-            continue
-        track = _part_for_seat(seat_id, scene, taken, allow_nearest=parsed_empty)
-        if track:
-            notes.append(f"goal-diff: added {track} -> {seat_id}")
-            placements.append(Placement(track, seat_id, SEATS[seat_id].kind))
-            taken.add(track)
-            claimed.add(seat_id)
-            changed = True
+    # Pass 3: add any remaining unclaimed filled seats — exact matching_seat first so fallback never steals one.
+    for allow_nearest in ((False, True) if parsed_empty else (False,)):
+        for seat_id in sorted(filled - claimed):
+            if SEATS[seat_id].kind is SeatKind.HOLE and any(p.seat == seat_id for p in placements):
+                continue
+            track = _part_for_seat(seat_id, scene, taken, allow_nearest=allow_nearest)
+            if track:
+                notes.append(f"goal-diff: added {track} -> {seat_id}")
+                placements.append(Placement(track, seat_id, SEATS[seat_id].kind))
+                taken.add(track)
+                claimed.add(seat_id)
+                changed = True
 
     if parsed_empty and placements:
         notes.append(f"goal-diff: built {len(placements)} placement(s) from goal_occupancy (parse had 0)")

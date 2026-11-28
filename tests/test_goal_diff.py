@@ -162,3 +162,11 @@ def test_excluded_part_is_not_bound_by_fallback() -> None:
     spec = TaskSpec((Placement("", "", SeatKind.HEX_POCKET),), confidence=0.3, excluded=("n30",))
     out = reconcile(spec, _diff({"hex_m30"}), SCENE)
     assert [(p.part_track_id, p.seat) for p in out.placements] == [("", "")]
+
+
+def test_nearest_fallback_does_not_steal_later_exact_match() -> None:
+    scene = SceneEstimate(POSES[0], (
+        PartEstimate("n36", "nut_m36", (0.85, -0.1, -0.18), IDENTITY),
+    ))
+    out = reconcile(TaskSpec((), confidence=0.0), _diff({"hex_m24", "hex_m36"}), scene)
+    assert [(p.part_track_id, p.seat) for p in out.placements] == [("n36", "hex_m36")]
