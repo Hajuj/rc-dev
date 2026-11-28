@@ -232,6 +232,7 @@ if modal is not None:
         cpu=8,
         memory=65536,
         timeout=GPU_TIMEOUT_S,
+        single_use_containers=True,
     )
     def check_gpu(
         variant: str, episode: int, frames: int, warmup: int, calls: int, compile_model: bool
