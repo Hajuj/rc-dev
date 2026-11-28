@@ -110,6 +110,17 @@ def test_home_tcp_is_above_table_and_pointing_down(kin: Kinematics) -> None:
     assert pose.rotation[2, 2] < -0.9  # approach axis (+z) points at the table
 
 
+def test_ik_rejects_arm_through_table(kin: Kinematics) -> None:
+    clearance, geom = kin.table_clearance(HOME_Q)
+    assert geom and np.isfinite(clearance) and clearance > 0
+
+    q = [0.0, 0.7, -1.6, -3.8, 1.57, 0.0]
+    result = kin.solve_ik(kin.tcp(q), q, local=True)
+    assert result.lowest_geom == "upper_arm_collision"
+    assert result.clearance_m < 0
+    assert not result.ok
+
+
 def test_jacobian_matches_finite_differences(kin: Kinematics) -> None:
     eps = 1e-6
     for q in random_q(5, seed=2):
