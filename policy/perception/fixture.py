@@ -358,25 +358,22 @@ def _coarse_candidates(
             best_yi = yi
             best_xy = np.array([float(tx1[idx]), float(ty1[idx])])
 
+    if best_sc < 0.25:
+        return []
+
     # Evaluate all four 90° cardinal rotations (guaranteed even on a nearly-square 250x230 mm footprint)
     offs2 = np.linspace(-config.FIXTURE_STAGE2_HALF_M, config.FIXTURE_STAGE2_HALF_M, config.FIXTURE_COARSE_GRID_N, dtype=np.float32)
     gx2, gy2 = np.meshgrid(np.float32(best_xy[0]) + offs2, np.float32(best_xy[1]) + offs2, indexing="ij")
     tx2, ty2 = gx2.ravel(), gy2.ravel()
     quarter = n_yaws // 4
 
-    ranked: list[tuple[float, np.ndarray]] = []
+    seeds: list[np.ndarray] = []
     for k in range(4):
         yi = (best_yi + k * quarter) % n_yaws
         sc = _eval_coarse_grid(filled, cam_rot, cam_pos, fx, rot_cam[yi], n_in, tx2, ty2)
         idx = int(np.argmax(sc))
-        pose = np.array([float(tx2[idx]), float(ty2[idx]), float(_COARSE_YAWS[yi])])
-        iou = _silhouette_iou(filled, camera, pose, with_tray=with_tray)
-        bore_sc, n_vis = _bore_local_contrast(value, camera, pose)
-        total = iou + (0.35 * bore_sc if n_vis > 0 else 0.0)
-        ranked.append((total, pose))
-
-    ranked.sort(key=lambda item: item[0], reverse=True)
-    return [pose for _, pose in ranked]
+        seeds.append(np.array([float(tx2[idx]), float(ty2[idx]), float(_COARSE_YAWS[yi])]))
+    return seeds
 
 
 def _refine_gauss_newton(
@@ -432,17 +429,18 @@ def _fit_single_view(
     *,
     with_tray: bool,
     half_m: float,
-) -> tuple[np.ndarray, float] | None:
+) -> tuple[np.ndarray | None, float, float]:
+    """Fit fixture pose in one view; returns `(pose, confidence, best_iou)`."""
     cm, value = _cyan_and_value(bgr)
     filled, outer = _largest_filled(cm)
     if len(outer) < config.FIXTURE_MIN_BOUNDARY_PTS:
-        return None
+        return None, 0.0, 0.0
     h, w = filled.shape
     m = config.FIXTURE_BORDER_MARGIN_PX
     keep = (outer[:, 0] >= m) & (outer[:, 0] < w - m) & (outer[:, 1] >= m) & (outer[:, 1] < h - m)
     bnd = outer[keep] + _PIXEL_CENTRE
     if len(bnd) < config.FIXTURE_MIN_BOUNDARY_PTS:
-        return None
+        return None, 0.0, 0.0
     step = max(1, len(bnd) // config.FIXTURE_MAX_BOUNDARY_PTS)
     bnd_sub = bnd[::step].astype(np.float32)
     snap_step = max(1, len(bnd_sub) // config.FIXTURE_SNAP_BOUNDARY_PTS)
@@ -450,24 +448,30 @@ def _fit_single_view(
 
     seeds = _coarse_candidates(filled, outer, value, camera, with_tray=with_tray, half_m=half_m)
     if not seeds:
-        return None
+        return None, 0.0, 0.0
 
-    # Snap each of the 4 cardinal hypotheses in 2 cheap iterations, then fully refine the winner(s).
-    snapped: list[tuple[float, np.ndarray]] = []
+    # Snap each of the 4 cardinal hypotheses in 1 cheap iteration, then fully refine the winner(s).
+    snapped: list[tuple[float, float, np.ndarray]] = []
     for seed in seeds:
         sp, _ = _refine_gauss_newton(
             seed, bnd_snap, camera, with_tray=with_tray, iterations=config.FIXTURE_SNAP_ITERATIONS
         )
         iou = _silhouette_iou(filled, camera, sp, with_tray=with_tray)
         bore_sc, n_vis = _bore_local_contrast(value, camera, sp)
-        snapped.append((iou + (0.35 * bore_sc if n_vis > 0 else 0.0), sp))
+        snapped.append((iou + (0.35 * bore_sc if n_vis > 0 else 0.0), iou, sp))
     snapped.sort(key=lambda item: item[0], reverse=True)
+    best_iou = snapped[0][1]
+    if best_iou < 0.55:
+        return None, 0.0, best_iou
 
     best_pose: np.ndarray | None = None
     best_conf = 0.0
-    for _, sp in snapped[:2]:
+    for idx_s, (score_s, iou_s, sp) in enumerate(snapped[:2]):
+        if idx_s > 0 and (iou_s < 0.72 or score_s < snapped[0][0] - 0.12):
+            break
         pose, inlier = _refine_gauss_newton(sp, bnd_sub, camera, with_tray=with_tray)
         iou = _silhouette_iou(filled, camera, pose, with_tray=with_tray)
+        best_iou = max(best_iou, iou)
         bore_sc, n_vis = _bore_local_contrast(value, camera, pose)
         conf = _score_confidence(iou, inlier, bore_sc, n_vis, with_tray=with_tray)
         if conf > best_conf:
@@ -481,8 +485,8 @@ def _fit_single_view(
             break
 
     if best_pose is None or best_conf < config.FIXTURE_MIN_CONFIDENCE:
-        return None
-    return best_pose, best_conf
+        return None, 0.0, best_iou
+    return best_pose, best_conf, best_iou
 
 
 def _estimate_from_side_views(
@@ -497,9 +501,9 @@ def _estimate_from_side_views(
         cam = cams.get(name)
         if img is None or cam is None:
             continue
-        res = _fit_single_view(img, cam, with_tray=True, half_m=config.FIXTURE_SIDE_COARSE_HALF_M)
-        if res is not None and (best is None or res[1] > best[1]):
-            best = res
+        pose, conf, _ = _fit_single_view(img, cam, with_tray=True, half_m=config.FIXTURE_SIDE_COARSE_HALF_M)
+        if pose is not None and (best is None or conf > best[1]):
+            best = (pose, conf)
     if best is None:
         return None
     pose, conf = best
@@ -519,12 +523,11 @@ def estimate_fixture(
     side_cameras: Mapping[str, Camera] | None = None,
 ) -> FixtureEstimate | None:
     """Fixture pose from a calibrated wrist view, falling back to `side_views` when the wrist view fails."""
-    res = _fit_single_view(bgr, camera, with_tray=True, half_m=config.FIXTURE_COARSE_HALF_M)
-    if res is None:
+    pose, conf, full_iou = _fit_single_view(bgr, camera, with_tray=True, half_m=config.FIXTURE_COARSE_HALF_M)
+    if pose is None and 0.35 <= full_iou < 0.70:
         # Block-top-only fallback (e.g. close-up views where the tray is out of frame, or synthetic top-face renders).
-        res = _fit_single_view(bgr, camera, with_tray=False, half_m=config.FIXTURE_COARSE_HALF_M)
-    if res is not None:
-        pose, conf = res
+        pose, conf, _ = _fit_single_view(bgr, camera, with_tray=False, half_m=config.FIXTURE_COARSE_HALF_M)
+    if pose is not None:
         yaw = (float(pose[2]) + math.pi) % (2.0 * math.pi) - math.pi
         return FixtureEstimate(
             position=(float(pose[0]), float(pose[1]), TABLE_Z_M),
