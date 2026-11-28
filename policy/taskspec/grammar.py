@@ -87,6 +87,7 @@ def normalise(text: str) -> str:
     t = text.lower().replace("×", "x").replace("’", "'").replace("�", "x")
     t = re.sub(r"\bm\s*(\d+)\s*(?:x|by)\s*(\d+)\b", r"m\1x\2", t)
     t = re.sub(r"\bm\s+(\d+)\b", r"m\1", t)
+    t = re.sub(r"\bas soon as\b", "once", t)
     t = re.sub(r"(\d+(?:\.\d+)?)\s*-?\s*(?:mm|millimet(?:re|er)s?)\b", r"\1mm", t)
     t = re.sub(r"\bwith (?:a |the )?(greater|larger|shorter|smaller|lesser) distance (?:to|from)\b",
                lambda m: "farther from" if m[1] in C.MAX_WORDS else "nearer to", t)
@@ -109,7 +110,9 @@ def _is_size_word(tok: str) -> bool:
 
 _COORD_SPLIT = frozenset({"and", "plus", "also"})
 _CLAUSE_SPLIT = frozenset({";", ".", ",", ":", "?"}) | _COORD_SPLIT
-_ORDER_SPLIT = frozenset({"before", "after", "once", "first", "until"})
+_ORDER_SPLIT = frozenset({"before", "after", "once", "when", "first", "until"})
+_TRAILING_CONDITION = frozenset({"after", "once", "when"})   # "A after/once/when B": B runs first
+_ANAPHOR = frozenset({"that", "this", "which", "it"})        # "after that", "once this", "before it"
 _NEG_SPLIT = frozenset({"without"})
 _DESC_SPLIT = frozenset({"while", "whilst"})
 
@@ -125,6 +128,11 @@ def _has_until_placement(tokens: list[str], start: int) -> bool:
             (_has_seat(step) or bool(_PLACEMENT_VERBS.intersection(condition))))
 
 
+def after_comma_or_stop(clauses: list[list[str]], last_sep: str, current: list[str]) -> bool:
+    """"A. Before that, B" / "A; before that B" / "A, but before that B": "that" is clause A."""
+    return bool(clauses) and last_sep in (",", ".", ";") and current in ([], ["but"])
+
+
 def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     """Split on separators and order words. Returns clauses in execution order, whether an order was
     stated, and how many clauses came before a colon (a heading such as "Use the bolt and the nut:")."""
@@ -135,12 +143,20 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     current: list[str] = []
     prefix: list[str] = []
     delayed: list[str] | None = None
+    last_sep = ""                  # the separator that closed the previous clause ("," keeps one sentence)
 
-    def close() -> None:
-        nonlocal current, prefix
-        if current:
+    def close() -> bool:
+        nonlocal current, prefix, last_sep
+        closed = bool(current)
+        if closed:
             clauses.append(prefix + current)
+            last_sep = ""
         current, prefix = [], []
+        return closed
+
+    def after_comma() -> bool:
+        """An order word right after "A," (or "A, but"): it qualifies clause A of the same sentence."""
+        return bool(clauses) and last_sep == "," and current in ([], ["but"])
 
     def finish_prerequisites() -> None:
         nonlocal delayed
@@ -164,19 +180,34 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             ordered = True
             close()
             i += 1
-        elif tok == "after" and nxt in ("that", "this", "which"):
-            ordered = True                         # "..., after that the nut": plain sequence
+        elif tok in _TRAILING_CONDITION and nxt in _ANAPHOR:
+            ordered = True                         # "..., after that the nut", "once this is done": plain sequence
+            if current == ["but"]:
+                current = []
             close()
+            i += 1
+        elif tok == "before" and nxt in _ANAPHOR and after_comma_or_stop(clauses, last_sep, current):
+            ordered = True                         # "A. Before that, B": B runs first
+            current = []
+            swaps.append(len(clauses) - 1)
             i += 1
         elif tok in _ORDER_SPLIT:
             ordered = True
-            if tok == "after" and current:
-                swaps.append(len(clauses))
+            if tok in _TRAILING_CONDITION and current:
+                swaps.append(len(clauses))         # "A after B", "A once B": B runs first
+            elif tok in _TRAILING_CONDITION and after_comma():
+                current = []
+                swaps.append(len(clauses) - 1)     # "A, after B" / "A, once B"
+            if tok == "first" and after_comma():
+                current = []
+                swaps.append(len(clauses) - 1)     # "A, but first B": B runs first
             if tok == "until" and current:
                 start = i + (2 if nxt == "after" else 1)
                 if _has_until_placement(tokens, start):
                     if current[0] == "dont" and len(current) > 1:
                         current = current[1:]
+                    elif current[:2] == ["do", "not"] and len(current) > 2:
+                        current = current[2:]      # "Do not seat the nut until ..."
                     delayed = prefix + current
                     current = []
                     i = start - 1
@@ -196,7 +227,8 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             if tok == ":" and not heading:
                 close()
                 heading = len(clauses)
-            close()
+            if close():
+                last_sep = tok
         else:
             current.append(tok)
         i += 1
