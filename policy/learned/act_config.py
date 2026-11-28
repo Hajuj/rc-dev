@@ -74,6 +74,10 @@ class ActRuntime:
     release_gap_m: float = 0.01         # a blocked chunk walks the target back to this far from the measured pose
     blocked_slow_queries: int = 4       # ... and the next queries move at most blocked_flange_step_m per step
     blocked_flange_step_m: float = 0.006
+    # Parts are picked up from the table: an open gripper is not closed while the TCP is higher than this above
+    # it (the network sometimes "sees" a far part between the fingers in the wrist view and closes at HOME,
+    # after which the closed gripper keeps it confused).
+    close_max_height_m: float = 0.22
     # The expert's gripper commands are 0 or 1; a hesitant 0.5 would half-close on a part.
     gripper_threshold: float = 0.5
 

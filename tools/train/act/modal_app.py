@@ -39,6 +39,18 @@ record_image = (
     .add_local_dir(REPO_ROOT / "policy", "/root/policy", **_code)
     .add_local_dir(REPO_ROOT / "tools", "/root/tools", **_code)
 )
+rollout_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("libegl1", "libgl1", "libglx-mesa0", "libgl1-mesa-dri", "libosmesa6")
+    .pip_install("torch==2.14.1", "torchvision==0.29.1", "numpy==2.2.6", "opencv-python-headless==4.13.0.92",
+                 "safetensors==0.8.0", "mujoco==4.0.1", "pillow==13.0.0")
+    .env({"NVIDIA_DRIVER_CAPABILITIES": "all", "PYTHONUNBUFFERED": "1", "RC_EMBODIMENT": "ur12e_robotiq_2f140",
+          "MUJOCO_GL": "egl", "PYOPENGL_PLATFORM": "egl", "PYTHONPATH": "/opt/engine:/root/rc_sdk"})
+    .add_local_dir(ENGINE_SRC, "/opt/engine/rc_engine", **_code)
+    .add_local_dir(REPO_ROOT / "policy", "/root/policy", **_code)
+    .add_local_dir(REPO_ROOT / "tools", "/root/tools", **_code)
+    .add_local_dir(REPO_ROOT / "rc_sdk", "/root/rc_sdk", **_code)
+)
 train_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("torch==2.14.1", "torchvision==0.29.1", "numpy==2.2.6", "opencv-python-headless==4.13.0.92",
@@ -77,6 +89,46 @@ def train_remote(name: str, demos: str, overrides: dict) -> dict:
                    TrainConfig(**overrides), on_checkpoint=checkpoint)
     VOLUME.commit()
     return result
+
+
+@app.function(image=rollout_image, gpu=RENDER_GPUS, cpu=8, memory=24576, timeout=2 * 3600, volumes={"/vol": VOLUME})
+def rollout_remote(weights: str, jobs: list, workers: int, runtime: dict | None) -> list[dict]:
+    """In-process ActPolicy rollouts (tools/train/act/rollout.py) with the weights at /vol/out/<weights>/act."""
+    import multiprocessing
+
+    os.environ["RC_WEIGHTS_DIR"] = f"/vol/out/{weights}"
+    multiprocessing.set_start_method("spawn", force=True)   # CUDA does not survive a fork
+    from tools.train.act.rollout import run_rollouts
+
+    return run_rollouts([tuple(job) for job in jobs], workers, holdout=True, runtime=runtime)
+
+
+@app.local_entrypoint()
+def rollouts(weights: str = "v1", tasks: str = "", seeds: str = "0-4", profile: str = "public", containers: int = 9,
+             workers: int = 5, runtime: str = "", max_steps: int = 1200, out: str = "") -> None:
+    """Roll ActPolicy out on Modal: `--weights v1/ckpt/step-20000`, tasks may include held-out ones (scored only)."""
+    from tools.train.act.report import stage, summary_table
+
+    lo, _, hi = seeds.partition("-")
+    jobs = [(task, seed, profile, max_steps) for task in tasks.split(",") for seed in range(int(lo), int(hi or lo) + 1)]
+    shards = [(weights, jobs[i::containers], workers, json.loads(runtime) if runtime else None)
+              for i in range(containers) if jobs[i::containers]]
+    rows = [row for part in rollout_remote.starmap(shards) for row in part]
+    order = {job[:2]: i for i, job in enumerate(jobs)}
+    rows.sort(key=lambda r: order[(r["task"], r["seed"])])
+    for row in rows:
+        print(f"{row['task']} seed {row['seed']}: {stage(row)} | steps {row['steps']}, pts {row['points']}")
+    act_ms = sorted(ms for row in rows for ms in row["act_ms"])
+    head = (f"ActPolicy in-process rollouts · weights {weights} · profile {profile} · seeds {seeds} · runtime "
+            f"{runtime or 'default'} · /act p50 {act_ms[len(act_ms) // 2]:.0f} ms p95 {act_ms[int(len(act_ms) * 0.95)]:.0f} ms"
+            f" (shared cloud GPU) · max /act s per rep {max(r['act_s'] for r in rows):.1f} · load "
+            f"{max(r['load_s'] for r in rows):.1f} s")
+    text = head + "\n\n" + summary_table(rows)
+    print(text)
+    if out:
+        Path(out).mkdir(parents=True, exist_ok=True)
+        Path(out, "rollouts.json").write_text(json.dumps([{k: v for k, v in r.items() if k != "trace"} for r in rows]))
+        Path(out, "report.md").write_text(text + "\n")
 
 
 @app.local_entrypoint()

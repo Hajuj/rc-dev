@@ -12,7 +12,8 @@ with forward kinematics before it is returned:
 - box and joint ranges: a step that would leave the safety box (minus a margin) or the J1/J3 ranges is replaced
   by a hold, unless the arm is already outside the margin and the step moves it back in;
 - table: the same rule keeps the TCP above the height at which the finger pads would press on the tabletop
-  (not a simulated stop, but a force stop on the real arm).
+  (not a simulated stop, but a force stop on the real arm);
+- gripper: an open gripper is not closed high above the table, where there is nothing to close on.
 
 Anti-windup (`tracking_gap`, `unwind`): the limits above act on the commanded target, which a blocked arm does
 not follow. When the measured joints fall further behind the target than motion lag explains, the policy
@@ -120,9 +121,10 @@ def _point(path: np.ndarray, progress: float) -> np.ndarray:
 
 def govern(kin: Kinematics, target: Sequence[float], deltas: Sequence[Sequence[float]],
            grippers: Sequence[float], runtime: ActRuntime,
-           previous: Sequence[float] | None = None) -> list[JointStep]:
+           previous: Sequence[float] | None = None, gripper: float | None = None) -> list[JointStep]:
     """The chunk as (increments, gripper) steps that are safe to apply in order from `target`.
-    `previous`: the increments of the step applied just before the chunk (None: the arm was at rest).
+    `previous`: the increments of the step applied just before the chunk (None: the arm was at rest);
+    `gripper`: the gripper command in force before the chunk (None: open).
 
     The chunk is a path with a gripper schedule. When a step has to be shortened, progress along the path slows
     with it, so the gripper still closes where the plan closes it rather than when; a step that must be held
@@ -134,6 +136,7 @@ def govern(kin: Kinematics, target: Sequence[float], deltas: Sequence[Sequence[f
                else np.zeros(6) for d in planned]
     path = np.vstack([q, q + np.cumsum(planned, axis=0)]) if planned else q[None]
     progress = 0.0
+    held = runtime.gripper_open if gripper is None else float(gripper)
     steps: list[JointStep] = []
     for _ in planned:
         gripper = grippers[min(int(progress), len(planned) - 1)]
@@ -148,7 +151,10 @@ def govern(kin: Kinematics, target: Sequence[float], deltas: Sequence[Sequence[f
         distance = float(np.linalg.norm(wanted))
         left = float(np.linalg.norm(wanted - dq))
         progress += 1.0 if distance < PATH_EPS_RAD else min(1.0, max(0.0, 1.0 - left / distance))
-        q, last = q + dq, dq
-        grip = float(gripper) if np.isfinite(gripper) else runtime.gripper_open
-        steps.append((tuple(float(v) for v in dq), min(1.0, max(0.0, grip))))
+        grip = min(1.0, max(0.0, float(gripper))) if np.isfinite(gripper) else runtime.gripper_open
+        if grip < held and held >= runtime.gripper_threshold and (
+                float(kin.tcp(q).position[2]) - TABLE_Z_M > runtime.close_max_height_m):
+            grip = held                           # too high above the table to be closing on a part
+        q, last, held = q + dq, dq, grip
+        steps.append((tuple(float(v) for v in dq), grip))
     return steps

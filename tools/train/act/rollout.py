@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 
 from tools.eval.packs import build_task_packs
+from tools.train.act.report import stage, summary_table
 
 BASE_Z = 0.187              # base_link above the world origin
 JPEG_QUALITY = 90
@@ -72,14 +73,14 @@ def rollout(job: tuple[str, int, str, int]) -> dict:
         slot = env._tray_slots().get(goal.part, (0, 1))  # noqa: SLF001 - diagnostics read the engine's truth
         start_pos = env.part_pose(goal.part)[0].copy()
         trace = {"reach_xy": [], "lift": [], "goal_dist": [], "close_cmd": [], "tcp_height": []}
-        step, result, stop, act_s = 0, None, None, 0.0
+        step, result, stop, act_ms = 0, None, None, []
         episode_id = f"{task}-{profile}-{seed}"
         while step < max_steps and not (result is not None and result.done):
             obs = schema.encode_obs(env.spec, step, raw, JPEG_QUALITY)
             obs["episode_id"] = episode_id
             t0 = time.perf_counter()
             action = _policy.act(obs)
-            act_s += time.perf_counter() - t0
+            act_ms.append(round(1000 * (time.perf_counter() - t0), 1))
             for values, gripper in validate_action(action):
                 result = env.step(schema.JointDelta(tuple(values), gripper))
                 raw, step = result.obs, step + 1
@@ -99,6 +100,8 @@ def rollout(job: tuple[str, int, str, int]) -> dict:
             "task": task, "seed": seed, "profile": profile, "steps": step,
             "success": bool(result and result.success), "points": round(float(result.score), 1) if result else 0.0,
             "doneness": round(float(result.doneness), 3) if result else 0.0,
+            "quality": round(float(result.quality or 0.0), 3) if result else 0.0,
+            "quality_limit": result.quality_limit if result else None,
             "protective_stop": f"{stop.get('limit')}={stop.get('value'):.3f}" if stop else None,
             "reached": min(trace["reach_xy"], default=9.0) < REACH_XY_M,
             "min_reach_xy_m": round(min(trace["reach_xy"], default=9.0), 3),
@@ -112,7 +115,8 @@ def rollout(job: tuple[str, int, str, int]) -> dict:
             "part_moved_m": round(float(np.linalg.norm(env.part_pose(goal.part)[0] - start_pos)), 3),
             "tcp_force_peak_n": round(float(peaks.get("tcp_force_n", 0.0)), 0),
             "flange_peak_mps": round(flange_peak[0], 3),
-            "act_s": round(act_s, 1), "seconds": round(time.perf_counter() - started, 1),
+            "act_s": round(sum(act_ms) / 1000, 1), "act_ms": act_ms, "load_s": round(_policy.load_s, 2),
+            "seconds": round(time.perf_counter() - started, 1),
             # every TRACE_EVERY-th step: (step, TCP-part xy, TCP height above the part, close command, part lift)
             "trace": [(i + 1, round(trace["reach_xy"][i], 3), round(trace["tcp_height"][i], 3),
                        int(trace["close_cmd"][i]), round(trace["lift"][i], 3))
@@ -122,18 +126,13 @@ def rollout(job: tuple[str, int, str, int]) -> dict:
         env.close()
 
 
-def stage(row: dict) -> str:
-    """The furthest milestone a repetition got to."""
-    if row["success"]:
-        return "completed"
-    if row["protective_stop"]:
-        return f"protective stop ({row['protective_stop']})"
-    if row["grasped"]:
-        near = row["goal_dist_min_m"] is not None and row["goal_dist_min_m"] < 0.05
-        return "grasped, carried to the goal, not completed" if near else "grasped, not carried to the goal"
-    if row["reached"]:
-        return "reached the part, no grasp"
-    return "never reached the part"
+def run_rollouts(jobs: list[tuple[str, int, str, int]], workers: int, holdout: bool,
+                 runtime: dict | None = None) -> list[dict]:
+    with tempfile.TemporaryDirectory(prefix="rc-packs-") as packs_dir:
+        build_task_packs(packs_dir, with_tasks=True, with_holdout=holdout)
+        with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker,
+                                 initargs=(packs_dir, runtime)) as pool:
+            return list(pool.map(rollout, jobs, chunksize=1))
 
 
 def main() -> int:
@@ -151,11 +150,7 @@ def main() -> int:
     lo, _, hi = args.seeds.partition("-")
     jobs = [(task, seed, args.profile, args.max_steps)
             for task in args.tasks.split(",") for seed in range(int(lo), int(hi or lo) + 1)]
-    with tempfile.TemporaryDirectory(prefix="rc-packs-") as packs_dir:
-        build_task_packs(packs_dir, with_tasks=True, with_holdout=args.holdout)
-        with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker,
-                                 initargs=(packs_dir, json.loads(args.runtime) if args.runtime else None)) as pool:
-            rows = list(pool.map(rollout, jobs, chunksize=1))
+    rows = run_rollouts(jobs, args.workers, args.holdout, json.loads(args.runtime) if args.runtime else None)
     for row in rows:
         print(f"{row['task']} seed {row['seed']}: {stage(row)} | steps {row['steps']}, pts {row['points']}, "
               f"min TCP-part xy {row['min_reach_xy_m']} m, first close at step {row['first_close_step']} "
@@ -170,6 +165,7 @@ def main() -> int:
         key = stage(row).split(" (")[0]
         stages[key] = stages.get(key, 0) + 1
     print("stages:", json.dumps(stages))
+    print(summary_table(rows))
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "rollouts.json").write_text(json.dumps(rows, indent=1))

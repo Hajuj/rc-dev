@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+from dataclasses import replace
 import math
 import sys
 from pathlib import Path
@@ -195,8 +196,6 @@ def test_blend_plans_weights_newer_chunks_and_respects_coverage() -> None:
 
 
 def test_ensembling_keeps_the_contract(weights: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from dataclasses import replace
-
     monkeypatch.setenv("RC_WEIGHTS_DIR", str(weights))
     p = ActPolicy()
     p.load()
@@ -306,7 +305,7 @@ def test_governor_keeps_the_gripper_schedule_on_the_path(kin: Kinematics) -> Non
     runtime = ActRuntime()
     fast = np.array([0.03, -0.03, 0.03, 0.0, 0.0, 0.0])
     planned_close = np.array(HOME_Q) + 3 * fast            # the plan: three steps, then close while moving on
-    steps = govern(kin, HOME_Q, [fast] * 16, [1.0] * 3 + [0.0] * 13, runtime)
+    steps = govern(kin, HOME_Q, [fast] * 16, [1.0] * 3 + [0.0] * 13, replace(runtime, close_max_height_m=9.0))
     q = np.array(HOME_Q)
     first_closed = None
     for i, (values, gripper) in enumerate(steps):
@@ -317,9 +316,21 @@ def test_governor_keeps_the_gripper_schedule_on_the_path(kin: Kinematics) -> Non
     assert np.linalg.norm(first_closed[1] - planned_close) < np.linalg.norm(fast)    # but at the planned place
 
 
+def test_governor_does_not_close_high_above_the_table(kin: Kinematics) -> None:
+    runtime = ActRuntime()
+    assert kin.tcp(HOME_Q).position[2] - TABLE_Z_M > runtime.close_max_height_m
+    still = [[0.0] * 6] * 4
+    assert [g for _, g in govern(kin, HOME_Q, still, [0.0] * 4, runtime)] == [1.0] * 4          # open stays open
+    assert [g for _, g in govern(kin, HOME_Q, still, [0.0] * 4, runtime, gripper=0.0)] == [0.0] * 4   # closed may stay
+    low = kin.solve_ik(type(kin.tcp(HOME_Q))(kin.tcp(HOME_Q).position * [1, 1, 0] + [0, 0, TABLE_Z_M + 0.15],
+                                              kin.tcp(HOME_Q).rotation), HOME_Q).q
+    assert kin.tcp(low).position[2] - TABLE_Z_M < runtime.close_max_height_m
+    assert [g for _, g in govern(kin, low, still, [0.0] * 4, runtime)] == [0.0] * 4             # near the table: closes
+
+
 def test_governor_leaves_slow_steps_untouched(kin: Kinematics) -> None:
     slow = [[0.002, -0.001, 0.001, 0.003, -0.002, 0.004]] * 8
-    steps = govern(kin, HOME_Q, slow, [0.0] * 8, ActRuntime())
+    steps = govern(kin, HOME_Q, slow, [0.0] * 8, ActRuntime(), gripper=0.0)
     assert np.allclose([values for values, _ in steps], slow, atol=1e-12)
     assert all(gripper == 0.0 for _, gripper in steps)
 
@@ -400,7 +411,7 @@ def test_governor_lets_the_arm_back_in_from_outside_the_margin(kin: Kinematics) 
 
 def test_governor_replaces_non_finite_steps_with_holds(kin: Kinematics) -> None:
     steps = govern(kin, HOME_Q, [[float("nan")] * 6, [float("inf"), 0, 0, 0, 0, 0], [0.01] * 6],
-                   [float("nan"), 0.0, 2.0], ActRuntime())
+                   [float("nan"), 0.0, 2.0], ActRuntime(), gripper=0.0)
     assert steps[0] == ((0.0,) * 6, 1.0)
     assert steps[1][0] == (0.0,) * 6
     assert steps[2][1] == 1.0 and any(v != 0.0 for v in steps[2][0])
