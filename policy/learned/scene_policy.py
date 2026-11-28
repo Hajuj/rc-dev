@@ -53,6 +53,9 @@ RELOOK_AHEAD_PX = 70.0          # put the part this far above the image centre, 
 RELOOK_RADIUS_M = 0.15          # how far a pushed or dropped part may have moved
 BLOCK_LOOK_HEIGHT_M = 0.50      # camera height above the table when looking at the block's top face
 MAX_RELOOKS = 8                 # per episode, block looks included
+MAX_HINT_LOOKS = 2              # looks (each: close, then wide) for one pose the controller is waiting for
+FIXTURE_KEEPOUT_M = 0.045       # a moved part found closer than this to the fixture is left alone: closing the
+                                # fingers there presses them on the fixture (hundreds of newtons)
 WIDE_RADIUS_M = 0.45            # ... as seen from the survey pose when the close look does not show it
 PART_LOOK, WIDE_LOOK, BLOCK_LOOK, VERIFY_LOOK = "part", "wide", "block", "verify"
 SLOW_CALL_S = 0.5
@@ -87,6 +90,7 @@ class Episode:
     look_purpose: str = ""                    # what the look in progress is for (PART_LOOK, BLOCK_LOOK, VERIFY_LOOK)
     relook_track: str = ""
     relook_xy: Any = None                     # where the part being looked for is expected
+    hint_tries: dict = field(default_factory=dict)   # looks already spent on each pose the controller asked for
     relooks: int = 0
 
 
@@ -408,8 +412,11 @@ class ScenePolicy(Policy):
         previous, ep.pick_key = ep.pick_key, key
         if ep.relooks >= MAX_RELOOKS or key[0] >= len(ep.spec.placements):
             return False
-        if self._refresh_hint(controller) is not None:      # the controller itself waits for a fresh pose
-            return True
+        hint = self._refresh_hint(controller)
+        if hint is not None:                                # the controller itself waits for a fresh pose
+            tries = ep.hint_tries.get(tuple(hint), 0)
+            ep.hint_tries[tuple(hint)] = tries + 1
+            return tries < MAX_HINT_LOOKS
         if previous is None or controller.state.phase != Phase.PREGRASP or key == previous:
             return False
         return key[0] == previous[0]
@@ -421,9 +428,12 @@ class ScenePolicy(Policy):
         return hint if hint is not None else getattr(controller, "nut_refresh_xy", None)
 
     @staticmethod
-    def _confirm_refresh(controller: Any) -> None:
-        """Tell the controller the scene now holds the pose it was waiting for (or the best we could get)."""
-        for name in ("confirm_bolt_regrasp", "confirm_nut_refresh"):
+    def _confirm_refresh(controller: Any, found: bool = True) -> None:
+        """Tell the controller the scene now holds the pose it was waiting for. A pushed nut that the look did not
+        show is released as well (the controller pushes again where it stood, a bounded number of times); a
+        laid-down bolt is not: grasping a bolt where it no longer lies risks a hard contact, so the controller
+        keeps its own answer to a missing pose (skip the placement or stop)."""
+        for name in ("confirm_bolt_regrasp", "confirm_nut_refresh") if found else ("confirm_nut_refresh",):
             confirm = getattr(controller, name, None)
             if confirm is not None:
                 confirm()
@@ -456,7 +466,7 @@ class ScenePolicy(Policy):
                                                               near=self.state.target)
         if not self._queue_look(ep, goal_q):
             ep.return_q = back
-            self._confirm_refresh(ep.controller)
+            self._confirm_refresh(ep.controller, found=False)
             return False
         ep.return_q = back if back is not None else ep.return_q
         ep.look_purpose, ep.relook_track, ep.relook_xy = (WIDE_LOOK if wide else PART_LOOK), part.track_id, xy
@@ -513,21 +523,24 @@ class ScenePolicy(Policy):
                 return True
             if not wide and self._queue_relook(ep, wide=True):   # pushed or laid further away than expected
                 return True
-            self._confirm_refresh(ep.controller)             # nothing better to offer: let the controller go on
+            self._confirm_refresh(ep.controller, found=False)
             return False
         self._refresh_on_block(ep, track, image, camera, verify=purpose == VERIFY_LOOK)
         return False
 
     def _refresh_part(self, ep: Episode, track: str, image: Any, camera: Any, radius_m: float) -> bool:
-        from policy.learned.scene_reader import refreshed
+        from policy.learned.scene_reader import fixture_distance, refreshed
 
         reading = self.scene_reader.read(image, camera) if self.scene_reader is not None else None
         update = None if reading is None else refreshed(ep.scene, track, reading.parts, radius_m, ep.relook_xy)
         if update is None:
             _log(f"{ep.episode_id}: relook did not find {track}; keeping the last estimate")
             return False
-        ep.scene = update
         part = update.part(track)
+        if fixture_distance(update.fixture, part.position[:2]) < FIXTURE_KEEPOUT_M:
+            _log(f"{ep.episode_id}: {track} now lies against the fixture; not picking it up there")
+            return False
+        ep.scene = update
         _log(f"{ep.episode_id}: relook moved {track} to ({part.position[0]:.3f}, {part.position[1]:.3f}) "
              f"{part.start_state.value}")
         return True

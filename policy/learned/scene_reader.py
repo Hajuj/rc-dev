@@ -38,6 +38,7 @@ FIXTURE_GOOD_RMS_M = 0.002     # a fit this tight on six or more keypoints has c
 MERGE_RADIUS_M = 0.03          # two detections of one kind closer than this are the same part
 BLOCK_MARGIN_M = 0.004         # detections inside the block's footprint (shrunk by this) are dropped
 BLOCK_X_MM, BLOCK_Y_MM = (-26.0, 125.0), (-115.0, 115.0)
+FOOTPRINT_HALF_MM = (125.0, 115.0)   # fixture_v3.json footprint 250 x 230, centred on the fixture origin
 MAX_TILT_RAD = math.radians(50.0)
 RECTIFIED = "rectified"        # config.json "direction_frame" of weights trained on rectified headings
 TILT_HEAD = "heads.tilt."      # weights trained before the tilt head existed load without it (bolts read upright)
@@ -238,6 +239,12 @@ def fixture_local(fixture: FixtureEstimate, xy: Sequence[float]) -> tuple[float,
     c, s = math.cos(fixture.yaw), math.sin(fixture.yaw)
     dx, dy = xy[0] - fixture.position[0], xy[1] - fixture.position[1]
     return (c * dx + s * dy) / MM, (-s * dx + c * dy) / MM
+
+
+def fixture_distance(fixture: FixtureEstimate, xy: Sequence[float]) -> float:
+    """Distance (m) from a base-frame xy to the fixture's footprint (tray and block); 0 inside it."""
+    lx, ly = fixture_local(fixture, xy)
+    return math.hypot(max(abs(lx) - FOOTPRINT_HALF_MM[0], 0.0), max(abs(ly) - FOOTPRINT_HALF_MM[1], 0.0)) * MM
 
 
 def better_fixture(a: FixtureEstimate | None, b: FixtureEstimate | None) -> FixtureEstimate | None:

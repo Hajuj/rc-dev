@@ -103,6 +103,8 @@ class ControllerParams:
     stack_cart_speed_mps: float = 0.08
     stack_rotate_step_rad: float = 0.03
     stack_drop_clearance_m: float = 0.004
+    # 1 = a bolt through a washer over a bore goes in with the bolt-into-hole skill, 0 = with the stack skill.
+    bolt_through_washer_by_insert: int = 1
 
 
 DEFAULT_PARAMS = ControllerParams()

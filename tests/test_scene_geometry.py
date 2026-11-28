@@ -87,6 +87,8 @@ def test_part_orientation_matches_the_controller_conventions():
     lying = quat_to_matrix(part_orientation("bolt_m24x70", "lying", 0.7))
     assert classify_bolt(lying[:, 0]) == StartState.LYING
     assert math.isclose(math.atan2(lying[1, 0], lying[0, 0]), 0.7, abs_tol=1e-9)
+    # Engine scenes: a lying M24x70 rests with its head direction 4.89° above the horizontal.
+    assert math.isclose(math.degrees(math.asin(lying[2, 0])), 4.89, abs_tol=0.1)
     upright = quat_to_matrix(part_orientation("bolt_m24x70", "on_head", 0.0))
     assert classify_bolt(upright[:, 0]) == StartState.ON_HEAD and upright[2, 0] < -0.999
     tilted = quat_to_matrix(part_orientation("bolt_m30x100", "on_head", -1.3, math.radians(30)))

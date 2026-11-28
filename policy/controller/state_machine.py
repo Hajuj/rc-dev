@@ -153,6 +153,11 @@ class Controller:
         washer_bore = washer and supports_bore(placement)
         base = scene.part(placement.on) if placement.on else None
         stacking = stack_kind(part, base, placement) if part is not None and base is not None else None
+        # A bolt through a washer that already lies over the bore is a bolt into that hole: the insert skill
+        # needs no observed pose of the held bolt, the stack skill does.
+        through_washer = stacking == PartKind.BOLT and bool(p.bolt_through_washer_by_insert)
+        if through_washer:
+            stacking = None
         speed = p.washer_cart_speed_mps if washer else p.cart_speed_mps
         st.bolt_hole = (self._into_hole(placement) and part is not None and part.kit is not None
                         and part.kit.kind == PartKind.BOLT and not stacking)
@@ -170,7 +175,8 @@ class Controller:
                             return
                         st.notes.append(f"washer still {offset * 1000:.1f} mm off bore after retries")
                 self._finish_placement()
-            elif part is None or part.kit is None or not (stacking or self._supported(placement, part)):
+            elif part is None or part.kit is None or not (
+                    stacking or through_washer or self._supported(placement, part)):
                 st.notes.append(f"skipped unsupported placement {placement.part_track_id} -> {placement.seat}")
                 st.placement_index += 1
                 st.phase, st.retries, st.bore_retries = Phase.PREGRASP, 0, 0

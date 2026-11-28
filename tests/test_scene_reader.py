@@ -172,3 +172,12 @@ def test_network_shapes_and_reader_on_noise(tmp_path, camera):
     frame = np.random.default_rng(0).integers(0, 255, (*IMAGE_SIZE, 3), dtype=np.uint8)
     assert reader.read(frame, camera) is not None
     assert reader.read(np.zeros((4, 4)), camera) is None
+
+
+def test_fixture_distance():
+    from policy.learned.scene_reader import fixture_distance
+
+    fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
+    assert fixture_distance(fixture, (0.56, 0.02)) == 0.0                      # inside the footprint
+    assert math.isclose(fixture_distance(fixture, (0.56 + 0.125 + 0.03, 0.02)), 0.03, abs_tol=1e-9)
+    assert math.isclose(fixture_distance(fixture, (0.56 - 0.125 - 0.03, 0.02 + 0.115 + 0.04)), 0.05, abs_tol=1e-9)
