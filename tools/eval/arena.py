@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from tools.run_meta import max_gpus
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ARENA = REPO_ROOT / "arena"
 CANDIDATES = ARENA / "candidates"
@@ -63,6 +65,8 @@ SPLITS = ("public", "proxy", "wider")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
 ACT_BUDGET_S = 60.0  # the judge's cumulative /act seconds per repetition (EngineExchange dashboard, BOARD 16:10)
+MEMORY_LIMIT_GIB: float | None = None  # combined CPU+GPU cap: not on the dashboard yet (EE #93 ran 64.2 GiB fine)
+MEMORY_MARGIN = 0.85
 ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
 CI_LEVEL = 0.95
@@ -839,7 +843,7 @@ def main(argv: list[str] | None = None) -> int:
                      help="score the branch merged onto origin/main (pushed as arena/<name>): what would be submitted")
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
-    ev.add_argument("--gpus", type=int, default=20)
+    ev.add_argument("--gpus", type=int, default=max_gpus(20))
     gt = sub.add_parser("gate")
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
@@ -855,7 +859,7 @@ def main(argv: list[str] | None = None) -> int:
     bk.add_argument("--official", type=float, default=None)
     bk.add_argument("--id", default="")
     cy = sub.add_parser("cycle")
-    cy.add_argument("--gpus", type=int, default=20)
+    cy.add_argument("--gpus", type=int, default=max_gpus(20))
     args = ap.parse_args(argv)
 
     if args.cmd == "list":
