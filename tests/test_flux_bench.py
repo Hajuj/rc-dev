@@ -545,7 +545,7 @@ def test_contact_reserves_unlogged_phase_apps_on_resume(tmp_path, monkeypatch):
     billing = [{"description": "rc-b28-flux-lora", "object_id": "ap-training", "cost": "1."}]
     monkeypatch.setattr(contact, "require_workspace", lambda: None)
     monkeypatch.setattr(contact, "modal_json", lambda entry, *args: apps if entry == "app" else billing)
-    stopped_unlisted = {"ap-forgotten"}
+    stopped_unlisted = {"ap-forgotten": phase_start}
     assert contact.phase_exposure("2026-01-01", 0., tmp_path, {"holdout": 1.4},
                                   phase_start=phase_start, stopped_unlisted=stopped_unlisted) == pytest.approx(
         (1., 1.4 + 2 * contact.TRAIN_RESERVE_USD)
@@ -561,6 +561,32 @@ def test_contact_reserves_unlogged_phase_apps_on_resume(tmp_path, monkeypatch):
                                   phase_start=phase_start, stopped_unlisted=stopped_unlisted) == pytest.approx(
         (1.6, 1.4)
     )
+
+
+def test_contact_retains_partial_reserves_during_unlisted_billing_grace(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from tools.train.flux import contact_continuation as contact
+
+    now = datetime.now(timezone.utc)
+    phase_start = now - contact.BILLING_LAG
+    apps = [{"app_id": "ap-recent", "state": "stopped", "description": "rc-b28-flux-lora",
+             "created_at": phase_start.isoformat(), "stopped_at": now.isoformat()}]
+    billing = [{"description": "rc-b28-flux-lora", "object_id": app_id, "cost": ".5"}
+               for app_id in ("ap-recent", "ap-forgotten")]
+    stopped_unlisted = {"ap-forgotten": None}
+    monkeypatch.setattr(contact, "require_workspace", lambda: None)
+    monkeypatch.setattr(contact, "modal_json", lambda entry, *args: apps if entry == "app" else billing)
+
+    def exposure():
+        return contact.phase_exposure(str(now.date()), 0., tmp_path, {},
+                                      phase_start=phase_start, stopped_unlisted=stopped_unlisted)
+
+    assert exposure() == pytest.approx((1., 2 * (contact.TRAIN_RESERVE_USD - .5)))
+    apps.clear()
+    assert exposure() == pytest.approx((1., 2 * (contact.TRAIN_RESERVE_USD - .5)))
+    stopped_unlisted.update(dict.fromkeys(stopped_unlisted, phase_start))
+    assert exposure() == pytest.approx((1., 0.))
 
 
 def test_contact_waits_for_posting_before_reusing_headroom(tmp_path, monkeypatch):

@@ -49,7 +49,14 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
     unposted = 0.
     tracked = set()
     if stopped_unlisted is None:
-        stopped_unlisted = set()
+        stopped_unlisted = {}
+
+    def remaining(app_id, reserve, stopped_at):
+        if (stopped_at is not None and now - stopped_at >= BILLING_LAG
+                and (app_id in posted_by_app or app_id in confirmed_zero)):
+            return 0.
+        return max(0., reserve - posted_by_app.get(app_id, 0.))
+
     for name, reserve in reservations.items():
         path = logs / f"{name}.log"
         log = path.read_text() if path.exists() else ""
@@ -57,16 +64,13 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
         app_id = match[1] if match else None
         app = apps.get(app_id)
         tracked.add(app_id)
-        if app_id in posted_by_app or app_id in confirmed_zero:
-            stopped_at = None
-            if app and app["state"] == "stopped" and app.get("stopped_at"):
-                stopped_at = datetime.fromisoformat(app["stopped_at"])
-            elif app is None and match and re.search(
-                    r"App completed\. View run at\s+" + re.escape(match[0]) + r"\s*$", log):
-                stopped_at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-            if stopped_at is not None and now - stopped_at >= BILLING_LAG:
-                continue
-        unposted += max(0., reserve - posted_by_app.get(app_id, 0.))
+        stopped_at = None
+        if app and app["state"] == "stopped" and app.get("stopped_at"):
+            stopped_at = datetime.fromisoformat(app["stopped_at"])
+        elif app is None and match and re.search(
+                r"App completed\. View run at\s+" + re.escape(match[0]) + r"\s*$", log):
+            stopped_at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+        unposted += remaining(app_id, reserve, stopped_at)
     if any(app_id not in tracked and app["state"] != "stopped" and app["description"].startswith("rc-b28")
            for app_id, app in apps.items()):
         raise RuntimeError("untracked active B28 app; cannot verify phase spend")
@@ -74,15 +78,14 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
         if (app_id in tracked or not app["description"].startswith("rc-b28")
                 or phase_start is None or datetime.fromisoformat(app["created_at"]) < phase_start):
             continue
-        stopped_unlisted.add(app_id)
-        cost = posted_by_app.get(app_id, 0.)
-        if ((app_id in posted_by_app or app_id in confirmed_zero) and app.get("stopped_at")
-                and now - datetime.fromisoformat(app["stopped_at"]) >= BILLING_LAG):
-            continue
-        unposted += max(0., TRAIN_RESERVE_USD - cost)
-    unposted += TRAIN_RESERVE_USD * len(
-        stopped_unlisted - apps.keys() - tracked - posted_by_app.keys() - set(confirmed_zero)
-    )
+        if app.get("stopped_at"):
+            stopped_unlisted[app_id] = datetime.fromisoformat(app["stopped_at"])
+        elif stopped_unlisted.get(app_id) is None:
+            stopped_unlisted[app_id] = now
+    for app_id in stopped_unlisted.keys() - tracked:
+        if stopped_unlisted[app_id] is None:
+            stopped_unlisted[app_id] = now
+        unposted += remaining(app_id, TRAIN_RESERVE_USD, stopped_unlisted[app_id])
     return posted, unposted
 
 
@@ -108,9 +111,9 @@ def run(args) -> None:
         for log in args.logs.glob("b28-contact-*.log")
         if log.stem.split("-")[2] in JOB_RESERVES
     }
-    stopped_unlisted = set(getattr(args, "stopped_unlisted_app", ()))
+    stopped_unlisted = dict.fromkeys(getattr(args, "stopped_unlisted_app", ()))
     if (initial_app := APP_URL.search(initial_log)) is not None:
-        stopped_unlisted.add(initial_app[1])
+        stopped_unlisted.setdefault(initial_app[1], None)
 
     def job(name, entry, gpus, reserve, *flags, **kwargs):
         while True:
