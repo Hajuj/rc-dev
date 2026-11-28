@@ -132,7 +132,9 @@ def _refresh_report(env: Any, scene: Any, before: Any, step: int) -> list[dict]:
                     "xy_mm": round(1000 * math.dist(part.position[:2], true_part.position[:2]), 1),
                     "z_mm": round(1000 * (part.position[2] - true_part.position[2]), 1),
                     "axis_deg": round(math.degrees(math.acos(max(-1.0, min(1.0, cosine)))), 1),
-                    "true_axis_z": round(float(b[2]), 3)})
+                    "true_axis_z": round(float(b[2]), 3),
+                    "estimate": [round(float(v), 5) for v in (*part.position, *part.orientation)],
+                    "truth": [round(float(v), 5) for v in (*true_part.position, *true_part.orientation)]})
     return out
 
 
