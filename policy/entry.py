@@ -800,29 +800,13 @@ class TeamPolicy(Policy):
         self._check_act_deadline()
         wrist, camera, step = ep.wrist_fallback
         ep.wrist_fallback = None
-        parts = list(ep.scene.parts)
-        wrist_parts = detect_parts(wrist, camera, step)
-        pairs = sorted((math.dist(side.position[:2], wrist_part.position[:2]), i, j)
-                       for i, side in enumerate(parts) for j, wrist_part in enumerate(wrist_parts))
-        matched_side: set[int] = set()
-        matched_wrist: set[int] = set()
-        bound_ids = {part.track_id for part in bound}
-        retried: set[str] = set()
-        for distance, i, j in pairs:
-            if distance > LOOK_ASSOCIATION_M:
-                break
-            if i in matched_side or j in matched_wrist:
-                continue
-            matched_side.add(i)
-            matched_wrist.add(j)
-            side = parts[i]
-            if side.track_id in bound_ids:
-                parts[i] = replace(wrist_parts[j], track_id=side.track_id, in_seat=side.in_seat)
-                retried.add(side.track_id)
+        wrist_parts = {part.track_id: part for part in detect_parts(wrist, camera, step)}
+        retried = {part.track_id for part in bound} & wrist_parts.keys()
         if not retried:
             return False
         ep.inspected.difference_update(retried)
-        ep.coarse_parts = tuple(parts)
+        ep.coarse_parts = tuple(replace(wrist_parts[p.track_id], in_seat=p.in_seat) if p.track_id in retried else p
+                                for p in ep.scene.parts)
         ep.scene = replace(ep.scene, parts=ep.coarse_parts)
         return True
 

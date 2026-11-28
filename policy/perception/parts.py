@@ -671,7 +671,11 @@ def detect_parts(
     right_camera: Camera | None = None,
     fixture: FixtureEstimate | None = None,
 ) -> list[PartEstimate]:
-    """Coarse base-frame positions of all grey parts seen at step 0 (wrist + optional side views)."""
+    """Coarse base-frame positions of grey parts at step 0.
+
+    For the same wrist frame, wrist-origin tracks retain their IDs with or without side views.
+    Side-only tracks follow the wrist-origin tracks.
+    """
     del step
     wrist_hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     wrist_hull, wrist_fmask = _cyan_fixture(wrist_hsv)
