@@ -62,10 +62,8 @@ SUITE: dict[str, Any] = {
 SPLITS = ("public", "proxy", "wider")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
-ACT_BUDGET_S = 90.0  # the judge's hard limit on cumulative /act seconds per repetition (Devin for Matteo, 15:58)
-MEMORY_LIMIT_GIB: float | None = None  # combined CPU+GPU cap: "on the dashboard", not published yet; set when known
-MEMORY_MARGIN = 0.85
-ACT_GATE_S = 75.0  # gate: max /act seconds per rep, 15 s under the limit. Suite runs use 60 s (stricter, cached)
+ACT_BUDGET_S = 60.0  # the judge's cumulative /act seconds per repetition (EngineExchange dashboard, BOARD 16:10)
+ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
@@ -630,8 +628,7 @@ def board() -> str:
         "",
         f"**Suite v{SUITE['version']}** (pack `{SUITE['pack']}`): {len(SUITE['public_tasks'])} public + "
         f"{len(SUITE['proxy_tasks'])} tasks_extra tasks × seeds {SUITE['seeds']} × profiles "
-        f"{' + '.join(SUITE['profiles'])}, judged mode (1,200 steps, 60 s /act budget: stricter than the judge's "
-        f"{ACT_BUDGET_S:.0f} s). Splits: public = "
+        f"{' + '.join(SUITE['profiles'])}, judged mode (1,200 steps, {ACT_BUDGET_S:.0f} s /act budget, as judged). Splits: public = "
         "public tasks, public profile; proxy = tasks_extra, public profile; wider = every task, our `eval` profile. "
         "**Ranked by mean judged points over proxy + wider.** Points per rep = 70 + Q·(5 + 10·log2(1200/steps)) when "
         "completed, < 15 otherwise. Δ = paired, task-resampled bootstrap vs the banked best (promotion needs the CI "
