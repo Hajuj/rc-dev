@@ -7,6 +7,7 @@ real commanded target. It emits at most 16 steps per call as deltas against the 
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -16,7 +17,7 @@ import numpy as np
 from policy.common.config import HOME_Q, MAX_CHUNK, TABLE_Z_M
 from policy.common.kit import FIXTURE_TOP_Z, SEATS, PartKind, SeatKind
 from policy.common.types import PartEstimate, Placement, SceneEstimate, StartState, TaskSpec
-from policy.config import DEFAULT_PARAMS, ControllerParams
+from policy.config import APPROACH_TRANSIT_LIFT_M, DEFAULT_PARAMS, ControllerParams
 from policy.controller.bolt_clearance import BoltClearance
 from policy.controller.grasp import (
     GraspCandidate, bolt_axis_points, bolt_near_head_grasp, bolt_standing_grasp, bolt_tip_grasp, classify_bolt, classify_nut,
@@ -364,45 +365,45 @@ class Controller:
         seat = SEATS.get(placement.seat)
         return seat is not None and seat.kind == SeatKind.HOLE
 
-    @staticmethod
-    def _into_hex(placement: Placement) -> bool:
-        seat = SEATS.get(placement.seat)
-        return seat is not None and seat.kind == SeatKind.HEX_POCKET
-
-    def _topple(self, scene: SceneEstimate, part: PartEstimate, placement: Placement, target: np.ndarray) -> None:
+    def _topple(self, scene: SceneEstimate, part: PartEstimate, _placement: Placement, target: np.ndarray) -> None:
         """Push a nut standing on a flat over onto its face, then plan the grasp again from the new scene."""
         st, p = self.state, self.params
         st.topples += 1
         if st.topples > p.max_grasp_retries + 1:
             raise PlanningError(f"{part.track_id} still on edge after {st.topples - 1} pushes")
         start, end, yaw = topple_push(part, part.kit, p)
+        approach = self._choose_approach(scene, target, CLOSED, self._topple_approaches(target, start, end, yaw))
+        if approach is None:
+            raise PlanningError(f"no reachable push for {part.track_id}")
+        path, _ = approach
+        self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
+        self._push(path, CLOSED)
+        self._push(hold_for(path[-1], p.settle_steps), OPEN)
+        if not scene.privileged:
+            st.nut_toppled_xy = tuple((start[:2] + end[:2]) / 2)
+        st.phase = Phase.PREGRASP
+
+    def _topple_approaches(self, target: np.ndarray, start: np.ndarray, end: np.ndarray,
+                          yaw: float) -> Iterator[tuple[np.ndarray, float, list[np.ndarray]]]:
+        p = self.params
         above = start + np.array([0.0, 0.0, p.approach_height_m])
         # The closed fingers push the same from any heading; try four for arm clearance.
         for heading in (yaw, yaw + np.pi / 2, yaw + np.pi, yaw - np.pi / 2):
-            result = self.kin.solve_ik(Pose(above, tcp_rotation(heading)), target, preserve_wrist_branch=True)
+            rotation = tcp_rotation(heading)
+            result = self.kin.solve_ik(Pose(above, rotation), target, preserve_wrist_branch=True)
             if not result.ok:
                 continue
             try:
-                path = joint_move(target, result.q, p.max_joint_step_rad)
-                path += cartesian_line(self.kin, path[-1], Pose(start, tcp_rotation(heading)), p.cart_speed_mps,
+                path = cartesian_line(self.kin, result.q, Pose(start, rotation), p.cart_speed_mps,
                                        p.max_joint_step_rad)
-                path += cartesian_line(self.kin, path[-1], Pose(end, tcp_rotation(heading)), p.topple_speed_mps,
+                path += cartesian_line(self.kin, path[-1], Pose(end, rotation), p.topple_speed_mps,
                                        p.max_joint_step_rad)
                 path += cartesian_line(self.kin, path[-1], Pose(end + [0.0, 0.0, p.approach_height_m],
-                                                                tcp_rotation(heading)),
+                                                                rotation),
                                        p.cart_speed_mps, p.max_joint_step_rad)
-                if self._into_hex(placement):
-                    self._check_bolt_path(scene, [target, *path], CLOSED)
             except PlanningError:
                 continue
-            self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
-            self._push(path, CLOSED)
-            self._push(hold_for(path[-1], p.settle_steps), OPEN)
-            if not scene.privileged:
-                st.nut_toppled_xy = tuple((start[:2] + end[:2]) / 2)
-            st.phase = Phase.PREGRASP
-            return
-        raise PlanningError(f"no reachable push for {part.track_id}")
+            yield result.q, heading, path
 
     def _pregrasp(self, scene: SceneEstimate, part: PartEstimate, placement: Placement, target: np.ndarray,
                   washer_grasp: GraspCandidate | None = None) -> None:
@@ -435,13 +436,28 @@ class Controller:
         if st.bolt_hole:
             self._plan_bolt_grasp(scene, part, target, grasp)
             return
-        above = grasp.position + np.array([0.0, 0.0, p.approach_height_m])
         yaws = grasp.yaws
         if washer_grasp is None and len(yaws) > 2 and st.retries:  # symmetric part missed: close across a different chord
             yaws = tuple(y + st.retries * np.pi / 8 for y in yaws)
+        opening = self._pregrasp_opening()
+        approach = self._choose_approach(scene, target, opening,
+                                         self._grasp_approaches(target, grasp, yaws, washer_grasp is not None))
+        if approach is None:
+            raise PlanningError(f"no reachable grasp for {part.track_id}")
+        path, yaw = approach
+        st.grasp, st.grasp_yaw = grasp, yaw
+        st.axial_grasp = part.kit.kind == PartKind.BOLT and len(grasp.yaws) == 2
+        self._push(path, opening)
+        if washer_grasp is not None:
+            st.washer_tried_yaws.add(yaw)
+        st.phase = Phase.DESCEND
+
+    def _grasp_approaches(self, target: np.ndarray, grasp: GraspCandidate, yaws: tuple[float, ...],
+                         washer: bool) -> Iterator[tuple[np.ndarray, float, list[np.ndarray]]]:
+        above = grasp.position + np.array([0.0, 0.0, self.params.approach_height_m])
         for yaw in yaws:
             rotation = tcp_rotation(yaw)
-            if washer_grasp is not None:
+            if washer:
                 down = self.kin.solve_ik(Pose(grasp.position, rotation), target, preserve_wrist_branch=True)
                 if not down.ok:
                     continue
@@ -452,22 +468,45 @@ class Controller:
                     continue
                 down = self.kin.solve_ik(Pose(grasp.position, rotation), result.q, local=True,
                                          preserve_wrist_branch=True)
-            if not (result.ok and down.ok):
+            if result.ok and down.ok:
+                yield result.q, yaw, []
+
+    def _choose_approach(self, scene: SceneEstimate, target: np.ndarray, opening: float,
+                         candidates: Iterator[tuple[np.ndarray, float, list[np.ndarray]]]
+                         ) -> tuple[list[np.ndarray], float] | None:
+        rejected = []
+        for goal, yaw, tail in candidates:
+            path = joint_move(target, goal, self._joint_step()) + tail
+            try:
+                self._check_bolt_path(scene, [target, *path], opening)
+            except PlanningError:
+                rejected.append((goal, yaw, tail))
                 continue
-            path = joint_move(target, result.q, self._joint_step())
-            if self._into_hex(placement):
-                try:
-                    self._check_bolt_path(scene, [target, *path], self._pregrasp_opening())
-                except PlanningError:
-                    continue
-            st.grasp, st.grasp_yaw = grasp, yaw
-            st.axial_grasp = part.kit.kind == PartKind.BOLT and len(grasp.yaws) == 2
-            self._push(path, self._pregrasp_opening())
-            if washer_grasp is not None:
-                st.washer_tried_yaws.add(yaw)
-            st.phase = Phase.DESCEND
-            return
-        raise PlanningError(f"no reachable grasp for {part.track_id}")
+            return path, yaw
+        for goal, yaw, tail in rejected:
+            try:
+                path = self._overhead_approach(target, goal) + tail
+                self._check_bolt_path(scene, [target, *path], opening)
+            except PlanningError:
+                continue
+            return path, yaw
+        return None
+
+    def _overhead_approach(self, target: np.ndarray, goal: np.ndarray) -> list[np.ndarray]:
+        p = self.params
+        step = self._joint_step()
+        start_pose, goal_pose = self.kin.tcp(target), self.kin.tcp(goal)
+        height = max(start_pose.position[2], goal_pose.position[2], TABLE_Z_M + p.carry_height_m)
+        height += APPROACH_TRANSIT_LIFT_M
+        raised = Pose(np.array([*start_pose.position[:2], height]), start_pose.rotation)
+        over_goal = Pose(np.array([*goal_pose.position[:2], height]), goal_pose.rotation)
+        lift = cartesian_line(self.kin, target, raised, p.cart_speed_mps, step)
+        transit = self.kin.solve_ik(over_goal, goal, local=True, preserve_wrist_branch=True)
+        if not transit.ok:
+            raise PlanningError("no reachable overhead approach")
+        cross = joint_move(lift[-1], transit.q, step)
+        descend = cartesian_line(self.kin, transit.q, goal_pose, p.cart_speed_mps, step)
+        return lift + cross + descend + joint_move(descend[-1], goal, step)
 
     def _plan_bolt_grasp(self, scene: SceneEstimate, part: PartEstimate, target: np.ndarray,
                          grasp: GraspCandidate) -> None:
