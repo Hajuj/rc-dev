@@ -20,7 +20,10 @@ OUT = REPO / "policy" / "kinematics_model.xml"
 
 
 def stripped_robot_spec() -> mujoco.MjSpec:
-    from rc_engine import embodiment
+    try:
+        from rc_engine import embodiment
+    except ImportError as exc:  # dev-only: rc_engine lives in pack/engine, not in the judged image (KSI-019)
+        raise SystemExit("needs the contestant pack's engine on sys.path (pack/engine)") from exc
 
     spec = embodiment.robot_spec()
     # Some bodies take mass from their mesh geoms; pin the compiled inertia before the meshes go.
