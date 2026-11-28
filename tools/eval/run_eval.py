@@ -198,13 +198,14 @@ def results_row(summary: dict[str, dict[str, Any]], config: EvalConfig, meta: di
 
 def save_run(rows: list[dict[str, Any]], config: EvalConfig, meta: dict[str, str], label: str, *,
              record: bool = False, note: str = "", source: str = "eval (local)",
-             extra: dict[str, Any] | None = None) -> Path:
+             extra: dict[str, Any] | None = None, scene_trace: bool = False) -> Path:
     """Print the report table, save runs/<HHMM>-<label>/{episodes.json,report.md}, optionally append the ledger row."""
     summary = summarize(rows)
     table = report_table(summary, config, meta)
     out_dir = REPO_ROOT / "runs" / f"{time.strftime('%H%M')}-{label}"
     out_dir.mkdir(parents=True, exist_ok=True)
-    payload = {"config": config.__dict__, "meta": meta, **(extra or {}), "episodes": rows}
+    payload = {"config": config.__dict__, "meta": meta, **(extra or {}),
+               "scene_trace": scene_trace, "episodes": rows}
     (out_dir / "episodes.json").write_text(json.dumps(payload))
     (out_dir / "report.md").write_text(table + "\n")
     print(table)

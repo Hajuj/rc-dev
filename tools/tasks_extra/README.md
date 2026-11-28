@@ -32,6 +32,8 @@ enumerates legal cells, including non-matching seats and washer/bolt stacks. Eac
 plain and same-kind-decoy layout, and the compositions test both ordered and unordered execution.
 `_matrix/manifest.json` records the seed, pack revision, modifier and cell labels. The engine does not score
 nut-on-bolt goals or upside-down starts. Task files use `visibility: public` for practice-engine access only.
+The frozen 182-task set does not include bolts that start leaning. Its camera and privileged
+scores do not measure leaning-start performance, even though a bolt may end up leaning during a run.
 
 For a comparable camera-only rollout use `RC_EVAL_TASK_PACK_DIR=$HOME/skill-matrix-tasks`, the eval profile,
 rollout seed `31001` and a pinned policy commit and weight revision. For example, after registering GPU and spend
@@ -73,7 +75,8 @@ The pre-submit gate always displays a **skill matrix** column. To populate it, p
 policy commit and weights; identity-less legacy results are not gate inputs. This adds no Modal jobs, and neither a
 missing run nor an infrastructure-incomplete matrix changes the existing public/eval verdict.
 For camera-only ScenePolicy diagnostics, `--scene-trace` records policy phase transitions and the bound
-TaskSpec keyed by episode ID; it does not expose engine state to the policy.
+TaskSpec keyed by episode ID; it does not expose engine state to the policy. Traced runs are
+diagnostic only and cannot be reused by the gate or attached as a matrix gate result.
 
 ## Tasks (29; one JSON file per task, all `"visibility": "public"`, no `wire_id`)
 

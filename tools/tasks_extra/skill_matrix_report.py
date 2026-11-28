@@ -7,9 +7,10 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import fmean
 
-from tools.tasks_extra.skill_matrix import ROLLOUT_SEED, matrix_identity
+from tools.tasks_extra.skill_matrix import FROZEN_IDENTITY, ROLLOUT_SEED, matrix_identity
 
 FIELDS = ("kind", "size", "start", "seat", "support", "bore", "n_steps")
+FROZEN_LIMIT = "The frozen matrix has no leaning bolt starts; its results do not measure those starts."
 GAPS = {
     "Bolt into bore": (1, "The public assembly directly tests a bolt bore; size and pose transfer are plausible."),
     "Nut into hex pocket": (1, "The other required public assembly placement; transfer across kit sizes matters."),
@@ -116,6 +117,8 @@ def render(manifest: dict, results: dict[str, dict], seed: int, profile: str, *,
              "Only scheduled tasks count toward expected episodes; unscheduled cells are not run. Missing",
              "infrastructure episodes are not failures. Multi-step task results appear in each applicable",
              "cell, not as independent placement scores; the overall row counts each task once.", ""]
+    if manifest.get("matrix_identity") == FROZEN_IDENTITY:
+        lines.extend([FROZEN_LIMIT, ""])
     legacy = [label for label, result in results.items() if "matrix_identity" not in result]
     if legacy:
         lines.extend([f"**Unverified legacy matrix identity:** {', '.join(legacy)}; "
@@ -174,9 +177,11 @@ def render_pair(manifest: dict, camera: dict, privileged: dict, seed: int, profi
              f"Code `{camera['meta']['commit']}`, weights `{camera['meta']['weights']}`.", "",
              "Arms show completed / returned (of scheduled); mean partial points on failures; mean points.",
              "Deltas are oracle minus camera, on shared returned episodes. These compare the camera policy",
-             "against its pinned controller with engine scene and goals, not a pure perception ablation.", "",
-             "| " + " | ".join([*fields, "Camera", "Privileged", "Δ completion (pp); Δ points (paired N)"]) + " |",
-             "|" + "---|" * (len(fields) + 3)]
+             "against its pinned controller with engine scene and goals, not a pure perception ablation.", ""]
+    if manifest.get("matrix_identity") == FROZEN_IDENTITY:
+        lines.extend([FROZEN_LIMIT, ""])
+    lines.extend(["| " + " | ".join([*fields, "Camera", "Privileged", "Δ completion (pp); Δ points (paired N)"]) + " |",
+                  "|" + "---|" * (len(fields) + 3)])
     groups = {("Overall", *("" for _ in fields[1:])): set(manifest["tasks"]),
               **dict(sorted(grouped_cells(manifest).items()))}
     for cell, members in groups.items():

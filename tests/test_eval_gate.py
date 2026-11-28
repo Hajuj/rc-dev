@@ -1,6 +1,7 @@
 """B22 pre-submit gate: verdict and run-reuse rules (tools/eval/gate.py), no Modal."""
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,6 +82,10 @@ def test_reuse_runs_that_cover_the_request(monkeypatch) -> None:
     assert not matches(legacy_learned, arm, ["t"], [0], "public", "f864e36a")
     assert matches(legacy_learned, learned_arm, ["t"], [0], "public", "f864e36a")
     assert matches({**learned_payload, "eval_image": "scripted"}, learned_arm, ["t"], [0], "public", "f864e36a")
+    camera = {**learned_payload, "evaluation_mode": "camera"}
+    for provenance in ({}, {"scene_trace": True}):
+        assert not matches({**camera, **provenance}, learned_arm, ["t"], [0], "public", "f864e36a")
+    assert matches({**camera, "scene_trace": False}, learned_arm, ["t"], [0], "public", "f864e36a")
 
 
 def test_fixed_matrix_column_validates_policy_pin_and_schedule(monkeypatch) -> None:
@@ -103,9 +108,23 @@ def test_fixed_matrix_column_validates_policy_pin_and_schedule(monkeypatch) -> N
         gate.matrix_column(manifest, payload, arm, "Org/another")
     with pytest.raises(ValueError, match="camera-only"):
         gate.matrix_column(manifest, {**payload, "evaluation_mode": "privileged"}, arm, "Org/model")
+    camera = {**payload, "evaluation_mode": "camera"}
+    for provenance in ({}, {"scene_trace": True}):
+        with pytest.raises(ValueError, match="tracing disabled"):
+            gate.matrix_column(manifest, {**camera, **provenance}, arm, "Org/model")
+    assert gate.matrix_column(manifest, {**camera, "scene_trace": False}, arm, "Org/model") == column
     payload["config"]["tasks"] = []
     with pytest.raises(ValueError, match="entire matrix"):
         gate.matrix_column(manifest, payload, arm, "Org/model")
+
+
+@pytest.mark.parametrize("scene_trace", [False, True])
+def test_save_run_records_trace_mode(tmp_path, monkeypatch, scene_trace) -> None:
+    monkeypatch.setattr(run_eval, "REPO_ROOT", tmp_path)
+    config = run_eval.EvalConfig(["t"], [0], "public")
+    meta = {"commit": "candidate", "weights": "Org/model@abcdef0", "pack": "a4979fcf"}
+    path = run_eval.save_run([], config, meta, "trace", scene_trace=scene_trace)
+    assert json.loads((path / "episodes.json").read_text())["scene_trace"] is scene_trace
 
 
 def test_cache_rejects_matrix_results_from_another_seed_set(tmp_path, monkeypatch) -> None:

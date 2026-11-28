@@ -184,13 +184,18 @@ def saved_image(payload: dict[str, Any]) -> str:
     return payload.get("meta", {}).get("image", payload.get("eval_image", "scripted"))
 
 
+def untraced(payload: dict[str, Any]) -> bool:
+    # The first producer that supported tracing also began writing evaluation_mode.
+    return payload.get("scene_trace", "evaluation_mode" in payload) is False
+
+
 def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack: str, *,
             matrix_identity: dict | None = None) -> bool:
     """A saved modal_eval run (episodes.json) that can stand in for this arm and profile: same commit, weights, pack
     profile, policy image and matrix identity. Its tasks and seeds cover the request, with at most
     MAX_CACHED_MISSING of those episodes missing. The comparison only pairs episodes both arms have."""
     config, meta = payload.get("config", {}), payload.get("meta", {})
-    if payload.get("evaluation_mode", "camera") != "camera":
+    if payload.get("evaluation_mode", "camera") != "camera" or not untraced(payload):
         return False
     if payload.get("matrix_identity") != matrix_identity:
         return False
@@ -264,6 +269,8 @@ def matrix_column(manifest: dict, payload: dict, arm: Arm, weights_repo: str) ->
         raise ValueError("gate requires the frozen skill matrix")
     if payload.get("evaluation_mode", "camera") != "camera":
         raise ValueError("gate requires the camera-only matrix result")
+    if not untraced(payload):
+        raise ValueError("gate requires a matrix result with tracing disabled")
     meta, config = payload["meta"], payload["config"]
     repo, sep, revision = meta["weights"].rpartition("@")
     if (_full_sha(meta["commit"]) != arm.commit or not sep or repo != weights_repo

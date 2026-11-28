@@ -1,10 +1,12 @@
 import importlib
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 from tools.eval.packs import REPO_ROOT
+from tools.eval import scene_trace
 from tools.eval.scene_trace import trace_state
 from tools.tasks_extra.skill_matrix import (
     FROZEN_IDENTITY, generate, legal_placements, load_matrix_identity, matrix_identity, normalized, public_phrasings,
@@ -191,3 +193,16 @@ def test_scene_trace_records_phase_and_task_binding():
     assert (event["placement"], event["phase"], event["look"], event["ordered"]) == (1, "pregrasp", "part", True)
     assert event["program"] == [{"part": "track1", "seat": "tray", "on": "", "pose": "standing"}]
     assert event["scene"] == {"track1": {"kit": "bolt", "start": "lying"}}
+
+
+def test_scene_trace_failure_preserves_action(monkeypatch):
+    action = {"type": "joint_delta", "values": [0.0] * 6, "gripper": 0.0}
+
+    class Policy:
+        episode = object()
+
+        def act(self, obs):
+            return action
+
+    monkeypatch.setitem(sys.modules, "policy.learned.scene_policy", SimpleNamespace(ScenePolicy=Policy))
+    assert scene_trace.TracedScenePolicy().act({"step": 1}) is action

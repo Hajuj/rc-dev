@@ -268,7 +268,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     note_text = note or label
     if missing:
         note_text += f"; {missing} episodes lost to infra errors"
-    save_run(rows, config, meta, label, record=record, note=note_text,
+    save_run(rows, config, meta, label, record=record, note=note_text, scene_trace=scene_trace,
              source=f"eval (modal {'+'.join(sorted(gpus))})",
              extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
                     "modal_app_id": app.app_id, "matrix_identity": identity,

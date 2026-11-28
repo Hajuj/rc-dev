@@ -33,13 +33,16 @@ def __getattr__(name):
     class TracedScenePolicy(base):
         def act(self, obs):
             action = super().act(obs)
-            if self.episode is not None:
-                marker = trace_state(self.episode)
-                key = (self.episode.episode_id, marker)
-                if key != getattr(self, "_last_trace", None):
-                    self._last_trace = key
-                    print("[scene_trace] " + json.dumps(
-                        {"episode": key[0], "step": obs.get("step"), **marker}), flush=True)
+            try:
+                if self.episode is not None:
+                    marker = trace_state(self.episode)
+                    key = (self.episode.episode_id, marker)
+                    if key != getattr(self, "_last_trace", None):
+                        print("[scene_trace] " + json.dumps(
+                            {"episode": key[0], "step": obs.get("step"), **marker}), flush=True)
+                        self._last_trace = key
+            except Exception:
+                pass
             return action
 
     return TracedScenePolicy
