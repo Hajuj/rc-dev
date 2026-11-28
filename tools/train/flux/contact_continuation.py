@@ -49,14 +49,20 @@ def phase_exposure(billing_start, baseline, logs, reservations, confirmed_zero=(
     tracked = set()
     for name, reserve in reservations.items():
         path = logs / f"{name}.log"
-        match = APP_URL.search(path.read_text()) if path.exists() else None
+        log = path.read_text() if path.exists() else ""
+        match = APP_URL.search(log)
         app_id = match[1] if match else None
         app = apps.get(app_id)
         tracked.add(app_id)
-        if (app and app["state"] == "stopped" and (app_id in posted_by_app or app_id in confirmed_zero)
-                and app.get("stopped_at")
-                and now - datetime.fromisoformat(app["stopped_at"]) >= BILLING_LAG):
-            continue
+        if app_id in posted_by_app or app_id in confirmed_zero:
+            stopped_at = None
+            if app and app["state"] == "stopped" and app.get("stopped_at"):
+                stopped_at = datetime.fromisoformat(app["stopped_at"])
+            elif app is None and match and re.search(
+                    r"App completed\. View run at\s+" + re.escape(match[0]) + r"\s*$", log):
+                stopped_at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+            if stopped_at is not None and now - stopped_at >= BILLING_LAG:
+                continue
         unposted += max(0., reserve - posted_by_app.get(app_id, 0.))
     if any(app_id not in tracked and app["state"] != "stopped" and app["description"].startswith("rc-b28")
            for app_id, app in apps.items()):

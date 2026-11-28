@@ -500,6 +500,27 @@ def test_contact_releases_settled_reserves_but_covers_active_and_unbilled_apps(t
     )
 
 
+def test_contact_releases_billed_completed_apps_missing_from_modal_list(tmp_path, monkeypatch):
+    import os
+
+    from tools.train.flux import contact_continuation as contact
+
+    for name in ("ap-completed", "ap-unbilled", "ap-indeterminate"):
+        path = tmp_path / f"{name}.log"
+        url = f"https://modal.com/apps/{contact.WORKSPACE}/main/{name}"
+        done = f"✓ App completed. View run at \n{url}\n" if name != "ap-indeterminate" else ""
+        path.write_text(f"✓ Initialized. View run at \n{url}\n{done}")
+        os.utime(path, (1, 1))
+    billing = [
+        {"description": "rc-b28-flux-lora", "object_id": name, "cost": ".5"}
+        for name in ("ap-completed", "ap-indeterminate")
+    ]
+    monkeypatch.setattr(contact, "require_workspace", lambda: None)
+    monkeypatch.setattr(contact, "modal_json", lambda entry, *args: [] if entry == "app" else billing)
+    reserves = dict.fromkeys(("ap-completed", "ap-unbilled", "ap-indeterminate"), 2.)
+    assert contact.phase_exposure("2026-11-28", 0., tmp_path, reserves) == pytest.approx((1., 3.5))
+
+
 def test_contact_waits_for_posting_before_reusing_headroom(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
