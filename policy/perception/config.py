@@ -119,3 +119,19 @@ GRIPPER_PAD_VAL_MAX: int = 165
 GRIPPER_PAD_SAT_MAX: int = 30
 GRIPPER_MIN_AREA_PX: int = 250
 GRIPPER_MARGIN_PX: int = 26
+
+# Close-look rims on the fixture top plane (fixture_v3.json and fixture.py in the venue engine).
+REFINE_BORE_CHAMFER_M: float = 0.008
+REFINE_HEX_CHAMFER_M: float = 0.004
+REFINE_BORE_FACETS: int = 24
+# The coarse fixture prior shifts the seat by translation plus yaw times its lever arm.
+REFINE_SEAT_SEARCH_M: float = 0.014
+REFINE_SEAT_YAW_SEARCH_DEG: float = 4.0
+REFINE_SEAT_COARSE_STEP_M: float = 0.001
+REFINE_SEAT_FINE_STEP_M: float = 0.00025
+REFINE_SEAT_EDGE_PROBE_M: float = 0.00065
+REFINE_SEAT_EDGE_MIN_CONTRAST: float = 4.0
+REFINE_SEAT_EDGE_CONTRAST_CAP: float = 20.0
+REFINE_SEAT_EDGE_MIN_SUPPORT: float = 0.45
+REFINE_SEAT_WARP_M_PER_PX: float = 0.00045
+REFINE_PART_SHORTLIST: int = 2

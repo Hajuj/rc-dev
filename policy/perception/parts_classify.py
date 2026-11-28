@@ -13,6 +13,7 @@ from policy.common.kit import KIT, KitPart, PartKind
 from policy.common.types import PartEstimate, StartState
 
 from .camera import Camera
+from .config import REFINE_PART_SHORTLIST
 
 _MAX_PRIOR_ERROR_MM = 35
 _MIN_BLOB_AREA_PX = 140
@@ -144,9 +145,11 @@ def _foreground(mask: np.ndarray, pixel: np.ndarray) -> tuple[np.ndarray, np.nda
     return target, contour[:, 0, :].astype(float) + 0.5
 
 
-def _screen(camera: Camera, origin_mm: np.ndarray, observed: np.ndarray) -> list[tuple]:
+def _screen(camera: Camera, origin_mm: np.ndarray, observed: np.ndarray, part_id: str = "") -> list[tuple]:
     shortlisted = []
     for shape, angles, rotation, vertices in _BANK:
+        if part_id and shape.part.part_id != part_id:
+            continue
         points = _world_points(vertices, rotation, np.zeros(2), origin_mm)
         uv = _project(points, camera)
         if not np.isfinite(uv).all():
@@ -243,13 +246,45 @@ def _fit(foreground: tuple[np.ndarray, np.ndarray], camera: Camera,
     return best
 
 
-def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.ndarray) -> PartEstimate:
+def _fit_known(foregrounds: list[tuple[np.ndarray, np.ndarray]], camera: Camera,
+               prior: np.ndarray, fallback: PartEstimate, part_id: str) -> PartEstimate:
+    """Rank coarse fits across masks before paying for nonlinear refinement."""
+    origin_mm = prior * 1000
+    candidates = []
+    for target, contour in foregrounds:
+        filled = target.copy()
+        cv2.fillPoly(filled, [np.rint(contour - 0.5).astype(np.int32)], 1)
+        observed = _support(contour)
+        extent = np.linalg.norm(np.ptp(contour, axis=0))
+        for error, shape, vertices, angles, offset in _screen(camera, origin_mm, observed, part_id):
+            rotation = _angles(shape, np.asarray(angles[0]), np.asarray(angles[1]))
+            points = _world_points(vertices, rotation, offset, origin_mm)[0]
+            pos = (points[0] - rotation[0] @ vertices[0]) * 0.001
+            penalty = 0.5 * np.sqrt(error) / extent
+            if shape.state == StartState.HEAD_UP:
+                penalty += _TIP_BALANCE_PENALTY
+            score = _silhouette(shape, camera, pos, rotation[0], target, filled) - penalty
+            candidates.append((score, shape, vertices, angles, offset, observed, target, filled, penalty))
+    best = fallback
+    for _, shape, vertices, angles, offset, observed, target, filled, penalty in sorted(
+            candidates, key=lambda row: row[0], reverse=True)[:REFINE_PART_SHORTLIST]:
+        pos, rot = _refine(shape, vertices, angles, offset, camera, origin_mm, observed)
+        score = _silhouette(shape, camera, pos, rot, target, filled) - penalty
+        if score >= _MIN_IOU and score > best.confidence:
+            quat = Rotation.from_matrix(rot).as_quat(scalar_first=True)
+            best = PartEstimate("", part_id, tuple(pos.tolist()), tuple(quat.tolist()), shape.state, score)
+    return best
+
+
+def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.ndarray,
+                  *, part_id: str = "") -> PartEstimate:
     """Classify the part near base-frame `xy` and return its body origin and WXYZ rotation.
 
     The image is BGR and the wrist should look down from roughly 20 cm above the table. The
     returned track ID is empty: the caller owns association with the original detection.
     A poor silhouette match returns an unresolved estimate at the supplied prior. Rotation
     around a round part or between equivalent hex flats is only observable up to symmetry.
+    If a kit ID is supplied, only geometries for that part are considered.
     """
     prior = np.asarray(xy, dtype=float)
     fallback = PartEstimate("", "", (float(prior[0]), float(prior[1]), TABLE_Z_M),
@@ -270,14 +305,20 @@ def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.
                    & (red_minus_blue <= _MAX_RED_MINUS_BLUE))
     best = fallback
     previous = None
+    foregrounds = []
     masks = (bright, bright | cool_shadow,
              *(bright | ((sat <= s) & (value >= v)) for s, v in _SHADOW_THRESHOLDS))
     for mask in masks:
         foreground = _foreground(mask.astype(np.uint8), pixel)
         if foreground is None or (previous is not None and np.array_equal(previous, foreground[0])):
             continue
+        previous = foreground[0]
+        if part_id:
+            foregrounds.append(foreground)
+            continue
         best = _fit(foreground, camera, prior, best)
         if best.confidence >= _STRONG_IOU:
             break
-        previous = foreground[0]
+    if part_id:
+        return _fit_known(foregrounds, camera, prior, fallback, part_id)
     return best
