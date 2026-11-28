@@ -124,12 +124,15 @@ def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, setting
     packs = build_task_packs("/tmp/rc-packs")
     work = lanes([tuple(job) for job in jobs], settings["pairs"])
     with EngineProcesses(len(work), extra_args=("--task-packs", str(packs))) as engines, ExitStack() as stack:
-        servers = [stack.enter_context(PolicyServer(weights, port=POLICY_BASE_PORT + i)) for i in range(len(work))]
+        servers = [stack.enter_context(PolicyServer(weights, port=POLICY_BASE_PORT + i,
+                                                    log_path=Path(f"/tmp/policy-{i}.log"))) for i in range(len(work))]
         with ThreadPoolExecutor(max_workers=len(work)) as pool:
             results = list(pool.map(lambda i: _run_lane(engines.urls[i], servers[i].url, work[i], settings),
                                     range(len(work))))
         gl = engines.gl
     return {"rows": [row for rows, _ in results for row in rows], "errors": [e for _, errs in results for e in errs],
+            "policy_logs": {", ".join(f"{t}/{s}" for t, s in work[i]): server.log_tail()
+                            for i, server in enumerate(servers)},
             "weights_sha": sha, "renderer": gl_renderer(gl), "seconds": round(time.perf_counter() - started, 1)}
 
 
@@ -167,6 +170,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
 
     rows: list[dict[str, Any]] = []
     errors: list[str] = []
+    policy_logs: dict[str, str] = {}
     shas: set[str] = set()
     gpus: set[str] = set()
     started = time.perf_counter()
@@ -177,6 +181,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
             continue
         rows += out["rows"]
         errors += out["errors"]
+        policy_logs.update(out["policy_logs"])
         shas.add(out["weights_sha"])
         gpus.add(_gpu_name(out["renderer"]))
         print(f"[modal_eval] shard done: {len(out['rows'])} episodes in {out['seconds']} s "
@@ -194,6 +199,9 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     save_run(rows, config, meta, label, record=record, note=note_text,
              source=f"eval (modal {'+'.join(sorted(gpus))})",
              extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
-                    "weights_sha": sorted(shas)})
+                    "weights_sha": sorted(shas), "policy_logs": policy_logs})
+    noisy = [lane for lane, text in policy_logs.items() if "Traceback" in text or "error" in text.lower()]
+    if noisy:
+        print(f"\npolicy logged errors in {len(noisy)} lane(s) (episodes.json 'policy_logs'): {noisy[:3]}", flush=True)
     if errors:
         print(f"\n{len(errors)} infra errors ({missing} episodes missing):\n" + "\n".join(errors), flush=True)

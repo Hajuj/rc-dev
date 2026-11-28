@@ -17,6 +17,7 @@ import argparse
 import importlib
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -33,6 +34,7 @@ RESULTS_MD = REPO_ROOT / "docs" / "results.md"
 ACT_BUDGET_S = 60.0  # per-repetition /act budget on the dashboard (Run rules v7); the pack still says 90
 POLICY_PORT = 8080
 READY_TIMEOUT_S = 600.0
+ACCESS_LINE = re.compile(r'"(GET|POST) /\w+ HTTP/1\.[01]" \d{3}')
 
 
 def _runner() -> tuple[Any, Any, Any, Any]:
@@ -194,10 +196,12 @@ def _pack_revision() -> str:
 class PolicyServer:
     """Our policy through the SDK server (`python -m rc_sdk`), like the class entry point is served."""
 
-    def __init__(self, weights: Path, python: str = sys.executable, port: int = POLICY_PORT) -> None:
+    def __init__(self, weights: Path, python: str = sys.executable, port: int = POLICY_PORT,
+                 log_path: Path | None = None) -> None:
         # One server per engine: the policy keeps one episode's state at a time (policy/episode.py).
-        self.weights, self.python, self.port = weights, python, port
+        self.weights, self.python, self.port, self.log_path = weights, python, port, log_path
         self.proc: subprocess.Popen[bytes] | None = None
+        self._log: Any = None
 
     @property
     def url(self) -> str:
@@ -206,7 +210,10 @@ class PolicyServer:
     def __enter__(self) -> PolicyServer:
         env = {**os.environ, "RC_WEIGHTS_DIR": str(self.weights),
                "PYTHONPATH": os.pathsep.join([str(REPO_ROOT / "rc_sdk"), str(REPO_ROOT)])}
-        self.proc = subprocess.Popen([self.python, "-m", "rc_sdk", "--port", str(self.port)], cwd=REPO_ROOT, env=env)
+        if self.log_path is not None:  # many servers in one container: keep their per-request lines out of stdout
+            self._log = self.log_path.open("wb")
+        self.proc = subprocess.Popen([self.python, "-m", "rc_sdk", "--port", str(self.port)], cwd=REPO_ROOT, env=env,
+                                     stdout=self._log, stderr=subprocess.STDOUT if self._log else None)
         deadline = time.monotonic() + READY_TIMEOUT_S
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
@@ -225,6 +232,15 @@ class PolicyServer:
                 self.proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        if self._log is not None:
+            self._log.close()
+
+    def log_tail(self, lines: int = 40) -> str:
+        """The server's own output (policy logs, tracebacks) without the per-request access lines."""
+        if self.log_path is None or not self.log_path.is_file():
+            return ""
+        text = self.log_path.read_text(errors="replace").splitlines()
+        return "\n".join([line for line in text if not ACCESS_LINE.search(line)][-lines:])
 
 
 def main(argv: list[str] | None = None) -> int:
