@@ -1,0 +1,8 @@
+name: main-c06ff85
+owner: Matteo
+branch: main
+sha: c06ff85
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: main after #41 budget guard, #45 survey persistence, #42 goal_occupancy fallback
