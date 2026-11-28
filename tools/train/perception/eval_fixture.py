@@ -204,16 +204,20 @@ def main(argv: list[str] | None = None) -> int:
             t["task_id"] for t in json.load(urllib.request.urlopen(args.engine + "/tasks", timeout=60))["tasks"]
         ]
         profile_opts = json.loads(args.profile.read_text()) if args.profile else {}
+        has_profile = "profile" in profile_opts
         rows = []
         for task in tasks:
             for i, seed in enumerate(parse_seeds(args.seeds)):
-                room_list = list(ROOMS) if args.rooms == "all" else [
-                    ROOMS[i % len(ROOMS)] if args.rooms == "cycle" else args.rooms
-                ]
+                if has_profile:
+                    room_list = ["seed"]
+                elif args.rooms == "all":
+                    room_list = list(ROOMS)
+                else:
+                    room_list = [ROOMS[i % len(ROOMS)] if args.rooms == "cycle" else args.rooms]
                 for room_arg in room_list:
                     body: dict = {"task_id": task, "seed": seed, "max_steps": 1200, "render_pose": True}
                     opts = dict(profile_opts)
-                    if room_arg != "seed":
+                    if room_arg != "seed" and not has_profile:
                         opts["room"] = room_arg
                     if opts:
                         body["options"] = opts
