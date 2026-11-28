@@ -34,7 +34,7 @@ image = (
 app = modal.App("rc-b15-refine")
 
 
-@app.function(image=image, gpu=GPU_TYPES, cpu=CPU, memory=MEMORY_MIB, timeout=3600, max_containers=28,
+@app.function(image=image, gpu=GPU_TYPES, cpu=CPU, memory=MEMORY_MIB, timeout=3600, max_containers=12,
               include_source=False)
 def evaluate(cases: list[tuple]) -> dict:
     from tools.eval.packs import build_task_packs
