@@ -126,6 +126,44 @@ def test_bolt_retreat_clears_fixture_while_backing_off_in_camera_mode(kin, monke
                                + [0, 0, p.retreat_height_m])
 
 
+@pytest.mark.parametrize("on_edge", [False, True])
+@pytest.mark.parametrize("blocked", [False, True])
+def test_hex_pickup_checks_transit_before_queuing_motion(kin, monkeypatch, on_edge, blocked) -> None:
+    from types import SimpleNamespace
+
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller.motion import PlanningError
+    from policy.controller.state_machine import Controller
+
+    q = np.asarray(HOME_Q)
+    goal = q + [0.0, 0.01, 0.0, 0.0, 0.0, 0.0]
+    controller = Controller(kin)
+    controller._plan_start = q
+    orientation = (2 ** -0.5, 2 ** -0.5, 0.0, 0.0) if on_edge else (1.0, 0.0, 0.0, 0.0)
+    part = PartEstimate("nut", "nut_m30", (0.6, -0.3, -0.16), orientation)
+    scene = SceneEstimate(FixtureEstimate((0.56, 0.01, -0.187), 0.0), (part,))
+    spec = TaskSpec((Placement("nut", "hex_m30"),))
+    original_solve = kin.solve_ik
+    monkeypatch.setattr(kin, "solve_ik", lambda *_, **__: SimpleNamespace(ok=True, q=goal))
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [goal])
+    checks = []
+
+    def check(_scene, path, opening):
+        np.testing.assert_array_equal(path[0], q)
+        np.testing.assert_array_equal(path[-1], goal)
+        assert opening == (0.0 if on_edge else 1.0)
+        checks.append(path)
+        if blocked:
+            raise PlanningError("unsafe transit")
+
+    monkeypatch.setattr(controller, "_check_bolt_path", check)
+    controller._advance(scene, spec, q, 1.0, None)
+    assert checks
+    assert any(np.array_equal(target, goal) for target, _ in controller._queue) is not blocked
+    assert bool(controller.state.notes) is blocked
+    monkeypatch.setattr(kin, "solve_ik", original_solve)
+
+
 @pytest.mark.parametrize("drop_m", [0.105, 0.18])
 def test_tray_release_clears_fixture_with_gripper_and_part(drop_m: float) -> None:
     from policy.common.config import TABLE_Z_M

@@ -144,7 +144,7 @@ class Controller:
             elif st.phase == Phase.PREGRASP:
                 rot = quat_to_matrix(part.orientation)
                 if part.kit.kind == PartKind.NUT and classify_nut(rot) == StartState.ON_EDGE:
-                    self._topple(part, target)
+                    self._topple(scene, part, placement, target)
                 else:
                     self._pregrasp(scene, part, placement, target)
             elif st.phase == Phase.DESCEND:
@@ -314,7 +314,12 @@ class Controller:
         seat = SEATS.get(placement.seat)
         return seat is not None and seat.kind == SeatKind.HOLE
 
-    def _topple(self, part: PartEstimate, target: np.ndarray) -> None:
+    @staticmethod
+    def _into_hex(placement: Placement) -> bool:
+        seat = SEATS.get(placement.seat)
+        return seat is not None and seat.kind == SeatKind.HEX_POCKET
+
+    def _topple(self, scene: SceneEstimate, part: PartEstimate, placement: Placement, target: np.ndarray) -> None:
         """Push a nut standing on a flat over onto its face, then plan the grasp again from the new scene."""
         st, p = self.state, self.params
         st.topples += 1
@@ -336,6 +341,8 @@ class Controller:
                 path += cartesian_line(self.kin, path[-1], Pose(end + [0.0, 0.0, p.approach_height_m],
                                                                 tcp_rotation(heading)),
                                        p.cart_speed_mps, p.max_joint_step_rad)
+                if self._into_hex(placement):
+                    self._check_bolt_path(scene, [target, *path], CLOSED)
             except PlanningError:
                 continue
             self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
@@ -385,6 +392,11 @@ class Controller:
             if not down.ok:
                 continue
             path = joint_move(target, result.q, self._joint_step())
+            if self._into_hex(placement):
+                try:
+                    self._check_bolt_path(scene, [target, *path], self._pregrasp_opening())
+                except PlanningError:
+                    continue
             st.grasp, st.grasp_yaw = grasp, yaw
             st.axial_grasp = part.kit.kind == PartKind.BOLT and len(grasp.yaws) == 2
             self._push(path, self._pregrasp_opening())
