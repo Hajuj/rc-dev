@@ -35,6 +35,7 @@ except ImportError as exc:  # dev-only: Modal is not in the judged image, which 
     raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
 
 from tools.eval.modal_engine import GPU, EngineProcesses, gl_renderer
+from tools.run_meta import app_tags, max_gpus
 from tools.eval.shards import (Job, by_task, judged_pins, lanes, parse_seeds, planned_cost_usd, resolve_tasks,
                                shard_jobs)
 
@@ -48,7 +49,8 @@ WARMUP_ACTS = 3
 ENGINE_READY_S = 90.0  # engines are ready in seconds, but ~1 start in 4 hangs in warm-up: restart it in place
 ENGINE_RESTARTS = 2
 SHARD_RETRIES = 2  # infra errors only: a shard that raises (engine never ready, container lost) runs again
-MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS", "10"))
+# RC_EVAL_MAX_CONTAINERS (set per arm by gate/arena) wins; else the workspace-wide RC_MODAL_MAX_GPUS; else 10.
+MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS") or max_gpus(10))
 # GPU fallbacks in order: L4s alone queued 10-13 min, and any NVIDIA GPU renders through EGL. RC_ENGINE_GPU=none: CPU.
 GPUS: list[str] | None = None if GPU is None else [
     g.strip() for g in os.environ.get("RC_EVAL_GPUS", f"{GPU},A10G,L40S").split(",") if g.strip()]
@@ -97,7 +99,7 @@ eval_image = (
     .add_local_dir(REPO_ROOT / "tools", "/root/tools", ignore=SKIP)  # the harness itself: always this checkout
 )
 
-app = modal.App("rc-eval")
+app = modal.App("rc-eval", tags=app_tags("rc-eval"))
 
 
 def _run_lane(engine_url: str, policy_url: str, jobs: list[Job], settings: dict[str, Any]) -> tuple[list, list]:
