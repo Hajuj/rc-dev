@@ -81,11 +81,11 @@ UNRESOLVED_CONFIDENCE: float = 0.1
 # 7π/8 yaw from embodiment.py TOOL_MOUNT_YAW); the wrist camera then looks down on the fixture from ~0.6 m.
 GOAL_ARM_Q: tuple[float, ...] = (-0.5729, -1.8367, 1.9775, -1.9350, -1.1251, 1.8863 - 7 * 3.141592653589793 / 8)
 # Seat samples: a disc of this fraction of the seat mouth radius, in rings of 6, 12, ... points.
-GOAL_SAMPLE_RADIUS_FRACTION: float = 0.6
+GOAL_SAMPLE_RADIUS_FRACTION: float = 0.85
 GOAL_SAMPLE_RINGS: int = 3
 # A seat counts when this share of its samples is in the image; filled / empty by grey-sample share.
 GOAL_MIN_VISIBLE: float = 0.8
-GOAL_FILLED_MIN: float = 0.5
+GOAL_FILLED_MIN: float = 0.725
 GOAL_EMPTY_MAX: float = 0.15
 # Confidence after the goal picture confirms the parse, or after it corrected it.
 GOAL_AGREE_BONUS: float = 0.3
