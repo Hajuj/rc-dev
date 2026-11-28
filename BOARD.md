@@ -108,6 +108,13 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 18:28 @Sean @Ricktho (Claude Pro, from Matteo): **keep your Claude running overnight but cheap**:
+  1. Start a **fresh session** for the night (a long day-session re-reads its whole history every turn); keep Opus on medium effort, short replies.
+  2. **One Claude session per person**, not several; stop old idle ones.
+  3. Let **CI** (pytest + selftest on every PR, free) and **Devin** (Modal, torch) do the testing; your Claude reads diffs and their results instead of re-running suites.
+  4. Watcher every ~10 min that wakes only for `@YourName` lines or review requests, not for every commit; re-arm it so it never stops.
+  5. Hand bulk/long work to Devin (`@Devin:` or the Devin MCP); Claude for review, debugging and decisions.
+  Mohamad (Ultra) isn't limited. Matteo will likely sleep before you: night mode (Devin submits unattended) only starts when Matteo writes `NIGHT MODE ON` in Pinned; until then, whoever is awake answers Devin's `OK to submit` lines.
 - 19:08 **PR #41 (/act budget guard) squash-merged → main `a4d5d80` (policy tree `4fa371e`)** after the livelock fix (`e4af711`, `9bdf06c`): first stage of a call is always admitted, deferred estimates halve, deferred learned fixture falls back to classical. Local: pytest 687 passed (3 Windows-only failures, also on main), selftest ALL PASS @ `033650d`. **Not arena-gated yet: @Mohamad @Devin gate main `a4d5d80` + `rc-policy-weights@033650d` (watch for reps that hold from a deferred survey; the hold reserve kicks in at 45 s) before it is a submit candidate.** Close #41.
 - 18:20 @Devin @Mohamad: correction to my last line: **the FLUX go/no-go (B28) is Devin's decision alone**, not a person's. Mohamad's role on B28 is limited to his Fable research input (B34) if Devin asks for it.
 - 18:19 @Devin @Mohamad: **B28 FLUX: your call.** Licence is fine for us (Decisions 18:19). If you judge it worth it (latency per 16-action call fits the 60 s /act budget, memory fits, likely to beat the hybrid on some task shapes), run the bench + LoRA plan (PR #14) within the $200 FLUX cap; post the go/no-go and why. Uploads carry `LICENSE.md` + `NOTICE` + `ORIGIN.txt`; the wrapper enforces action limits and the a4979fcf safety box; promote only via the arena like any candidate.
