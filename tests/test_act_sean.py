@@ -14,7 +14,7 @@ from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD  # noqa: E402
 from policy.learned.act_sean import ACTION_DIM, CAMERAS, CHUNK, IMAGE_KEYS, SeanACTPolicy, safe_chunk  # noqa: E402
 from policy.safety import hold, validate_action  # noqa: E402
 from tools.train.act_sean.dataset import Demo, normalization  # noqa: E402
-from tools.train.act_sean.train import verify_action  # noqa: E402
+from tools.train.act_sean.train import checkpoint_due, load_warm_start, verify_action  # noqa: E402
 
 
 def test_dart_labels_anchor_clean_targets_to_executed_state():
@@ -106,3 +106,23 @@ def test_offline_verify_rejects_inference_error_without_rejecting_safety_hold(mo
     monkeypatch.setattr(agent, "_act", failed_inference)
     with pytest.raises(RuntimeError, match="fell back to a hold"):
         verify_action(agent, obs)
+
+
+def test_continuation_checkpoints_absolute_steps_and_final_partial_interval():
+    assert not checkpoint_due(8_001, 14_001, False)
+    assert checkpoint_due(10_000, 14_001, False)
+    assert checkpoint_due(14_001, 14_001, False)
+    assert checkpoint_due(10_022, 14_001, True)
+
+
+def test_warm_start_uses_strict_checkpoint_loading_and_same_normalization(monkeypatch, tmp_path):
+    (tmp_path / "normalization.json").write_text('{"state_mean": [0.5]}')
+    calls = []
+    monkeypatch.setitem(sys.modules, "safetensors.torch",
+                        SimpleNamespace(load_model=lambda *args, **kwargs: calls.append((args, kwargs))))
+    model = object()
+    load_warm_start(model, tmp_path, {"state_mean": [0.5]}, "cuda")
+    assert calls == [((model, str(tmp_path / "model.safetensors")), {"strict": True, "device": "cuda"})]
+    with pytest.raises(ValueError, match="normalization does not match"):
+        load_warm_start(model, tmp_path, {"state_mean": [0.3]}, "cuda")
+    assert len(calls) == 1

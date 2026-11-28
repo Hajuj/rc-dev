@@ -20,6 +20,7 @@ from tools.train.act_sean.dataset import TrainingFrames, load_demo, normalizatio
 
 BATCH = 32
 HOLDOUT_MODULUS = 11
+CHECKPOINT_INTERVAL = 2000
 
 
 def verify_action(agent: SeanACTPolicy, observation: dict) -> int:
@@ -56,8 +57,21 @@ def _device_batch(batch: dict, device: str) -> dict:
     return out
 
 
+def checkpoint_due(step: int, end_step: int, expired: bool) -> bool:
+    return step % CHECKPOINT_INTERVAL == 0 or step == end_step or expired
+
+
+def load_warm_start(model, folder: Path, stats: dict, device: str) -> None:
+    from safetensors.torch import load_model
+
+    if json.loads((folder / "normalization.json").read_text()) != stats:
+        raise ValueError("warm-start normalization does not match the training split")
+    load_model(model, str(folder / "model.safetensors"), strict=True, device=device)
+
+
 def fit(
     baseline: Path, dart: Path, out: Path, steps: int, seconds: int, provenance: dict, commit: Callable,
+    *, resume: tuple[Path, int] | None = None,
 ) -> dict:
     import cv2
     import torch
@@ -93,16 +107,21 @@ def fit(
                              **loader_options(held_workers))
     device = "cuda"
     model = build_model(device)
+    step = 0
+    if resume is not None:
+        folder, step = resume
+        load_warm_start(model, folder, stats, device)
+    end_step = step + steps
     optimizer = torch.optim.AdamW(model.get_optim_params(), lr=model.config.optimizer_lr,
                                   weight_decay=model.config.optimizer_weight_decay, fused=True)
     folder = out / "best"
     out.mkdir(parents=True, exist_ok=True)
     best = math.inf
     result = {}
-    step = 0
     print(f"[act_sean] lerobot={importlib.metadata.version('lerobot')} train={len(train_demos)} "
-          f"holdout={len(held_demos)} frames={len(training)} gpu={torch.cuda.get_device_name()}", flush=True)
-    while step < steps:
+          f"holdout={len(held_demos)} frames={len(training)} start_step={step} gpu={torch.cuda.get_device_name()}",
+          flush=True)
+    while step < end_step:
         for batch in train_loader:
             step += 1
             model.train()
@@ -119,7 +138,9 @@ def fit(
             if step == 1 or step % 100 == 0:
                 print(f"[act_sean] step={step} loss={float(loss):.4f} elapsed_s={time.monotonic() - started:.1f}",
                       flush=True)
-            if step == 250 or step % 1000 == 0 or step == steps or expired:
+            evaluate = (checkpoint_due(step, end_step, expired) if resume is not None
+                        else step == 250 or step % 1000 == 0 or step == end_step or expired)
+            if evaluate:
                 scores = []
                 model.eval()
                 with torch.inference_mode(), torch.autocast(device_type="cuda", dtype=torch.bfloat16):
@@ -128,15 +149,17 @@ def fit(
                         scores.append(float(metric))
                 score = float(np.mean(scores))
                 print(f"[act_sean] step={step} holdout_normalized_l1={score:.4f}", flush=True)
-                if math.isfinite(score) and score < best:
+                if math.isfinite(score) and (resume is not None or score < best):
                     best = score
-                    model.save_pretrained(folder)
-                    (folder / "normalization.json").write_text(json.dumps(stats) + "\n")
+                    snapshot = folder if resume is None else out / f"step-{step}"
+                    model.save_pretrained(snapshot)
+                    (snapshot / "normalization.json").write_text(json.dumps(stats) + "\n")
                     result = {**provenance, "step": step, "holdout_normalized_l1": score,
                               "train_episodes": len(train_demos), "holdout_episodes": len(held_demos)}
-                    (out / "best.json").write_text(json.dumps(result) + "\n")
+                    metadata = out / "best.json" if resume is None else snapshot / "metadata.json"
+                    metadata.write_text(json.dumps(result) + "\n")
                     commit()
-            if step >= steps or expired:
+            if step >= end_step or expired:
                 break
         if time.monotonic() - started >= seconds:
             break

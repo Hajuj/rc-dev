@@ -24,6 +24,10 @@ OUTPUT = Path("/checkpoints")
 DEMOS = modal.Volume.from_name("rc-act-sean-training-data", create_if_missing=True)
 RESULTS = modal.Volume.from_name("rc-act-sean-checkpoints", create_if_missing=True)
 FIT_TIMEOUT = 3600
+CONTINUATION_SECONDS = 3 * 3600
+WARM_CODE_REVISION = "cf7941d86fb3cfd8dc5825b771acb4213fc185a3"
+WARM_MODEL_REVISION = "97ea18c569c97699606b277fbe3ff77188edb285"
+WARM_STEP = 8000
 app = modal.App(APP, tags=app_tags(APP))
 judged = (
     modal.Image.from_registry(IMAGE_REF, add_python=None)
@@ -73,9 +77,40 @@ def train(dart_revision: str, git_revision: str, steps: int = 12000, seconds: in
     return result
 
 
+def _checkpoint(dart_revision: str, git_revision: str, step: int | None) -> tuple[Path, Path]:
+    run = OUTPUT / git_revision / dart_revision
+    if step is None:
+        return run / "best", run / "best.json"
+    snapshot = run / f"step-{step}"
+    return snapshot, snapshot / "metadata.json"
+
+
+@app.function(image=judged, volumes={str(DATA): DEMOS.read_only(), str(OUTPUT): RESULTS},
+              cpu=16, memory=98304, gpu="H100", timeout=CONTINUATION_SECONDS + 300,
+              block_network=True, max_containers=1)
+def continue_train(dart_revision: str, git_revision: str) -> dict:
+    from tools.train.act_sean.train import fit
+
+    if any(not re.fullmatch(r"[0-9a-f]{40}", rev) for rev in (dart_revision, git_revision)):
+        raise ValueError("dataset and code revisions must be full commit SHAs")
+    warm, meta = _checkpoint(dart_revision, WARM_CODE_REVISION, None)
+    if json.loads(meta.read_text())["step"] != WARM_STEP:
+        raise ValueError("expected the published step-8000 checkpoint")
+    out = OUTPUT / git_revision / dart_revision
+    out.mkdir(parents=True, exist_ok=False)
+    RESULTS.commit()
+    result = fit(DATA / "rc-act-demos" / BASE_REVISION, DATA / "rc-act-sean" / dart_revision,
+                 out, 200000, CONTINUATION_SECONDS,
+                 {"baseline_revision": BASE_REVISION, "dart_revision": dart_revision,
+                  "git_revision": git_revision, "image": IMAGE_REF, "warm_step": WARM_STEP,
+                  "warm_revision": WARM_MODEL_REVISION}, RESULTS.commit, resume=(warm, WARM_STEP))
+    print(f"[act_sean] continuation result {json.dumps(result)}", flush=True)
+    return result
+
+
 @app.function(image=judged, volumes={str(OUTPUT): RESULTS.read_only()},
               cpu=4, memory=8192, timeout=240, block_network=True)
-def verify(dart_revision: str, git_revision: str, jpeg: bytes) -> dict:
+def verify(dart_revision: str, git_revision: str, jpeg: bytes, step: int | None = None) -> dict:
     import base64
     import os
 
@@ -83,24 +118,27 @@ def verify(dart_revision: str, git_revision: str, jpeg: bytes) -> dict:
     from policy.learned.act_sean import CAMERAS, SeanACTPolicy
     from tools.train.act_sean.train import verify_action
 
-    folder = OUTPUT / git_revision / dart_revision
-    os.environ["RC_WEIGHTS_DIR"] = str(folder / "best")
+    if step is not None:
+        RESULTS.reload()
+    weights, meta = _checkpoint(dart_revision, git_revision, step)
+    os.environ["RC_WEIGHTS_DIR"] = str(weights)
     agent = SeanACTPolicy()
     agent.load()
     views = dict.fromkeys(CAMERAS, base64.b64encode(jpeg).decode("ascii"))
     obs = {"episode_id": "offline-act-sean", "step": 0, "goal": views, "images": views,
            "proprio": {"joint_pos": HOME_Q, "gripper": 1.0}}
-    return {"actions": verify_action(agent, obs), **json.loads((folder / "best.json").read_text())}
+    return {"actions": verify_action(agent, obs), **json.loads(meta.read_text())}
 
 
 @app.function(image=base_image, volumes={str(OUTPUT): RESULTS}, cpu=2, memory=4096, timeout=600,
               secrets=[HF_SECRET], max_containers=1)
-def publish(dart_revision: str, git_revision: str) -> dict:
+def publish(dart_revision: str, git_revision: str, step: int | None = None) -> dict:
     from tools.hf_push import push
 
-    folder = OUTPUT / git_revision / dart_revision
-    metadata = json.loads((folder / "best.json").read_text())
-    weights = folder / "best"
+    if step is not None:
+        RESULTS.reload()
+    weights, meta = _checkpoint(dart_revision, git_revision, step)
+    metadata = json.loads(meta.read_text())
     (weights / "README.md").write_text(
         f"# Sean ACT v2\n\nLeRobot ACT with three live and three goal cameras and 16-step chunks. "
         f"Trained on the Reality Check team expert demos and phase-gated DART episodes. "
@@ -110,10 +148,45 @@ def publish(dart_revision: str, git_revision: str) -> dict:
         f"\x60\x60\x60json\n{json.dumps(metadata, indent=2)}\n\x60\x60\x60\n",
     )
     result = push("model", weights, MODEL_REPO, board=False,
-                  message=f"B43 ACT v2, best holdout checkpoint at step {metadata['step']}")
+                  message=f"B43 ACT v2, {'best holdout' if step is None else 'continuation'} checkpoint "
+                          f"at step {metadata['step']}")
     output = {**metadata, "repo_id": result.repo_id, "revision": result.sha, "url": result.url}
     print(f"[act_sean] published {json.dumps(output)}", flush=True)
     return output
+
+
+@app.function(image=base_image, cpu=0.25, memory=512, timeout=CONTINUATION_SECONDS + 1800, max_containers=1)
+def continue_pipeline(dart_revision: str, git_revision: str, jpeg: bytes) -> dict:
+    fit_call = continue_train.spawn(dart_revision, git_revision)
+    print(f"[act_sean] continuation fit call {fit_call.object_id}", flush=True)
+    run = f"/{git_revision}/{dart_revision}"
+    published: dict[int, dict] = {}
+
+    def publish_ready() -> None:
+        try:
+            entries = RESULTS.listdir(run, recursive=True)
+        except FileNotFoundError:
+            return
+        paths = (Path(entry.path) for entry in entries)
+        steps = sorted(int(m[1]) for path in paths if path.name == "metadata.json"
+                       and (m := re.fullmatch(r"step-(\d+)", path.parent.name)))
+        for step in steps:
+            if step in published:
+                continue
+            verified = verify.remote(dart_revision, git_revision, jpeg, step)
+            print(f"[act_sean] offline verification {json.dumps(verified)}", flush=True)
+            published[step] = publish.remote(dart_revision, git_revision, step)
+
+    while True:
+        try:
+            result = fit_call.get(timeout=15)
+        except TimeoutError:
+            publish_ready()
+            continue
+        publish_ready()
+        if result["step"] not in published:
+            raise RuntimeError("continuation ended without publishing its last checkpoint")
+        return {"fit": result, "published": list(published.values())}
 
 
 @app.function(image=base_image, cpu=0.25, memory=512, timeout=8500, max_containers=1)
