@@ -27,7 +27,8 @@ from policy.config import (
     ACT_BUDGET_RESERVE_S, ACT_BUDGET_S, ACT_CALL_LIMIT_S, ACT_STEP0_LIMIT_S, DEFAULT_PARAMS, load_params,
 )
 from policy.entry_config import (
-    CONFIG_FILE, FIXTURE_DISAGREEMENT_M, FIXTURE_DISAGREEMENT_RAD, FIXTURE_LOOK_HEIGHT_M,
+    CONFIG_FILE, FAR_SURVEY_DEDUP_M, FAR_SURVEY_HEIGHT_M, FAR_SURVEY_TARGETS_M,
+    FIXTURE_DISAGREEMENT_M, FIXTURE_DISAGREEMENT_RAD, FIXTURE_LOOK_HEIGHT_M,
     FIXTURE_LOOK_OFFSETS_M, FIXTURE_RETRY_STEPS, LEARNED_FIXTURE_WEIGHTS_SUBDIRS,
     LOOK_ASSOCIATION_M, LOOK_JOINT_STEP_RAD, LOOK_SETTLE_STEPS, PART_LOOK_HEIGHT_M,
     EntryConfig, load_entry_config, weights_dir,
@@ -107,6 +108,48 @@ class EpisodeContext:
     act_s: float = 0.0
     stage_s: dict[str, float] = field(default_factory=dict)
     fixture_frame: _FixtureFrame | None = None
+    far_surveyed: bool = False
+    far_survey_pending: bool = False
+
+
+def _missing_instructed_part(instruction: str, scene: SceneEstimate) -> bool:
+    """True when the instruction names a part kind/size/count not yet satisfied by `scene.parts`."""
+    from policy.taskspec import parse_text
+
+    program = parse_text(instruction)
+    if not program.steps:
+        return False
+    if not scene.parts:
+        return True
+
+    by_kind: collections.Counter[Any] = collections.Counter()
+    by_task_kind: collections.Counter[Any] = collections.Counter()
+    by_kind_metric: collections.Counter[tuple[Any, int]] = collections.Counter()
+    for part in scene.parts:
+        if part.kit is not None:
+            by_kind[part.kit.kind] += 1
+            if part.kit.task_part:
+                by_task_kind[part.kit.kind] += 1
+            by_kind_metric[(part.kit.kind, part.kit.metric)] += 1
+
+    required_kind: collections.Counter[Any] = collections.Counter()
+    for step in program.steps:
+        part_ref = step.part
+        if not part_ref.pronoun and part_ref.kind is not None:
+            if part_ref.metric is not None and by_kind_metric[(part_ref.kind, part_ref.metric)] == 0:
+                return True
+            if (part_ref.plural or part_ref.size) and by_task_kind[part_ref.kind] < 2:
+                return True
+            if part_ref.metric is None:
+                required_kind[part_ref.kind] += 1
+        on_ref = step.on
+        if on_ref is not None and not on_ref.pronoun and on_ref.kind is not None:
+            if on_ref.metric is not None and by_kind_metric[(on_ref.kind, on_ref.metric)] == 0:
+                return True
+            if on_ref.metric is None and required_kind[on_ref.kind] < 1:
+                required_kind[on_ref.kind] = 1
+
+    return any(by_task_kind[kind] < count for kind, count in required_kind.items())
 
 
 def decode_jpeg(payload: Any) -> Any:
@@ -335,6 +378,14 @@ class TeamPolicy(Policy):
             self._perceive(ep, obs)
             if ep.scene is None:
                 return
+        if ep.far_survey_pending:
+            with self._act_stage(ep, "far_survey"):
+                ep.far_survey_pending = False
+                try:
+                    self._scan_far_table(ep, obs, step)
+                except _ActBudgetExceeded:
+                    ep.far_survey_pending = True
+                    raise
         if ep.look_part is not None:
             with self._act_stage(ep, "classify"):
                 part, ep.look_part = ep.look_part, None
@@ -356,6 +407,22 @@ class TeamPolicy(Policy):
             if queued:
                 ep.look_part = part
                 return
+        if not ep.far_surveyed:
+            instruction = obs.get("instruction")
+            if isinstance(instruction, str) and _missing_instructed_part(instruction, ep.scene):
+                with self._act_stage(ep, "look"):
+                    ep.far_surveyed = True
+                    try:
+                        queued = any(
+                            self._queue_look(ep, target, FAR_SURVEY_HEIGHT_M)
+                            for target in FAR_SURVEY_TARGETS_M
+                        )
+                    except _ActBudgetExceeded:
+                        ep.far_surveyed = False
+                        raise
+                if queued:
+                    ep.far_survey_pending = True
+                    return
         with self._act_stage(ep, "bind"):
             self._bind(ep, obs, step)
 
@@ -507,6 +574,33 @@ class TeamPolicy(Policy):
             previous = q
         ep.look_actions.extend(actions)
         return True
+
+    def _scan_far_table(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> None:
+        from policy.perception.parts import detect_parts
+
+        wrist, camera = self._wrist(obs)
+        if wrist is None or ep.scene is None:
+            return
+        self._check_act_deadline()
+        detected = detect_parts(wrist, camera, step, fixture=ep.scene.fixture)
+        existing = list(ep.scene.parts)
+        used_ids = {p.track_id for p in existing}
+        added: list[PartEstimate] = []
+        next_idx = len(existing)
+        for cand in detected:
+            if any(math.dist(cand.position[:2], p.position[:2]) <= FAR_SURVEY_DEDUP_M for p in existing):
+                continue
+            while f"part_{next_idx}" in used_ids:
+                next_idx += 1
+            track_id = f"part_{next_idx}"
+            used_ids.add(track_id)
+            next_idx += 1
+            part = replace(cand, track_id=track_id)
+            existing.append(part)
+            added.append(part)
+        if added:
+            ep.scene = replace(ep.scene, parts=tuple(existing))
+            _log(f"{ep.episode_id} step {step}: far survey added {len(added)} part(s)")
 
     def _classify(self, ep: EpisodeContext, obs: Mapping[str, Any], part: PartEstimate) -> None:
         from policy.perception.parts_classify import classify_part
