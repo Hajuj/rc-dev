@@ -457,7 +457,7 @@ def test_wrist_only_retry_for_unclassified_bound_part(
     from policy.entry_config import LOOK_SETTLE_STEPS
     from policy.safety import joint_delta
 
-    side_xy, wrist_xy = (0.65, -0.3), (0.60, -0.3)
+    side_xy, wrist_xy = (0.63, -0.3), (0.60, -0.3)
     detections = []
     viewed = []
 
@@ -486,6 +486,28 @@ def test_wrist_only_retry_for_unclassified_bound_part(
     assert viewed == ([side_xy] if side_resolves else [side_xy, wrist_xy])
     assert policy.episode.spec.placements[0].part_track_id == "p0"
     assert policy.episode.scene.part("p0").part_id == "bolt_m24x70"
+
+
+def test_wrist_retry_does_not_substitute_a_longer_decoy(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.common.types import Placement, SceneEstimate, TaskSpec
+
+    def part(track_id, x, part_id=""):
+        return PartEstimate(track_id, part_id, (x, -0.3, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
+
+    short = part("p0", 0.55)
+    longer = part("p1", 0.70)
+    wrist_longer = part("p0", 0.71, "bolt_m30x100")
+    scene = SceneEstimate(detected_fixture, (short, longer))
+    ep = entry.EpisodeContext("short-bolt", scene=scene, inspected={"p0", "p1"},
+                              coarse_parts=scene.parts, wrist_fallback=(None, None, 0))
+    spec = TaskSpec(placements=(Placement(part_track_id="p0", seat="tray"),))
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [wrist_longer])
+
+    assert not policy._retry_wrist_only(ep, spec)
+    assert ep.scene.parts == (short, longer)
+    assert ep.wrist_fallback is None
 
 
 @pytest.mark.parametrize("slow_first", [False, True], ids=["normal", "slow-first"])
