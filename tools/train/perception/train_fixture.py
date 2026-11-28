@@ -298,7 +298,8 @@ def train(cfg: TrainConfig) -> dict:
     images, uv, vis, samples = load_split(paths, cfg)
     keep_train = np.array([(s.seed not in VAL_SEEDS) and (cfg.with_real_cell or s.room != "real_cell")
                            for s in samples])
-    keep_val = np.array([s.seed in VAL_SEEDS for s in samples])
+    keep_val = np.array([(s.seed in VAL_SEEDS) and (cfg.with_real_cell or s.room != "real_cell")
+                         for s in samples])
     if cfg.max_train:
         keep_train &= np.cumsum(keep_train) <= cfg.max_train
     tr_img, tr_uv, tr_vis = images[keep_train], uv[keep_train], vis[keep_train]
