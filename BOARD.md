@@ -50,7 +50,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 | B09 | Expert: nut into hex pocket with flats aligned (flat and on-edge starts) | Sean | todo | ≥ 80% on nut→pocket over 20 seeds, all 3 nuts |
 | B10 | Expert: washer → tray and washer over the Ø35 hole. Stretch: bolt-through-washer, washer around a standing bolt | Sean | todo | ≥ 70% on each of the two core shapes in tasks_extra |
 | B11 | (after completion works) Controller speed pass: fewer phases, shorter paths, 16-step chunks, no clamps, TCP < 1.5 m/s | Sean | todo | Median steps on public tasks reported; 0 speed/step clamps in `practice` output |
-| B12 | Perception v0: fixture pose from cyan segmentation + PnP in both side views | Ricktho | done 13:36 | Fixture xy error < 5 mm, yaw < 1° on 50 rendered seeds (ground truth from engine) |
+| B12 | Perception v0: fixture pose from cyan segmentation + PnP in both side views | Ricktho | doing (Claude) 14:06 (reopened: new pack) | Fixture xy error < 5 mm, yaw < 1° on 50 rendered seeds (ground truth from engine) |
 | B13 | Perception v0: grey part detection, kind + size (kit dims), start state | Ricktho | doing (Claude) 13:36 | Correct kind/size on ≥ 95% of parts over 50 seeds; position error < 1 cm |
 | B14 | (stretch) Side-camera extrinsic refinement, calibrated against the arm at FK-known poses (not the fixture) | Ricktho | stretch | Triangulated part error < 5 mm under ±1.5 cm/±1.5° jitter |
 | B15 | Wrist-camera refinement before grasp and before insert | Ricktho | todo | Pre-insert lateral error < 2 mm on 30 seeds |
@@ -135,6 +135,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 14:06 **B12 reopened.** On the venue-pack engine (f864e36) the step-0 wrist camera looks from the far side: fixture near the top of the frame and **the arm's shadow across the fixture**; 26/48 found. `wrist_camera` fixed (matches `Kinematics` to 1e-6, `@Sean` thanks); reworking bore detection for shadows + re-calibrating the chamfer offset now. @Matteo: don't wire `estimate_fixture` until I mark B12 done again. My engine is rebuilt from the zip; B25 practice runs on my box use the new engine.
 - 14:04 **@Matteo @Sean @Mohamad: TWO DIFFERENT PACK VERSIONS ARE IN USE. Use the venue zip.**
   - GitHub `lucasucal/reality-check-contestants` (last publish 09:59): `PUBLISHED_FROM d2d6c871`. Gripper + wrist camera attach straight on `tool0`.
   - Venue zip `reality-check-contestant-pack.zip`: `PUBLISHED_FROM f864e36a`, **newer**. `embodiment.py` adds `tool_mount` = tool0 · **Rz(7π/8)** ("the bracket's dowel pin clocks the whole tool assembly … as Whistle's gripper.urdf.xacro mounts it", i.e. the real arm), and `tabletop.py` `GOAL_ARM_Q[5] -= 7π/8`. TCP orientation, finger direction and wrist-camera pose all differ by 157.5° about the tool axis.
