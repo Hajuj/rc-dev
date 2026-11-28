@@ -1,0 +1,8 @@
+name: b24-safe-survey
+owner: Devin
+branch: devin/b24-safe-survey
+sha: e6b62a31deefee520da74123d653a9b16172dd4d
+weights_repo: JobSeekers/rc-policy-weights
+revision: a67a2c5dee192e70beb93ebf559ee45835dc0eab
+entrypoint: policy.entry:TeamPolicy
+notes: Wrist survey uses tapered flange-limited paths with workspace, joint and collision checks.

@@ -19,7 +19,7 @@ from policy.kinematics import ARM_JOINTS, MODEL_XML, Kinematics  # noqa: E402
 PACK = Path(__file__).resolve().parents[1] / "pack"
 PACK_ENGINE = PACK / "engine"
 # kinematics_model.xml is exported from the venue pack; other pack versions have a different tool mount.
-VENUE_PACK = "f864e36"
+VENUE_PACKS = ("f864e36", "a4979fcf")
 N_RANDOM = 100
 TOL_M = 1e-4  # B04 done-when: < 0.1 mm
 
@@ -42,8 +42,8 @@ def engine():
     if not (PACK_ENGINE / "rc_engine" / "embodiment.py").is_file():
         pytest.skip("pack/engine not unzipped (bash tools/get_pack.sh <zip>)")
     published = (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").strip() if (PACK / "PUBLISHED_FROM").is_file() else ""
-    if not published.startswith(VENUE_PACK):
-        pytest.skip(f"pack/ is {published[:7] or 'unknown'}, not the venue zip {VENUE_PACK}: re-unzip it")
+    if not published.startswith(VENUE_PACKS):
+        pytest.skip(f"pack/ is {published[:7] or 'unknown'}, not a venue zip {VENUE_PACKS}: re-unzip it")
     sys.path.insert(0, str(PACK_ENGINE))
     try:
         from rc_engine import embodiment

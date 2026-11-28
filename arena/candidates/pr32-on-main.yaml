@@ -1,7 +1,7 @@
 name: pr32-on-main
 owner: Devin
 branch: arena/pr32-on-main
-sha: 5057d48a6159d35f6f016916aaeb5ddfd539b2c1
+sha: 9249747ad17fc0128fb619f27564cd94b84ca4a0
 weights_repo: JobSeekers/rc-policy-weights
 revision: a67a2c5dee192e70beb93ebf559ee45835dc0eab
 entrypoint: policy.entry:TeamPolicy
