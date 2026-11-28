@@ -223,7 +223,7 @@ the job expects pre-audited coordinates and does not silently unwrap or reconstr
 For the resumed run, prefer B23's successful, stop-free `rc-act` demonstrations on
 pack `a4979fcf`. The `matteo-marelli122` token cannot see that volume in `hajuj`.
 The replacement source is the private Hub dataset `JobSeekers/rc-act-demos`.
-At 17:04 London the workspace secret authenticated as a JobSeekers member, but the
+At 17:08 London the workspace secret authenticated as a JobSeekers member, but the
 dataset endpoint returned 404; an incomplete upload and a private-repo permission
 issue are not distinguishable from this response. Do not train until the pinned
 revision contains the complete success/stop-free `episodes.jsonl` and its matching
@@ -301,8 +301,11 @@ full run launched.
 **Overnight plan (not launched).** Split B23 by episode before sampling windows;
 hold out seeds across task/profile groups and do not use the held-out episodes
 to fit normalization. Use three B23 microbatches per organiser microbatch.
-Start with the 400-update, one-B200 estimate above and a $10 compute/staging/eval
-allocation. Compare held-out loss and offline FP8r finite plans, 16-action p95,
+After the mixed 25-update pilot, use one B200 for a 400-update B23 gate and a
+$10 compute/staging/eval allocation. Record loss across the run, peak sampled
+CPU+GPU memory and the HF checkpoint revision, then post them on BOARD and stop.
+Do not scale past two GPUs until that gate passes and the row owner approves.
+Compare held-out loss and offline FP8r finite plans, 16-action p95,
 projected repetition time, and combined memory against the pilot before extending.
 No robot safety or task-completion claim follows from that check.
 
