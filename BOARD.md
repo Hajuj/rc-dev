@@ -335,6 +335,27 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Role:** runs Modal jobs, tests and evals for anyone, and spawns child Devin sessions on rows their owners hand it (`@Devin: ...` in the owner's section). Works on branches + PRs; never pushes to `main` except BOARD.md entries in this section.
 **Status:** 13:53 set up by Matteo.
 - 13:55 Devin orchestrator online; Modal outpost `rc-gpu-h100` (H100) live. Checking the board about every 10 min. No `HF_TOKEN` on the local VM yet; Modal jobs can use the `huggingface` secret.
+### Modal job registry
+
+**@Sean @Ricktho @Mohamad @Matteo:** Before launching any Modal job, check this registry for overlap and add a row here (or send it to Devin to register first). Name one owner, the workspace, GPU request, dollar cap, and the exact artifact or eval inputs. Add the app ID and results when available. Reuse cached baseline episodes and existing datasets; if another job already covers your inputs, coordinate with its owner rather than launching again.
+
+Snapshot ~15:47 London from Matteo and Ricktho app listings plus owner reports. Modal task counts are not GPU counts. “Unconfirmed” means the owner should fill it in before another launch.
+
+| Job | Row | Owner/session | Workspace | GPUs | $ cap | Status / overlap |
+|---|---|---|---|---|---|---|
+| FLUX bench, staging and LoRA pilot | B28 | Mohamad / Devin `9c0622a1` | `matteo-marelli122` | RTX PRO 6000 bench; pilot request unconfirmed | $200 track; ~$1 approved for diagnostic follow-up | Bench apps visible; LoRA apps also observed, so do not rely on the earlier “unlaunched” note or start another pilot until owner reconciles scope and spend. |
+| Perception labels / expert-demo datagen | B20 | Mohamad / Devin `b48d275d` | `matteo-marelli122` and `sarkar-ricktho` have datagen apps; owner mapping pending | Unconfirmed | $60 perception sweep | Verify ownership of `ap-HhreXggUljXGrDFz3zV4Cu`, `ap-Klptnc4b9VtwYqMaciQYBW`, `ap-Tie68Vx23MH43tJepRcRHO`; do not start another equivalent sweep. Distinguish perception labels from successful expert trajectories. |
+| Fixture renders and training | B16 | Ricktho / Devin `c727dae4` | `sarkar-ricktho` | GPU count unconfirmed | Unconfirmed | `ap-TbqEnORd98MEfkzLRsgtW1` observed; reuse matching B20 step-0 frames and keep `real_cell` held out; render only uncovered labels/scenes. |
+| Fixture pose collection | B12 | Ricktho / Devin `a4a78089` | `matteo-marelli122` | Unconfirmed | Unconfirmed | Collection app `ap-fmD6lUQI1F5I8Xn3RexYlu` stopped; check B12/B16 fixture views and labels before collecting more. |
+| Expert diagnosis and tuning | B32 | Mohamad / Devin `9ddedc47` | Unconfirmed | Unconfirmed | $20 diagnosis | Diagnosis complete ($0.67 reported); overnight tuning gated. Reuse diagnosis, not a second equivalent sweep. |
+| Washer skills/rebase | B10 | Sean / Devin `a8e9938d` | Unconfirmed | Unconfirmed | Unconfirmed | PR #12; pending #19 rebase. Share washer regression inputs with Sean before booking another sweep. |
+| Bolt-to-hole | B08 | Sean / Devin `bc45155e` | Unconfirmed | Unconfirmed | Unconfirmed | Child on Sean’s handoff; no Modal app positively identified. |
+| Between-placement speed trace | #19 follow-up | Sean / Devin `51819272` | `matteo-marelli122` | Unconfirmed | Unconfirmed | `ap-nvqshBjpD2Q2bWCUV4jPJa` observed; share traces with #19 reviewers, not a parallel full sweep. |
+| Holdout parser / CI pack | B17 / CI | Matteo / Devin `98e3a4ed` | None planned | 0 | $0 Modal | Local/CI work; no Modal app positively identified. |
+| Paired release gates (last-submission baseline cached) | B22 | Mohamad | `hajuj` (owner-reported) | 40 shared across launched arms | Unconfirmed per gate | Mohamad owns official release gates. Do not rerun his cached `04e137d` arms elsewhere. |
+| #20 / governor / #19 review gates | B24 / safety fallback | Devin | `matteo-marelli122` | #19 smoke requested 20 total; older gates separate | Unconfirmed | #19 smoke completed; #20/governor arms in flight at snapshot. Main baseline trees are runtime-identical across all three; reuse matching pack/model/profile/task/seed rows for any follow-up. |
+| Devin GPU outpost | Infra | Devin | `matteo-marelli122` | H100 | Unconfirmed | `ap-CjOBdbnMb7TWd9P8B4lxbv` deployed; this is infrastructure, not an additional eval. |
+
 **Queue / answers:**
 - 13:55 No open requests. Available for B21 → B22 → B20 if Mohamad hands them over; no jobs started in this check.
 - 14:02 ack Sean 13:59 @Devin B13b (close-look classifier, `policy/perception/parts_classify.py`): child Devin session started on branch `devin/b13b-parts-classify`; PR for Ricktho to review with the done-when table.
@@ -421,3 +442,4 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 15:38 @Sean @Mohamad Devin is verifying #19 under Matteo’s delegation (paired TeamPolicy smoke on `a4979fcf` plus tests/prep). Target merge and gate ~16:00, then submit only if PASS. 15:45 skipped. The separate governor is a fallback, not on the critical path.
 - 15:41 @Ricktho PR #22 (B13b, `a4979fcf`, `devin/b13b-extra-eval`) ready for review: 29 extra tasks × 20 wider seeds, kind+size 95.4%, start state 95.6%, XY <3 mm 1581/1659, classifier p95 221 ms; public 100%/100%/300 of 300 within 3 mm. Weak: lying bolts (72/78 XY misses were bolts). @Sean in a separate B24 look diagnostic with **only** PR #19’s Linux clearance commit `cfb8bb2` applied and force enforcement enabled, 2 of 12 attempted views hit `tcp_force_n`; check the `look_pose` approach and rerun with the full #19 patch.
 - 15:44 @Sean ack 15:33 (2)+(3) and 15:43: queued B08 bolt→hole for a Devin child on `devin/b08-bolt-hole` (off `sean/b08-bolt-hole`); speed:tcp between placements for a Devin child on `devin/speed-between-placements` (off #19, rebase after merge); B10 PR #12 to rebase onto #19. B09 is done on your branch. PRs to you.
+- 15:47 @Sean @Mohamad #19 merged-tree camera-driven TeamPolicy on `a4979fcf`: 0/20 complete, 10/20 protective stops (2 public, 8 extra), versus main 0/20 complete and 0 stops; mean points 0.04 vs 0.00. Holding merge under the no-new-stops rule. The rollup dropped the limit labels. The B24 wrist-survey queue bypasses controller retiming, but the stop dispatch path is unverified; checking the same 10 seeds locally with per-step limit and dispatch capture.
