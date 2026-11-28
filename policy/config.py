@@ -144,6 +144,21 @@ class ControllerParams:
     standing_fingertip_margin_m: float = 0.004   # fingertips this far above the bolt's lowest point
     standing_release_gap_m: float = 0.003        # head this far above the tray floor at release
     standing_cart_speed_mps: float = 0.10        # straight moves while holding it upright
+    # A lying bolt turned head-down in the hand and stood in the tray (standing_tray.py, `upend_in_tray`).
+    upend_min_grip_height_m: float = 0.050       # gripper centre plane above the head's outer face, at least:
+                                                 # lower and the horizontal wrist's camera mount meets the table
+    upend_max_grip_height_m: float = 0.070
+    upend_tip_margin_m: float = 0.002            # pads end this far short of the tip on a bolt long enough
+    upend_hover_m: float = 0.25                  # head above its release height while the bolt is turned
+    upend_slow_descent_m: float = 0.03           # the last stretch down goes at the standing speed
+    upend_retreat_back_m: float = 0.08           # open fingers back off this far before rising
+    upend_retreat_rise_m: float = 0.15           # then rise this far, clear of the bolt's tip
+    upend_wall_margin_m: float = 0.012           # head corners to the tray's end walls
+    upend_heading_step_rad: float = 0.21         # gripper headings tried about square to the tray's outer wall
+    upend_heading_samples: int = 2
+    upend_pick_pitches_rad: tuple[float, ...] = (0.22, 0.11)   # pick pitch, fingertips towards the head
+    upend_pick_margin_m: float = 0.002           # pads' lower corner above the fingertip-clear height at the pick
+    upend_leans_rad: tuple[float, ...] = (0.0, 0.04, 0.15, 0.30)  # bolt's lean at release; 0.04 keeps full Q
 
 
 DEFAULT_PARAMS = ControllerParams()
