@@ -191,22 +191,41 @@ class TeamPolicy(Policy):
         _log(f"loaded in {time.perf_counter() - t0:.2f} s")
 
     def _warmup(self) -> None:
-        """Run every step-0 code path once on a blank frame so the first real request is fast."""
+        """Prime step-0 dependencies without charging an episode's deadline."""
         import cv2
         import numpy as np
 
-        blank = np.zeros((*WARMUP_IMAGE_HW, 3), np.uint8)
-        ok, jpeg = cv2.imencode(".jpg", blank)
+        height, width = WARMUP_IMAGE_HW
+        image = np.full((height, width, 3), 128, np.uint8)
+        image[height // 3:2 * height // 3, width // 3:2 * width // 3] = (220, 180, 50)
+        ok, jpeg = cv2.imencode(".jpg", image)
         payload = base64.b64encode(jpeg.tobytes()).decode() if ok else ""
+        views = dict.fromkeys(("wrist", "left", "right"), payload)
         obs = {"episode_id": "__warmup__", "step": 0, "instruction": WARMUP_INSTRUCTION,
-               "images": {"wrist": payload}, "goal": {"wrist": payload},
+               "images": views, "goal": views,
                "proprio": {"joint_pos": list(HOME_Q), "gripper": self.cfg.gripper_open}}
-        self.act(obs)
-        self.act(dict(obs, step=1))
-        self.episode = None
-        self.state = type(self.state)(self.kin)
-        self.call_s.clear()
-        self.first_call_s.clear()
+        try:
+            self._start_or_continue(obs)
+            ep = self.episode
+            assert ep is not None
+            self._perceive(ep, obs)
+            wrist_xy = self.goal_camera.backproject_to_plane([[width / 2, height / 2]], TABLE_Z_M)[0]
+            if ep.scene is None:
+                ep.scene = SceneEstimate(FixtureEstimate(tuple(wrist_xy), 0.0))
+            self._bind(ep, obs, 0)
+            q = np.asarray(HOME_Q)
+            q[0] += LOOK_JOINT_STEP_RAD
+            self.kin.solve_ik(self.kin.tcp(q), HOME_Q, local=True)
+            self.state.begin_step(ep.episode_id, 0)
+            self.state.commit(ep.episode_id, 0, hold(self.state.gripper))
+        except Exception as exc:  # noqa: BLE001 - warmup cannot make the policy unavailable
+            _log(f"warmup failed: {exc!r}")
+        finally:
+            self.episode = None
+            self.state = type(self.state)(self.kin)
+            self.call_s.clear()
+            self.first_call_s.clear()
+            self._act_stage_started = False
 
     # ------------------------------------------------------------------- act
 

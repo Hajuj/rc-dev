@@ -89,6 +89,26 @@ def policy() -> TeamPolicy:
     return p
 
 
+def test_warmup_exercises_side_views_without_leaking_episode(monkeypatch) -> None:
+    pytest.importorskip("mujoco")
+    from policy.perception import parts
+
+    detected = []
+
+    def detect_parts(wrist, camera, step, *, left_bgr, right_bgr, fixture):
+        detected.append((wrist.shape, left_bgr.shape, right_bgr.shape))
+        return []
+
+    monkeypatch.setattr(parts, "detect_parts", detect_parts)
+    p = TeamPolicy()
+    p.load()
+    shape = (*entry.WARMUP_IMAGE_HW, 3)
+    assert detected == [(shape, shape, shape)]
+    assert p.episode is None
+    assert p.state.episode_id is None
+    assert not p.call_s and not p.first_call_s
+
+
 def _fuzz_cases() -> list[tuple[str, dict]]:
     cases = []
     obs = sample_obs(episode_id="fz-badjpeg")
