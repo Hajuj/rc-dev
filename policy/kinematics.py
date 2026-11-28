@@ -16,6 +16,7 @@ import mujoco
 import numpy as np
 
 from policy.common.config import ELBOW_INDEX, ELBOW_LIMIT_RAD, HOME_Q, JOINT_LIMIT_RAD, TABLE_Z_M
+from policy.config import SAFETY_BOX_BODIES, SAFETY_BOX_MAX, SAFETY_BOX_MIN
 
 MODEL_XML = Path(__file__).with_name("kinematics_model.xml")
 
@@ -113,6 +114,8 @@ class Kinematics:
         self._dof_adr = np.array([self.model.jnt_dofadr[j.id] for j in joints])
         self._tcp = self.model.site(TCP_SITE).id
         self._tool0 = self.model.body(TOOL0_BODY).id
+        self._base = self.model.body("base_link").id
+        self._box_bodies = [self.model.body(name).id for name in SAFETY_BOX_BODIES]
         self._camera = self.model.camera(WRIST_CAMERA).id
         self._elbow = self.model.body(ELBOW_BODY).id
         # Collision primitives of the arm and the wrist mount; the gripper's own geoms are excluded
@@ -145,6 +148,15 @@ class Kinematics:
         """UR `tool0` (flange frame, +z along the tool axis); input to `perception.camera.wrist_camera`."""
         self._forward(q)
         return Pose(self.data.xpos[self._tool0].copy(), self.data.xmat[self._tool0].reshape(3, 3).copy())
+
+    def flange_position(self, q: Sequence[float]) -> np.ndarray:
+        self._forward(q)
+        return self.data.xpos[self._tool0].copy()
+
+    def safety_box_margin(self, q: Sequence[float]) -> float:
+        self._forward(q)
+        pos = self.data.xpos[self._box_bodies] - self.data.xpos[self._base]
+        return float(np.min(np.minimum(pos - SAFETY_BOX_MIN, SAFETY_BOX_MAX - pos)))
 
     def wrist_camera(self, q: Sequence[float]) -> Pose:
         """Wrist camera in MuJoCo's convention: looks along -z, image-up +y."""

@@ -48,5 +48,31 @@ def cartesian_line(kin: Kinematics, start_q: Sequence[float], end: Pose, speed: 
     return path
 
 
+def limit_flange_speed(kin: Kinematics, start: Sequence[float], path: list[np.ndarray],
+                       speed_mps: float) -> list[np.ndarray]:
+    """Subdivide steps whose flange displacement would exceed the planning speed."""
+    out: list[np.ndarray] = []
+    previous = np.asarray(start, float)
+    flange_prev = kin.flange_position(previous)
+    limit = speed_mps * DT
+    for q in path:
+        q = np.asarray(q, float)
+        flange = kin.flange_position(q)
+        n = max(1, math.ceil(float(np.linalg.norm(flange - flange_prev)) / limit))
+        if n > 1:
+            while True:
+                pts = [previous + (q - previous) * (i / n) for i in range(1, n + 1)]
+                flanges = [flange_prev] + [kin.flange_position(x) for x in pts]
+                worst = max(float(np.linalg.norm(b - a)) for a, b in zip(flanges, flanges[1:]))
+                if worst <= limit or n > 200:
+                    break
+                n = math.ceil(n * worst / limit) + 1
+            out.extend(pts)
+        else:
+            out.append(q)
+        previous, flange_prev = q, flange
+    return out
+
+
 def hold_for(q: Sequence[float], steps: int) -> list[np.ndarray]:
     return [np.asarray(q, float).copy() for _ in range(steps)]
