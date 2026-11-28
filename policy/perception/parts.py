@@ -536,24 +536,28 @@ def _fuse_views(
         if not blobs:
             return
         if groups:
-            pairs: list[tuple[float, int, int]] = []
+            # Prefer in-plane XY matches (tier 0) over ray-only parallax matches (tier 1) so two
+            # coplanar parts near the epipolar plane cannot cross-match on a slightly smaller ray skew.
+            pairs: list[tuple[int, float, int, int]] = []
             for bi, b in enumerate(blobs):
                 for gi, g in enumerate(groups):
                     if view_name in g:
                         continue
                     ref = g["wrist"] if "wrist" in g else g["right"]
-                    # Match either on the table plane OR by 3D ray intersection (handles tall standing bolts).
                     d_xy = float(np.linalg.norm(b.xy - ref.xy))
-                    score = d_xy if d_xy <= xy_gate else float("inf")
-                    tri = _triangulate_two_rays(ref, b)
-                    if tri is not None and (TABLE_Z_M - 0.015) <= tri[0][2] <= (z_hi + 0.015):
-                        if tri[1] <= skew_gate:
-                            score = min(score, tri[1])
-                    if math.isfinite(score):
-                        pairs.append((score, bi, gi))
+                    if d_xy <= xy_gate:
+                        pairs.append((0, d_xy, bi, gi))
+                    elif skew_gate > 0.0:
+                        tri = _triangulate_two_rays(ref, b)
+                        if (
+                            tri is not None
+                            and (TABLE_Z_M - 0.015) <= tri[0][2] <= (z_hi + 0.015)
+                            and tri[1] <= skew_gate
+                        ):
+                            pairs.append((1, tri[1], bi, gi))
             pairs.sort()
             used_b, used_g = set(), set()
-            for _, bi, gi in pairs:
+            for _, _, bi, gi in pairs:
                 if bi in used_b or gi in used_g:
                     continue
                 used_b.add(bi)
