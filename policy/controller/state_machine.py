@@ -284,7 +284,13 @@ class Controller:
                         st.bolt_reorient_retries += 1
                         self._over_hole(scene, placement, target)
                 elif st.bolt_standing:
-                    self._insert_standing_tray(scene, placement, target)
+                    try:
+                        self._insert_standing_tray(scene, placement, target)
+                    except PlanningError:
+                        if st.bolt_reorient_retries >= p.max_grasp_retries:
+                            raise
+                        st.bolt_reorient_retries += 1
+                        self._over_standing_tray(scene, placement, target)
                 else:
                     settle = p.washer_settle_steps if washer else p.settle_before_release_steps
                     self._line(target, st.release.position, st.release_yaw, CLOSED, Phase.RELEASE,
@@ -946,7 +952,7 @@ class Controller:
 
     def _retry(self, target: np.ndarray) -> None:
         st = self.state
-        if st.bolt_hole and st.phase != Phase.PREGRASP:
+        if (st.bolt_hole or st.bolt_standing) and st.phase != Phase.PREGRASP:
             st.notes.append("not retrying bolt pickup from a loaded pose")
             st.phase = Phase.DONE
             return
