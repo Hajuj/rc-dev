@@ -1,0 +1,68 @@
+"""B22: task lists, seed specs, shards and judged-image pins for the Modal eval (tools/eval/shards.py)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tools.eval.shards import (PUBLIC_TASKS, by_task, default_tasks, judged_pins, lanes, parse_seeds, resolve_tasks,
+                               shard_jobs)
+
+
+def test_default_tasks_are_public_then_every_extra_task() -> None:
+    tasks = default_tasks()
+    assert tuple(tasks[:2]) == PUBLIC_TASKS
+    extra = sorted(p.stem for p in (Path(__file__).resolve().parents[1] / "tools" / "tasks_extra").glob("*.json"))
+    assert tasks[2:] == extra and len(extra) >= 20
+    assert resolve_tasks("default") == tasks
+    assert resolve_tasks("public,bolt_to_tray,ex_x") == [*PUBLIC_TASKS, "ex_x"]
+    assert resolve_tasks("extra") == extra
+    with pytest.raises(ValueError):
+        resolve_tasks(" , ")
+
+
+@pytest.mark.parametrize("spec, seeds", [("0-3", [0, 1, 2, 3]), ("5", [5]), ("0-1,10-11,1", [0, 1, 10, 11]),
+                                         ("9,2", [9, 2])])
+def test_parse_seeds(spec: str, seeds: list[int]) -> None:
+    assert parse_seeds(spec) == seeds
+
+
+@pytest.mark.parametrize("spec", ["", "3-1", "-1", "a"])
+def test_parse_seeds_rejects(spec: str) -> None:
+    with pytest.raises(ValueError):
+        parse_seeds(spec)
+
+
+def test_every_job_lands_in_exactly_one_shard_and_lane() -> None:
+    tasks, seeds = ["a", "b", "c"], [0, 1, 2, 3, 4]
+    shards = shard_jobs(tasks, seeds, shard_size=4)
+    assert [len(s) for s in shards] == [4, 4, 4, 3]
+    dealt = [job for shard in shards for lane in lanes(shard, 3) for job in lane]
+    assert sorted(dealt) == sorted((t, s) for t in tasks for s in seeds)
+    assert lanes([("a", 0)], 4) == [[("a", 0)]]
+    with pytest.raises(ValueError):
+        shard_jobs(tasks, seeds, 0)
+
+
+def test_by_task_groups_consecutive_jobs() -> None:
+    assert by_task([("a", 0), ("a", 2), ("b", 1), ("a", 4)]) == [("a", [0, 2]), ("b", [1]), ("a", [4])]
+
+
+def test_judged_pins_read_the_lock(tmp_path: Path) -> None:
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("# comment\nnumpy==2.2.6 \\\n    --hash=sha256:abc\nhuggingface-hub==1.33.0 ; python_version>'3'\n"
+                    "Pillow==13.0.0\n")
+    assert judged_pins(lock, ("numpy", "huggingface-hub", "pillow")) == [
+        "numpy==2.2.6", "huggingface-hub==1.33.0", "pillow==13.0.0"]
+    with pytest.raises(ValueError, match="torch"):
+        judged_pins(lock, ("torch",))
+
+
+def test_judged_pins_cover_the_policy_packages() -> None:
+    lock = Path(__file__).resolve().parents[1] / "pack" / "runtime" / "locks" / "requirements.amd64.txt"
+    if not lock.is_file():
+        pytest.skip("pack/ not unzipped")
+    names = ("numpy", "scipy", "mujoco", "opencv-contrib-python-headless", "pillow", "torch", "safetensors", "mink",
+             "daqp", "qpsolvers", "httpx", "huggingface-hub")
+    pins = judged_pins(lock, names)
+    assert len(pins) == len(names) and "mujoco==4.0.1" in pins
