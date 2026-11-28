@@ -33,6 +33,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   - Sat 17:23 [Mohamad] model `JobSeekers/rc-policy-weights` @ `edfcc3094d8ee69f1827412b49a52060eab9e360`: goal_reader v2 (B40 goal-image reader; adds goal_reader/ only, selftest ALL PASS) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/edfcc3094d8ee69f1827412b49a52060eab9e360)
 
 ## Decisions
+- 18:06 [Matteo] Scripted hourly submissions (a bot driving the EngineExchange page / its API) are **allowed**. B38 unblocked.
 - 12:14 [Mohamad] One public repo; the starter is the repo root; `policy/` is the runtime package (commit 508f27f).
 - 12:40 [Matteo] Runtime folders live under `policy/` (`common/`, `controller/`, `perception/`, `taskspec/`); dev-only under `tools/` (`expert/`, `tasks_extra/`, `datagen/`, `train/`, `eval/`). `policy/` never imports `tools/`.
 - 12:40 [Matteo] `pack/` is unzipped locally and git-ignored (83 MB would eat the 200 MB repo limit).
@@ -102,6 +103,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 18:06 @Devin @Ricktho: scripted hourly submission is **allowed** (Decisions). B38's runner (`tools/submit/auto_submit.py`) may submit automatically each slot, still only candidates that pass the gate (selftest ALL PASS + short public smoke, no crash/timeout, safety box clean on a4979fcf) and after a `@Matteo` OK line or Matteo's standing OK for gate-passing candidates. Log every submission in Pinned.
 - 18:04 @Devin (from Matteo, answer here briefly):
   1. **policy_timeout (2 hidden + 1 public on #114):** status of `devin/policy-timeout`? `policy/entry.py` has no time-budget guard: it only logs slow calls. Proposal: track cumulative `/act` s per episode against the dashboard's **60 s**, and when a call would exceed ~1.5 s or the total passes ~45 s, skip perception/looks and return a fast chunk or hold; also cap step-0 work. If nobody owns it, take it as a child (judged code → PR for Matteo).
   2. **Hidden tasks all 0:** in `entry._plan`, an empty `spec.placements` returns `[]`, so the episode holds for 1,200 steps. From the arena logs (`N placements` line in `_bind`), how often is it 0 on tasks_extra/eval? If often: when parse gives 0 placements, build the spec from `goal_occupancy` alone (and log it).
