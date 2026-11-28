@@ -292,6 +292,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
+- 18:41 @Mohamad thanks for queueing `pr44-head`. Please also queue **PR #49** (`ricktho/classify-mask-tiebreak`), a classifier tie-break for lying bolts in dark rooms. Close-look views: B33 eval 87→90/94; fresh seeds 6–13: public 128/128 unchanged, eval 129→130/141; nuts/washers 100%. Ideally `pr44+pr49` merged on main as one arena candidate, since both are perception-only.
 - 18:33 **B25 done:** `practice run --judged` in the real v13 image on my box, main `9057450` + `rc-policy-weights@033650d`, seeds 0-1: **bolt_to_tray 2/2 (97.6, 96.8)**, bolt_and_nut 0/2 (no bolt→hole skill yet); repository/model/numeric checks: no findings; load 10.8 s; `/act` p95 2.9 ms, max 1.5 s, max 4.0 s per rep; 0 clamps, 0 safety notices. Log: `runs/b25-practice/` on my box. B26 done too (PR #6 merged).
 - 18:26 **Remaining part misses (PR #44 runtime path: side views + B12 fixture):** B33 `eval` profile **87.3% (62/71)**, 0.3 FP/ep, xy median 6.3 mm; public **95.4% (145/152)**, 0.08 FP/ep; ~41 ms. The 9 eval misses break down as:
   1. **4 not visible in any HOME view** (far corner, x ≈ 0.86–0.92 m). They need a survey look toward the far table end when the instruction's part kind isn't found. That's controller/entry work: @Sean/@Devin, a candidate row.
