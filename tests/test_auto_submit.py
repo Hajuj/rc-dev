@@ -793,3 +793,77 @@ def test_live_commit_results_keeps_checkout_clean(tmp_path: Path, mock_ee: MockE
     ).stdout.strip()
     assert head_sha == remote_sha
 
+
+def test_live_commit_results_handles_concurrent_ledger_append_without_conflict(
+    tmp_path: Path, mock_ee: MockEngineExchange
+) -> None:
+    import subprocess
+
+    remote_repo = tmp_path / "remote.git"
+    local_repo = tmp_path / "local"
+    teammate_repo = tmp_path / "teammate"
+    subprocess.run(["git", "init", "--bare", str(remote_repo)], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-b", "main", str(local_repo)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.name", "Submitter"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.email", "sub@example.com"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "remote", "add", "origin", str(remote_repo)], check=True)
+    board, results = _make_workspace(local_repo)
+    subprocess.run(["git", "-C", str(local_repo), "add", "BOARD.md", "docs/results.md"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(local_repo), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+    # Clone teammate checkout and push a concurrent append to docs/results.md while judging runs.
+    subprocess.run(["git", "clone", "-b", "main", str(remote_repo), str(teammate_repo)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(teammate_repo), "config", "user.name", "Teammate"], check=True)
+    subprocess.run(["git", "-C", str(teammate_repo), "config", "user.email", "tm@example.com"], check=True)
+
+    teammate_pushed = False
+
+    def push_teammate_row(_s: float) -> None:
+        nonlocal teammate_pushed
+        if teammate_pushed:
+            return
+        teammate_pushed = True
+        tm_results = teammate_repo / "docs" / "results.md"
+        tm_results.write_text(
+            tm_results.read_text(encoding="utf-8")
+            + "| Sat 14:46 | deadbee | main@deadbee | a67a2c5 | eval | 0-9 | 8/10 | 0.9 | 120 | 5 | 3.5 | – | teammate eval |\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "-C", str(teammate_repo), "add", "docs/results.md"], check=True)
+        subprocess.run(["git", "-C", str(teammate_repo), "commit", "-m", "teammate eval"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(teammate_repo), "push", "origin", "main"], check=True, capture_output=True)
+
+    mock_ee.submissions_list = []
+    mock_ee.post_responses = [(201, {"id": 202, "state": "queued"})]
+    mock_ee.get_sub_responses["202"] = [
+        (200, {"id": 202, "state": "running"}),
+        (200, _scored_submission(202)),
+    ]
+
+    outcome = mod.run_auto_submit(
+        live=True,
+        commit_results=True,
+        repo_root=local_repo,
+        board_path=board,
+        results_path=results,
+        env={"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": TEST_COOKIE},
+        poll_interval_s=0.0,
+        fetch_git=True,
+        pytest_runner=_pass_pytest,
+        prepare_runner=_pass_prepare,
+        sleep_fn=push_teammate_row,
+        log_fn=lambda _m: None,
+    )
+    assert outcome.action == "submitted"
+    final_results = results.read_text(encoding="utf-8")
+    assert "teammate eval" in final_results
+    assert "id=202" in final_results
+    status_out = subprocess.run(
+        ["git", "-C", str(local_repo), "status", "--porcelain"],
+        check=True,
+        text=True,
+        capture_output=True,
+    ).stdout.strip()
+    assert status_out == ""
+

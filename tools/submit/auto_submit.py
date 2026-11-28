@@ -990,26 +990,56 @@ def update_board_last_submission(board_path: Path, line: str) -> None:
     board_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def commit_and_push_results(
+def record_results_and_maybe_commit(
     repo_root: Path,
     board_file: Path,
     results_file: Path,
+    row: str,
+    board_line: str,
+    *,
+    commit_results: bool,
     submission_id: str,
     person: str | None = None,
     push: bool = True,
+    max_push_attempts: int = 3,
 ) -> None:
-    """Commit only BOARD.md + docs/results.md and push so the checkout stays clean for the next run."""
+    """Write docs/results.md + BOARD.md; with commit_results, replay cleanly on latest origin/main."""
+    if not commit_results:
+        append_results_row(results_file, row)
+        update_board_last_submission(board_file, board_line)
+        return
+
     who = person or os.environ.get("RC_PERSON") or "Submit"
     rel_paths = [
         str(p.resolve().relative_to(repo_root.resolve()))
         for p in (board_file, results_file)
     ]
-    _git(repo_root, "add", "--", *rel_paths)
-    _git(repo_root, "commit", "-m", f"[{who}] submit: record submission #{submission_id}", "--", *rel_paths)
-    if push:
-        if _git(repo_root, "push", "origin", "HEAD:main", check=False).returncode != 0:
-            _git(repo_root, "pull", "--rebase", "--autostash", "origin", "main")
-            _git(repo_root, "push", "origin", "HEAD:main")
+
+    for attempt in range(max_push_attempts):
+        if push:
+            _git(repo_root, "fetch", "--quiet", "origin")
+            if attempt == 0:
+                _git(repo_root, "merge", "--ff-only", "origin/main")
+            else:
+                # Discard only our previous unpushed results commit and replay cleanly on latest origin/main.
+                _git(repo_root, "reset", "--hard", "origin/main")
+
+        append_results_row(results_file, row)
+        update_board_last_submission(board_file, board_line)
+        _git(repo_root, "add", "--", *rel_paths)
+        _git(repo_root, "commit", "-m", f"[{who}] submit: record submission #{submission_id}", "--", *rel_paths)
+
+        if not push:
+            return
+        if _git(repo_root, "push", "origin", "HEAD:main", check=False).returncode == 0:
+            return
+
+    # Leave the checkout clean on origin/main rather than stuck in a conflicted rebase.
+    _git(repo_root, "fetch", "--quiet", "origin", check=False)
+    _git(repo_root, "reset", "--hard", "origin/main", check=False)
+    raise AutoSubmitError(
+        f"Could not push submission #{submission_id} results after {max_push_attempts} attempts due to concurrent pushes."
+    )
 
 
 # ----------------------------------------------------------- Orchestration
@@ -1176,12 +1206,18 @@ def run_auto_submit(
         rank_info=rank_info,
         when=when,
     )
-    append_results_row(results_file, row)
-    update_board_last_submission(board_file, board_line)
+    record_results_and_maybe_commit(
+        repo_root,
+        board_file,
+        results_file,
+        row,
+        board_line,
+        commit_results=commit_results,
+        submission_id=sub_id,
+    )
     log_fn(format_status_report(final_sub, rank_info=rank_info))
     log_fn(f"Recorded row in {results_file} and updated {board_file} Pinned.")
     if commit_results:
-        commit_and_push_results(repo_root, board_file, results_file, submission_id=sub_id)
         log_fn("Committed and pushed BOARD.md + docs/results.md so the checkout stays clean.")
     else:
         log_fn("Note: commit/push BOARD.md and docs/results.md before the next hourly run (or pass --commit-results).")
