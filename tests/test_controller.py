@@ -275,8 +275,8 @@ def test_bolt_pick_failure_continues_only_after_safe_retraction(
 
     pregrasp = controller._pregrasp
     monkeypatch.setattr(controller, "_pregrasp",
-                        lambda scene, part, placement, q: attempt_nut(part, q)
-                        if part.track_id == "nut" else pregrasp(scene, part, placement, q))
+                        lambda scene, part, placement, q, washer_grasp=None: attempt_nut(part, q)
+                        if part.track_id == "nut" else pregrasp(scene, part, placement, q, washer_grasp))
     monkeypatch.setattr(controller, "_topple", attempt_nut)
     monkeypatch.setattr(controller, "_plan_bolt_grasp", fail)
     if case in {"unsafe_retract", "empty_unsafe"}:
