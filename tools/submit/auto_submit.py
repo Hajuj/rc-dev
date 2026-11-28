@@ -272,6 +272,15 @@ def parse_timestamp(value: Any) -> dt.datetime | None:
 
 # --------------------------------------------------------- Target resolution
 
+def normalize_model_repo_id(repo: str) -> str:
+    """Normalize a bare model name, org/name, or HF URL to `org/name` matching tools/hf_pull.py."""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from tools.hf_pull import resolve_repo_id
+
+    return resolve_repo_id(repo)
+
+
 def normalize_github_url(remote: str) -> str:
     remote = remote.strip()
     if remote.startswith("git@github.com:"):
@@ -1009,18 +1018,20 @@ def run_auto_submit(
         commit = commit_override or git_commit
 
     if model_repo_override and revision_override:
+        norm_repo = normalize_model_repo_id(model_repo_override)
         pin = ModelPin(
-            repo_id=model_repo_override,
+            repo_id=norm_repo,
             revision=revision_override,
-            model_url=f"https://huggingface.co/{model_repo_override}",
+            model_url=f"https://huggingface.co/{norm_repo}",
         )
     else:
         pin = parse_latest_hf_model(board_file.read_text(encoding="utf-8"))
         if model_repo_override:
+            norm_repo = normalize_model_repo_id(model_repo_override)
             pin = ModelPin(
-                repo_id=model_repo_override,
+                repo_id=norm_repo,
                 revision=revision_override or pin.revision,
-                model_url=f"https://huggingface.co/{model_repo_override}",
+                model_url=f"https://huggingface.co/{norm_repo}",
                 raw_line=pin.raw_line,
             )
         elif revision_override:

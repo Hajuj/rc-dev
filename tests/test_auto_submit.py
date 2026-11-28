@@ -674,3 +674,30 @@ def test_normalize_github_url_handles_ssh_https_and_proxy() -> None:
         == "https://github.com/Hajuj/rc-dev"
     )
 
+
+def test_model_override_normalizes_short_name_and_full_url(tmp_path: Path, mock_ee: MockEngineExchange) -> None:
+    board, results = _make_workspace(tmp_path)
+    mock_ee.submissions_list = []
+
+    for override in (
+        "rc-policy-weights",
+        "https://huggingface.co/JobSeekers/rc-policy-weights",
+        "https://huggingface.co/JobSeekers/rc-policy-weights/tree/main",
+    ):
+        outcome = mod.run_auto_submit(
+            live=False,
+            repo_root=tmp_path,
+            board_path=board,
+            results_path=results,
+            env={"EE_BASE_URL": mock_ee.base_url, "EE_SESSION_COOKIE": TEST_COOKIE},
+            repo_url_override=TEST_REPO_URL,
+            commit_override=TEST_COMMIT,
+            model_repo_override=override,
+            revision_override="cccccccccccccccccccccccccccccccccccccccc",
+            fetch_git=False,
+            pytest_runner=_pass_pytest,
+            prepare_runner=_pass_prepare,
+            log_fn=lambda _m: None,
+        )
+        assert outcome.payload["model_url"] == "https://huggingface.co/JobSeekers/rc-policy-weights"
+
