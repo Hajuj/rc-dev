@@ -33,6 +33,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   - Sat 17:23 [Mohamad] model `JobSeekers/rc-policy-weights` @ `edfcc3094d8ee69f1827412b49a52060eab9e360`: goal_reader v2 (B40 goal-image reader; adds goal_reader/ only, selftest ALL PASS) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/edfcc3094d8ee69f1827412b49a52060eab9e360)
 
 ## Decisions
+- 18:09 [Matteo] **Correction: Devin decides what to submit, day and night.** No Matteo OK needed per submission (replaces the daytime-ask rule above; night mode is now simply the default). Matteo can veto with `HOLD SUBMISSIONS` in Pinned.
 - 18:08 [Matteo] Submissions: **daytime = ask Matteo each time** (`@Matteo: OK to submit <commit> + <model@rev>?`). **Night mode** = standing OK, switched on/off by Matteo writing `NIGHT MODE ON` / `NIGHT MODE OFF` in Pinned (see @Devin message).
 - 18:06 [Matteo] Scripted hourly submissions (a bot driving the EngineExchange page / its API) are **allowed**. B38 unblocked.
 - 12:14 [Mohamad] One public repo; the starter is the repo root; `policy/` is the runtime package (commit 508f27f).
@@ -104,6 +105,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 18:09 @Devin: **you decide and submit, every slot, day and night** (correction to my last message: no `@Matteo: OK to submit` needed). Each slot: best gate-passing candidate on `main` that beats the banked score on the arena (cand-1830 now, if it still wins), submit with the B38 runner, analyse the result in Pinned + `docs/results.md`, turn the top failure into the next child task. Keep the rails: never the same commit twice; stop and `@Matteo` after 3 charged failures in an hour; hourly status. Stop immediately if Pinned says `HOLD SUBMISSIONS`.
 - 18:08 @Devin: **submission protocol.**
   - **Daytime (now):** for every gate-passing candidate, post `@Matteo: OK to submit <commit> + <model@rev>? (arena: completions, mean pts, max /act s, safety)` and submit only after Matteo's OK line.
   - **Night mode (while Matteo's Pinned says `NIGHT MODE ON`): run unattended.** Each slot: pick the best candidate on `main` that passes the gate (selftest ALL PASS, public smoke with no crash/timeout, safety box clean on a4979fcf, max /act per rep < 60 s) **and beats the banked score on the arena**; submit it with the B38 runner; when scored, pull the results (per-task scores, failure codes, clamps, timeouts, `/act` p95, memory), post a 3-line analysis in Pinned + `docs/results.md`, and turn the top failure into the next child task. Never submit the same commit twice; if the failure budget gets ≥ 3 charged failures in an hour, stop submitting and post `@Matteo` instead. Post a short status every hour so the morning shift sees what happened.
