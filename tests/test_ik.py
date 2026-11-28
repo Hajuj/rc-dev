@@ -50,6 +50,19 @@ def seat_points(fx: float, fy: float, yaw: float) -> dict[str, np.ndarray]:
     return points
 
 
+def test_clearance_checks_every_arm_primitive(kin: Kinematics) -> None:
+    """Guards the Linux bug where numpy-int vs mjtGeom comparisons emptied the list (clearance = inf)."""
+    names = {kin.model.geom(g).name for g in kin._clearance_geoms}
+    for required in ("upper_arm_collision", "forearm_collision", "wrist_1_collision", "wrist_2_collision",
+                     "wrist_3_collision", "wrist_camera_collision"):
+        assert required in names
+    home, _ = kin.table_clearance(HOME_Q)
+    assert math.isfinite(home) and home > 0.1
+    into_table = np.array(HOME_Q)
+    into_table[1] = 0.6  # shoulder swung down: the upper arm goes into the table
+    assert kin.table_clearance(into_table)[0] < 0.0
+
+
 def test_nearest_equivalent_wraps_toward_reference() -> None:
     q = np.array([3.0, 0.0, 0.0, 0.0, 0.0, -3.0])
     ref = np.array([3.0 - 2 * math.pi, 0.0, 0.0, 0.0, 0.0, -3.0 + 2 * math.pi])
