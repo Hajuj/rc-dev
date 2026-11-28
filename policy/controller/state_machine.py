@@ -1075,8 +1075,11 @@ class Controller:
         tcp = self.kin.tcp(target)
         lowest_pad = min(0.0, p.fingertip_below_tcp_m * r[2, 2]) - p.pad_half_width_m * abs(r[2, 0])
         mouth_z = TABLE_Z_M + FIXTURE_TOP_Z * MM
-        available_depth = tcp.position[2] + correction[2] - mouth_z + lowest_pad - p.pad_fixture_margin_m
+        tcp_over_mouth = tcp.position[2] + correction[2] - mouth_z      # TCP above the top face, tip at the mouth
+        available_depth = tcp_over_mouth + lowest_pad - p.pad_fixture_margin_m
         depth = min(p.bolt_max_insert_depth_m, available_depth)
+        if p.bolt_insert_min_tcp_height_m > 0.0:    # a short grip span is seated less deep; the bore guides the rest
+            depth = min(depth, max(p.bolt_insert_min_depth_m, tcp_over_mouth - p.bolt_insert_min_tcp_height_m))
         if depth < p.bolt_insert_min_depth_m:
             raise PlanningError("insufficient pad clearance for bolt insertion")
         above_mouth = tcp.position + np.array([correction[0], correction[1], 0.0])
