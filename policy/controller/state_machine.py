@@ -434,16 +434,14 @@ class Controller:
             if not result.ok:
                 continue
             try:
-                path = joint_move(target, result.q, p.max_joint_step_rad)
-                path += cartesian_line(self.kin, path[-1], Pose(start, tcp_rotation(heading)), p.cart_speed_mps,
+                push = cartesian_line(self.kin, result.q, Pose(start, tcp_rotation(heading)), p.cart_speed_mps,
+                                      p.max_joint_step_rad)
+                push += cartesian_line(self.kin, push[-1], Pose(end, tcp_rotation(heading)), p.topple_speed_mps,
                                        p.max_joint_step_rad)
-                path += cartesian_line(self.kin, path[-1], Pose(end, tcp_rotation(heading)), p.topple_speed_mps,
-                                       p.max_joint_step_rad)
-                path += cartesian_line(self.kin, path[-1], Pose(end + [0.0, 0.0, p.approach_height_m],
+                push += cartesian_line(self.kin, push[-1], Pose(end + [0.0, 0.0, p.approach_height_m],
                                                                 tcp_rotation(heading)),
                                        p.cart_speed_mps, p.max_joint_step_rad)
-                if self._into_hex(placement):
-                    self._check_bolt_path(scene, [target, *path], CLOSED)
+                path = self._checked_approach(scene, target, result.q, CLOSED, self._into_hex(placement), push)
             except PlanningError:
                 continue
             self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
@@ -508,18 +506,51 @@ class Controller:
                                          preserve_wrist_branch=True)
             if not result.ok or not down.ok:
                 continue
-            path = joint_move(target, result.q, self._joint_step())
-            if self._into_hex(placement):
-                try:
-                    self._check_bolt_path(scene, [target, *path], self._pregrasp_opening())
-                except PlanningError:
-                    continue
+            try:
+                path = self._checked_approach(scene, target, result.q, self._pregrasp_opening(),
+                                              self._into_hex(placement))
+            except PlanningError:
+                continue
             st.grasp, st.grasp_yaw = grasp, yaw
             st.axial_grasp = part.kit.kind == PartKind.BOLT and len(grasp.yaws) == 2
             self._push(path, self._pregrasp_opening())
             st.phase = Phase.DESCEND
             return
         raise PlanningError(f"no reachable grasp for {part.track_id}")
+
+    def _checked_approach(self, scene: SceneEstimate, target: np.ndarray, goal: np.ndarray, opening: float,
+                          check: bool, tail: list[np.ndarray] | None = None) -> list[np.ndarray]:
+        """Joint targets from `target` to `goal` (then `tail`). With `check` (a part bound for a hex pocket, picked
+        with the arm possibly beside the fixture) the straight joint move must clear the fixture; when it does
+        not, go up, across and down instead (the overhead approach of arena/scene-b08-recovery). Raises
+        PlanningError when neither is clear."""
+        tail = tail or []
+        path = joint_move(target, goal, self._joint_step()) + tail
+        if not check:
+            return path
+        try:
+            self._check_bolt_path(scene, [target, *path], opening)
+            return path
+        except PlanningError:
+            path = self._overhead_approach(target, goal) + tail
+            self._check_bolt_path(scene, [target, *path], opening)
+            return path
+
+    def _overhead_approach(self, target: np.ndarray, goal: np.ndarray) -> list[np.ndarray]:
+        """Straight up from where the TCP is, across at that height, straight down to the goal pose."""
+        p, step = self.params, self._joint_step()
+        start_pose, goal_pose = self.kin.tcp(target), self.kin.tcp(goal)
+        height = max(start_pose.position[2], goal_pose.position[2], TABLE_Z_M + p.carry_height_m)
+        height += p.approach_transit_lift_m
+        raised = Pose(np.array([*start_pose.position[:2], height]), start_pose.rotation)
+        over_goal = Pose(np.array([*goal_pose.position[:2], height]), goal_pose.rotation)
+        lift = cartesian_line(self.kin, target, raised, p.cart_speed_mps, step)
+        transit = self.kin.solve_ik(over_goal, goal, local=True, preserve_wrist_branch=True)
+        if not transit.ok:
+            raise PlanningError("no reachable overhead approach")
+        cross = joint_move(lift[-1], transit.q, step)
+        descend = cartesian_line(self.kin, transit.q, goal_pose, p.cart_speed_mps, step)
+        return lift + cross + descend + joint_move(descend[-1], goal, step)
 
     def _over_standing_bolt(self, release: GraspCandidate, approach: np.ndarray, target: np.ndarray) -> None:
         st, p = self.state, self.params

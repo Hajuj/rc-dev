@@ -107,6 +107,7 @@ class ControllerParams:
     stack_drop_clearance_m: float = 0.004
     # 1 = a bolt through a washer over a bore goes in with the bolt-into-hole skill, 0 = with the stack skill.
     bolt_through_washer_by_insert: int = 1
+    approach_transit_lift_m: float = 0.06        # extra height of an overhead approach above carry height
     # A bolt standing on its head into the tray, still standing (policy/controller/standing_tray.py).
     standing_fingertip_margin_m: float = 0.004   # fingertips this far above the bolt's lowest point
     standing_release_gap_m: float = 0.003        # head this far above the tray floor at release
