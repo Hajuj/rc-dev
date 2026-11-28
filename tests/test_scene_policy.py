@@ -191,6 +191,26 @@ def test_laid_bolt_looks_at_set_down_site_before_regrasp(policy: ScenePolicy,
     assert not policy._needs_relook(ep)
 
 
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked-same-size", "untracked-different-size"])
+def test_laid_bolt_relook_rejects_decoy(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch, tracked: bool) -> None:
+    from policy.learned.scene_policy import Episode
+    from policy.learned.scene_reader import scene_estimate
+
+    fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
+    old = PartDetection("bolt_m24x70", "on_head", 0.9, (0.58, -0.25, TABLE_Z_M), 0.0, (300, 100))
+    decoy_id = old.kit_id if tracked else "bolt_m30x100"
+    decoy = PartDetection(decoy_id, "lying", 0.9, (0.61, 0.25, TABLE_Z_M), 0.5, (300, 100))
+    previous = PartDetection(decoy_id, "lying", 0.9, (0.62, 0.25, TABLE_Z_M), 0.5, (300, 100))
+    scene = scene_estimate(fixture, [old, previous] if tracked else [old])
+    ep = Episode("decoy", scene=scene)
+    reader = _StubReader()
+    monkeypatch.setattr(reader, "read", lambda *args: ViewReading(fixture, 8, 0.001, (decoy,)))
+    monkeypatch.setattr(policy, "scene_reader", reader)
+
+    assert not policy._refresh_part(ep, "part0", None, None, laid_xy=(0.60, 0.25))
+    assert ep.scene is scene
+
+
 def test_washer_over_bore_gets_a_block_look(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
     """After the release over a bore the policy looks at the block once, and what it sees there becomes the
     washer's pose with a newer scene step (the controller's cue to compare it with the bore)."""

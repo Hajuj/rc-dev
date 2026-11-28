@@ -276,14 +276,21 @@ def scene_estimate(fixture: FixtureEstimate, detections: Sequence[PartDetection]
 def refreshed(scene: SceneEstimate, track_id: str, detections: Sequence[PartDetection],
               radius_m: float, *, centre: tuple[float, float] | None = None,
               state: str | None = None) -> SceneEstimate | None:
-    """`scene` with `track_id` moved to where a new look shows it: the nearest detection of the same kind within
-    `radius_m` of its last position (same kit id preferred). None when the look does not show it."""
+    """Refresh a track with a nearby detection (same kit id preferred).
+
+    A state-constrained re-look requires the same kit id and excludes detections near other tracks of that kind.
+    """
     part = scene.part(track_id)
     if part is None or part.kit is None:
         return None
     centre = part.position[:2] if centre is None else centre
     candidates = [d for d in detections if d.kind == part.kit.kind and (state is None or d.state == state) and
                   math.dist(d.position[:2], centre) < radius_m]
+    if state is not None:
+        other_centres = [p.position[:2] for p in scene.parts
+                         if p.track_id != track_id and p.kit is not None and p.kit.kind == part.kit.kind]
+        candidates = [d for d in candidates if d.kit_id == part.part_id and
+                      all(math.dist(d.position[:2], xy) >= MERGE_RADIUS_M for xy in other_centres)]
     if not candidates:
         return None
     best = min(candidates, key=lambda d: (d.kit_id != part.part_id, math.dist(d.position[:2], centre)))
