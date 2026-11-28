@@ -33,6 +33,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+try:  # tools/run_meta.py (per-workspace GPU cap) may not be on this commit yet
+    from tools.run_meta import max_gpus
+except ImportError:
+    def max_gpus(default: int) -> int:
+        return default
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ARENA = REPO_ROOT / "arena"
 CANDIDATES = ARENA / "candidates"
@@ -63,6 +69,8 @@ SPLITS = ("public", "proxy", "wider")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
 ACT_BUDGET_S = 60.0  # the judge's cumulative /act seconds per repetition (EngineExchange dashboard, BOARD 16:10)
+MEMORY_LIMIT_GIB: float | None = None  # combined CPU+GPU cap: not on the dashboard yet (EE #93 ran 64.2 GiB fine)
+MEMORY_MARGIN = 0.85
 ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
 CI_LEVEL = 0.95
@@ -329,8 +337,10 @@ RUNTIME_PATHS = ("policy/", "rc_sdk/", "manifest.json", "scripts/", "tests/", "t
 def merged_on_main(name: str, branch: str) -> str:
     """origin/main + the branch, merged in a throwaway worktree and pushed as arena/<name>: what would ship.
     Conflicts in ledgers/docs (docs/results.md, BOARD.md) take main's side; any runtime conflict stops it."""
-    git("fetch", "--quiet", "origin", "main", branch)
-    main_sha, head = git("rev-parse", "origin/main"), git("rev-parse", f"origin/{branch}")
+    branches = [b for b in branch.split("+") if b]  # "a+b": several PRs merged on main in order
+    git("fetch", "--quiet", "origin", "main", *branches)
+    main_sha = git("rev-parse", "origin/main")
+    heads = [git("rev-parse", f"origin/{b}") for b in branches]
     tmp = RUNS / "wt" / f"arena-merge-{name}"
     if tmp.exists():
         git("worktree", "remove", "--force", str(tmp), check=False)
@@ -339,16 +349,16 @@ def merged_on_main(name: str, branch: str) -> str:
     try:
         def in_tmp(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
             return subprocess.run(["git", *args], cwd=tmp, capture_output=True, text=True, check=check)
-        msg = f"[Mohamad] arena: {branch} merged on main {main_sha[:7]} (scoring tree, not for merging)"
-        if in_tmp("merge", "--no-ff", "--no-edit", "-m", msg, head, check=False).returncode != 0:
-            conflicts = in_tmp("diff", "--name-only", "--diff-filter=U").stdout.split()
-            runtime = [f for f in conflicts if f.startswith(RUNTIME_PATHS)]
-            if runtime or not conflicts:
-                raise SystemExit(f"[arena] {branch} conflicts with main in {runtime or 'the merge'}: ask the owner "
-                                 "to rebase")
-            in_tmp("checkout", "--ours", "--", *conflicts)
-            in_tmp("add", "--", *conflicts)
-            in_tmp("commit", "--no-edit", "-m", msg)
+        for b, head in zip(branches, heads):
+            msg = f"[Mohamad] arena: {b} merged on main {main_sha[:7]} (scoring tree, not for merging)"
+            if in_tmp("merge", "--no-ff", "--no-edit", "-m", msg, head, check=False).returncode != 0:
+                conflicts = in_tmp("diff", "--name-only", "--diff-filter=U").stdout.split()
+                runtime = [f for f in conflicts if f.startswith(RUNTIME_PATHS)]
+                if runtime or not conflicts:
+                    raise SystemExit(f"[arena] {b} conflicts in {runtime or 'the merge'}: ask the owner to rebase")
+                in_tmp("checkout", "--ours", "--", *conflicts)
+                in_tmp("add", "--", *conflicts)
+                in_tmp("commit", "--no-edit", "-m", msg)
         merged = in_tmp("rev-parse", "HEAD").stdout.strip()
     finally:
         git("worktree", "remove", "--force", str(tmp), check=False)
@@ -837,7 +847,7 @@ def main(argv: list[str] | None = None) -> int:
                      help="score the branch merged onto origin/main (pushed as arena/<name>): what would be submitted")
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
-    ev.add_argument("--gpus", type=int, default=20)
+    ev.add_argument("--gpus", type=int, default=max_gpus(20))
     gt = sub.add_parser("gate")
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
@@ -853,7 +863,7 @@ def main(argv: list[str] | None = None) -> int:
     bk.add_argument("--official", type=float, default=None)
     bk.add_argument("--id", default="")
     cy = sub.add_parser("cycle")
-    cy.add_argument("--gpus", type=int, default=20)
+    cy.add_argument("--gpus", type=int, default=max_gpus(20))
     args = ap.parse_args(argv)
 
     if args.cmd == "list":

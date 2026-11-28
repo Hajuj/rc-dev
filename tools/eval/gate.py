@@ -124,8 +124,12 @@ def bootstrap_ci(diffs: list[float], resamples: int = BOOTSTRAP_RESAMPLES) -> tu
 
 
 def compare(candidate: dict[Key, dict[str, Any]], baseline: dict[Key, dict[str, Any]],
-            expected: int) -> dict[str, Any]:
-    """Paired comparison over the episodes both arms have; verdict PASS / FAIL / INCONCLUSIVE."""
+            expected: int, peaks_as_warning: bool = False) -> dict[str, Any]:
+    """Paired comparison over the episodes both arms have; verdict PASS / FAIL / INCONCLUSIVE.
+
+    `peaks_as_warning`: force/momentum/power peaks over the real arm's limits are measured but neither scored nor
+    enforced in judged sim (pack RULES.md, docs/api.md), so a sim-only decision may downgrade them to a warning. It is
+    never real-arm clearance; protective stops (box, J1/J3, flange speed) always FAIL."""
     shared = sorted(set(candidate) & set(baseline))
     cand = arm_metrics([candidate[k] for k in shared])
     base = arm_metrics([baseline[k] for k in shared])
@@ -135,7 +139,8 @@ def compare(candidate: dict[Key, dict[str, Any]], baseline: dict[Key, dict[str, 
     missing = expected - len(shared)
     if not shared or missing > MAX_MISSING * expected:
         verdict, reason = "INCONCLUSIVE", f"{missing} of {expected} episodes missing"
-    elif cand.protective_stops > base.protective_stops or cand.over_safety_peaks > base.over_safety_peaks:
+    elif cand.protective_stops > base.protective_stops or (
+            cand.over_safety_peaks > base.over_safety_peaks and not peaks_as_warning):
         # The best sim submission runs on the real arm: more safety stops is a regression whatever the points say.
         verdict = "FAIL"
         reason = (f"safety regression: protective stops {base.protective_stops} -> {cand.protective_stops}, "
@@ -146,6 +151,9 @@ def compare(candidate: dict[Key, dict[str, Any]], baseline: dict[Key, dict[str, 
         verdict, reason = "PASS", "better on (mean points, completion, Q, steps) with no new safety stops"
     else:
         verdict, reason = "FAIL", "not better on (mean points, completion, Q, steps)"
+    if peaks_as_warning and cand.over_safety_peaks > base.over_safety_peaks and verdict != "INCONCLUSIVE":
+        reason += (f"; WARNING (sim only, not real-arm clearance): reps over force/momentum/power limits "
+                   f"{base.over_safety_peaks} -> {cand.over_safety_peaks}")
     diffs = [float(candidate[k].get("score") or 0.0) - float(baseline[k].get("score") or 0.0) for k in shared]
     ci = bootstrap_ci(diffs)
     return {"verdict": verdict, "reason": reason, "episodes": len(shared), "expected": expected, "missing": missing,
@@ -269,6 +277,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="GPUs at once for the whole gate, split evenly over the arms that launch")
     ap.add_argument("--no-cache", action="store_true", help="re-run arms even if a matching run exists")
     ap.add_argument("--dry-run", action="store_true", help="print which arms are cached or would launch, then stop")
+    ap.add_argument("--peaks-as-warning", action="store_true",
+                    help="sim-only decision: force/momentum/power peaks warn instead of FAIL "
+                         "(never real-arm clearance)")
     args = ap.parse_args(argv)
 
     arms = {}
@@ -313,7 +324,8 @@ def main(argv: list[str] | None = None) -> int:
         name, profile = source_key.split("/")
         payload = json.loads((REPO_ROOT / where.split(" ")[0] / "episodes.json").read_text())
         rows[name].update(keyed(wanted(payload["episodes"], tasks, seeds), profile))
-    result = compare(rows["candidate"], rows["baseline"], expected=len(tasks) * len(seeds) * len(profiles))
+    result = compare(rows["candidate"], rows["baseline"], expected=len(tasks) * len(seeds) * len(profiles),
+                     peaks_as_warning=args.peaks_as_warning)
     spec = (f"{len(tasks)} tasks ({args.tasks}) × seeds {args.seeds} × profiles {','.join(profiles)} · pack {pack}")
     text = report_md(result, arms, sources, spec)
     out = RUNS / f"{time.strftime('%H%M')}-gate"

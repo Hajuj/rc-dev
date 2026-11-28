@@ -4,6 +4,10 @@ from __future__ import annotations
 import base64
 import io
 import json
+import tarfile
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -111,6 +115,72 @@ def test_snapshot_mismatch_does_not_publish_episode(tmp_path, transcript):
         record_gt.record_episode("http://engine", tmp_path, task, 3, "public", "office",
                                  3, 1, TargetTracker(Kinematics()), lambda _: action)
     assert not list(tmp_path.iterdir())
+
+
+def test_response_action_and_terminal_metadata(tmp_path, transcript):
+    task, _, action, responses, _ = transcript
+    for response in responses:
+        response["observation"]["proprio"]["joint_vel"] = [0.12] * 6
+        response["info"] = {"speed_scaled": {"tcp_speed": 1}}
+    seen = []
+
+    def drive(response):
+        seen.append(response)
+        return action
+
+    def finish(meta, result, stats):
+        assert result is responses[-1]
+        meta.update(stats, success=False)
+
+    recorded = record_gt.record_episode("http://engine", tmp_path, task, 3, "public", "office",
+                                        6, 1, TargetTracker(Kinematics()), drive, action_uses_response=True,
+                                        finish_metadata=finish)
+    meta, rows = record_gt.read_episode(tmp_path / recorded["episode"])
+    assert seen == responses[:-1]
+    assert meta["success"] is False
+    assert meta["steps"] == 3 and meta["clamps"] == {"tcp_speed": 3}
+    assert all(row["joint_vel"] == [0.12] * 6 for row in rows)
+
+
+def test_record_step_zero_without_requesting_any_action(tmp_path, transcript):
+    task, _, _, _, calls = transcript
+    recorded = record_gt.record_episode("http://engine", tmp_path, task, 3, "public", "office",
+                                        0, 4, TargetTracker(Kinematics()), lambda _: pytest.fail("unexpected action"))
+    _, rows = record_gt.read_episode(tmp_path / recorded["episode"])
+    assert recorded["steps"] == 0 and recorded["files"] == 8
+    assert len(calls) == 1 and calls[0][0] == "/reset" and calls[0][1]["max_steps"] == 1
+    assert len(rows) == 1 and rows[0]["action"] is None
+
+
+@pytest.mark.parametrize("scan", [False, True])
+def test_modal_capture_sends_correct_reset_options(tmp_path, transcript, monkeypatch, scan):
+    pytest.importorskip("modal")
+    from tools.datagen import modal_app
+
+    task, _, _, responses, calls = transcript
+    monkeypatch.setattr(modal_app, "Path", lambda path: tmp_path if path == "/out" else Path(path))
+    monkeypatch.setattr(modal_app, "subprocess", SimpleNamespace(run=lambda *args, **kwargs: None))
+    commits = []
+    monkeypatch.setattr(modal_app, "DATA_VOLUME", SimpleNamespace(commit=lambda: commits.append("rc-data")))
+    monkeypatch.setattr(modal_app, "gl_renderer", lambda gl: "NVIDIA L4")
+    monkeypatch.setattr(modal_app, "EngineProcesses",
+                        lambda gl, **kwargs: nullcontext(SimpleNamespace(urls=["http://engine"], gl=gl)))
+    monkeypatch.setattr(record_gt, "load_tasks", lambda _: {task["task_id"]: task})
+    catalog = {kit: {} for kit, _ in responses[0]["render_pose"]["parts"].values()}
+
+    provenance = {"pack_revision": "a4979fcf", "git_sha": "abc123", "git_dirty": True}
+    result = modal_app._capture("run", 0, [(task["task_id"], 3, "office", "public")],
+                                0, catalog, provenance, scan=scan, require_gpu_egl=scan)
+
+    assert result["episodes"] == 1
+    assert commits == ["rc-data"]
+    assert result["gl"] == ("egl" if scan else None)
+    assert calls[0][1]["options"] == ({"profile": "public"} if scan else {"profile": "public", "room": "office"})
+    with tarfile.open(tmp_path / "run/b35/000000.tar") as archive:
+        with archive.extractfile("example_s3_office_public/meta.json") as stream:
+            meta = json.load(stream)
+    assert meta["pack_revision"] == "a4979fcf" and meta["protective_stop"] is None
+    assert meta["git_sha"] == "abc123" and meta["git_dirty"] is True and meta["end_reason"] == "step_zero"
 
 
 @pytest.mark.parametrize("room", ["..", "office/workshop", "office\\workshop"])
