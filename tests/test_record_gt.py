@@ -139,3 +139,27 @@ def test_task_pack_only_indexes_public_tabletop_tasks(tmp_path):
         public, dict(public, task_id="hidden", visibility="hidden"), dict(public, task_id="cup", kind="cups"),
     ]}))
     assert record_gt.load_tasks(tmp_path) == {"extra": public}
+
+
+def fake_sweep(monkeypatch, task_ids):
+    pending = []
+    monkeypatch.setattr(record_gt, "urlopen", lambda *a, **kw: io.StringIO(
+        json.dumps({"ready": True, "tasks": task_ids})))
+
+    def record(engine, out, task, seed, profile, room, *args):
+        pending.append((task["task_id"], seed, room))
+        return {}
+
+    monkeypatch.setattr(record_gt, "record_episode", record)
+    return pending
+
+
+def test_sweep_deduplicates_selections_in_first_seen_order(tmp_path, monkeypatch):
+    task_ids = ["b", "a"]
+    monkeypatch.setattr(record_gt, "load_tasks", lambda _: {t: {"task_id": t} for t in task_ids})
+    pending = fake_sweep(monkeypatch, task_ids)
+    assert record_gt.main([
+        "--out", str(tmp_path), "--tasks", "b,a,b", "--seeds", "3,1-3,1", "--rooms", "office,workshop,office",
+    ]) == 0
+    assert pending == [(task, seed, room)
+                       for task in task_ids for seed in (3, 1, 2) for room in ("office", "workshop")]

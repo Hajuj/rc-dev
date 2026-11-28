@@ -241,14 +241,15 @@ def main(argv: list[str] | None = None) -> int:
             if extra.keys() & tasks.keys():
                 raise ValueError(f"duplicate task definitions in {pack}: {sorted(extra.keys() & tasks.keys())}")
             tasks.update(extra)
-        selected = args.tasks.split(",") if args.tasks else sorted(tasks)
+        selected = list(dict.fromkeys(args.tasks.split(","))) if args.tasks else sorted(tasks)
         if unknown := set(selected) - tasks.keys():
             raise ValueError(f"unknown public tabletop tasks: {sorted(unknown)}")
-        seeds = parse_seeds(args.seeds)
+        seeds = list(dict.fromkeys(parse_seeds(args.seeds)))
         if not seeds or not all(0 <= seed < 2**32 for seed in seeds):
             raise ValueError("seeds must be in [0, 2**32)")
         room_arg = args.rooms or ("all" if args.profile == "public" else "seed")
-        rooms = ROOMS if room_arg == "all" else (None,) if room_arg == "seed" else tuple(room_arg.split(","))
+        rooms = ROOMS if room_arg == "all" else (None,) if room_arg == "seed" else tuple(
+            dict.fromkeys(room_arg.split(",")))
         if rooms != (None,) and (args.profile == "eval" or not set(rooms) <= set(ROOMS)):
             raise ValueError("eval requires --rooms seed; public supports all, seed or named rooms")
         action_source = look_action
