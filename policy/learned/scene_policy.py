@@ -63,6 +63,7 @@ FIXTURE_KEEPOUT_M = 0.045       # a moved part found closer than this to the fix
                                 # fingers there presses them on the fixture (hundreds of newtons)
 WIDE_RADIUS_M = 0.45            # ... as seen from the survey pose when the close look does not show it
 PART_LOOK, WIDE_LOOK, BLOCK_LOOK, VERIFY_LOOK = "part", "wide", "block", "verify"
+DROP_LOOK, DROP_BLOCK_LOOK = "drop", "drop_block"   # for a part the gripper lost while carrying it
 SLOW_CALL_S = 0.5
 
 Action = dict[str, Any]
@@ -251,6 +252,11 @@ class ScenePolicy(Policy):
         if ep.look_purpose:
             if self._after_look(ep, obs) or self._queue_return(ep):
                 return self._pop_look(ep, step)
+        elif ep.controller is not None and ep.spec is not None and \
+                getattr(ep.controller, "drop_recovery_xy", None) is not None:
+            if self._queue_drop_look(ep) or self._queue_block_look(ep, DROP_BLOCK_LOOK):
+                return self._pop_look(ep, step)
+            self._resolve_drop(ep, found=False)
         elif (self._needs_verify(ep) and self._queue_block_look(ep, VERIFY_LOOK)) or \
                 (self._needs_relook(ep) and self._queue_relook(ep)):
             return self._pop_look(ep, step)
@@ -583,6 +589,35 @@ class ScenePolicy(Policy):
         ep.relooks += 1
         return True
 
+    def _queue_drop_look(self, ep: Episode) -> bool:
+        """Look at where the gripper lost the part it was carrying: close above that spot, or from the survey
+        pose when no close look is safe or short."""
+        _, part = self._current(ep)
+        xy = ep.controller.drop_recovery_xy
+        if part is None or xy is None or ep.relooks >= MAX_RELOOKS:
+            return False
+        back = ep.return_path
+        plan = self._plan_look(self._look_joints(xy, RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX,
+                                                 near=self.state.target))
+        if plan is None or len(plan[0]) > LONG_LOOK_STEPS:
+            survey = self._plan_look(self.survey_q)
+            if survey is not None and (plan is None or len(survey[0]) < len(plan[0])):
+                plan = survey
+        if plan is None:
+            return False
+        self._queue_look(ep, None, plan)
+        ep.return_path = self._chained_return(back, ep.return_path)
+        ep.look_purpose, ep.relook_track, ep.relook_xy = DROP_LOOK, part.track_id, tuple(xy)
+        ep.relooks += 1
+        return True
+
+    def _resolve_drop(self, ep: Episode, found: bool) -> None:
+        """Hand the controller the outcome of the look for a dropped part and settle the relook bookkeeping, so
+        the retry it counted for the drop does not trigger a second look."""
+        ep.controller.resolve_drop_recovery(found, bool(ep.spec.ordered))
+        ep.pick_key = self._pick_key(ep.controller)
+        ep.notes_seen = len(ep.controller.state.notes)
+
     @staticmethod
     def _chained_return(earlier: Any, latest: Any) -> Any:
         """The way back after a look that followed another look without returning in between: back to the pose
@@ -628,6 +663,17 @@ class ScenePolicy(Policy):
         if ep.scene is None:
             return False
         camera, image = self._camera(obs), self._rgb(obs, "images", "wrist")
+        if purpose in (DROP_LOOK, DROP_BLOCK_LOOK):
+            found = False
+            if camera is not None and image is not None:
+                if purpose == DROP_LOOK:
+                    found = self._refresh_part(ep, track, image, camera, WIDE_RADIUS_M)
+                else:
+                    found = self._refresh_on_block(ep, track, image, camera, verify=False)
+            if not found and purpose == DROP_LOOK and self._queue_block_look(ep, DROP_BLOCK_LOOK):
+                return True                              # a dropped washer may lie on the block
+            self._resolve_drop(ep, found)
+            return False
         if camera is None or image is None:
             return False
         if purpose in (PART_LOOK, WIDE_LOOK):
@@ -661,7 +707,7 @@ class ScenePolicy(Policy):
              f"{part.start_state.value}")
         return True
 
-    def _refresh_on_block(self, ep: Episode, track: str, image: Any, camera: Any, verify: bool) -> None:
+    def _refresh_on_block(self, ep: Episode, track: str, image: Any, camera: Any, verify: bool) -> bool:
         """Put the washer where it lies on the block. For a verify look the scene also gets a newer step, which
         is what makes the controller compare the washer with the bore (and re-place it when it is off)."""
         from dataclasses import replace
@@ -673,12 +719,13 @@ class ScenePolicy(Policy):
         found = None if part is None else washer_on_block(image, camera, ep.scene.fixture, part.part_id)
         if found is None:
             _log(f"{ep.episode_id}: no washer seen on the block")
-            return
+            return False
         moved = replace(part, position=found, orientation=(1.0, 0.0, 0.0, 0.0), start_state=StartState.FLAT)
         step = ep.controller.state.retreat_scene_step + 1 if verify else ep.scene.step
         ep.scene = replace(ep.scene, parts=tuple(moved if p.track_id == track else p for p in ep.scene.parts),
                            step=max(step, ep.scene.step))
         _log(f"{ep.episode_id}: washer {track} on the block at ({found[0]:.3f}, {found[1]:.3f})")
+        return True
 
     # ------------------------------------------------------------- control
 

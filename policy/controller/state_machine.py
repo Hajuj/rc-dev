@@ -31,6 +31,7 @@ from policy.kinematics import CLEARANCE_MARGIN_M, Kinematics, Pose, joints_in_sa
 from policy.safety import FLANGE_SPEED_PLAN_MPS, SAFETY_BOX_MARGIN_M, joint_delta
 
 OPEN, CLOSED = 1.0, 0.0
+GRASP_CLOSURE_SAMPLES = 8
 MM = 1e-3
 
 
@@ -85,6 +86,7 @@ class ControllerState:
     bolt_grasp_tcp: Pose | None = None
     bolt_laid_xy: tuple[float, float] | None = None
     nut_toppled_xy: tuple[float, float] | None = None
+    drop_xy: tuple[float, float] | None = None   # where a held part was lost (visual recovery)
 
 
 class Controller:
@@ -128,11 +130,35 @@ class Controller:
     def confirm_nut_refresh(self) -> None:
         self.state.nut_toppled_xy = None
 
+    @property
+    def drop_recovery_xy(self) -> tuple[float, float] | None:
+        """Where the policy should look for a part the gripper lost while carrying it (visual recovery only);
+        `plan` holds with the gripper open until `resolve_drop_recovery` is called."""
+        return self.state.drop_xy if not self._queue else None
+
+    def resolve_drop_recovery(self, found: bool, ordered: bool) -> None:
+        """The policy looked for the dropped part: with `found` its scene pose is fresh and the pick restarts;
+        otherwise the placement is given up (and an ordered program stops)."""
+        self.state.drop_xy = None
+        if not found:
+            self.state.notes.append("could not reacquire dropped part")
+            self._finish_placement()
+            if ordered:
+                self.state.phase = Phase.DONE
+
     def plan(self, scene: SceneEstimate, spec: TaskSpec, target_q: tuple[float, ...], gripper: float,
              observed_gripper: float | None = None) -> list[dict[str, Any]]:
         """Return 1-16 joint_delta actions (within the action boundary)."""
         target = np.asarray(target_q, float)
         self._plan_start = target
+        # Still holding it? Checked on every call while a closed gripper carries a part to its seat, not only
+        # when a phase ends (from the drop recovery of arena/scene-b08-recovery).
+        if (self.visual_recovery and gripper == CLOSED
+                and self.state.phase in (Phase.INSERT, Phase.ALIGN_BOLT, Phase.RELEASE, Phase.LAY_RELEASE)
+                and observed_gripper is not None and observed_gripper <= self.params.empty_grip_reading):
+            self._recover_drop(scene, spec, target, gripper)
+        if self.drop_recovery_xy is not None:
+            return [joint_delta([0.0] * 6, OPEN)]
         guard = 0
         while not self._queue and guard < len(Phase) + 2:
             guard += 1
@@ -145,6 +171,39 @@ class Controller:
             actions.append(joint_delta((q - previous).tolist(), grip))
             previous = q
         return actions
+
+    def _recover_drop(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
+        """The gripper closed on nothing mid-carry: stop, rise clear of the fixture, open, and ask the policy to
+        find the part where it fell (`drop_recovery_xy`). Out of retries, fall back to the old handling."""
+        st, p = self.state, self.params
+        self._queue.clear()
+        if st.phase is Phase.LAY_RELEASE:           # a lay-down that never happened: no laid bolt to wait for
+            self.confirm_bolt_regrasp()
+            st.lay_exit = ()
+        if st.retries >= p.max_grasp_retries:
+            self._missed_grasp(scene, spec, target, gripper)
+            return
+        tcp = self.kin.tcp(target)
+        height = TABLE_Z_M + FIXTURE_TOP_Z * MM + p.fingertip_below_tcp_m + p.carry_clearance_m
+        try:
+            path = []
+            if tcp.position[2] < height:
+                pose = Pose(np.array([*tcp.position[:2], height]), tcp.rotation)
+                path = cartesian_line(self.kin, target, pose, p.cart_speed_mps, self._joint_step())
+            if st.bolt_hole:
+                self._check_bolt_path(scene, [target, *path], gripper)
+                self._check_bolt_path(scene, [path[-1] if path else target], OPEN)
+        except PlanningError as exc:
+            st.notes.append(f"drop recovery: {exc}")
+            st.phase = Phase.DONE
+            return
+        st.drop_xy = tuple(float(x) for x in tcp.position[:2])
+        st.retries += 1
+        st.phase = Phase.PREGRASP
+        st.notes.append("grip lost during carry; reacquiring")
+        if path:
+            self._push(path, gripper)
+        self._push(hold_for(path[-1] if path else target, p.release_wait_steps), OPEN)
 
     # ------------------------------------------------------------------ phases
 
@@ -209,8 +268,11 @@ class Controller:
                                self._pregrasp_opening())
                     st.phase = Phase.GRASP
                 else:
+                    # A descent after an empty closure is checked first, down to the closed jaws: the part may
+                    # no longer be there to stop them.
+                    guarded = self.visual_recovery and st.retries and not washer
                     self._line(target, st.grasp.position, st.grasp_yaw, self._pregrasp_opening(), Phase.GRASP,
-                               settle=settle, speed=speed)
+                               settle=settle, speed=speed, clearance_scene=scene if guarded else None)
             elif st.phase == Phase.GRASP:
                 self._push(hold_for(target, p.grasp_wait_steps), CLOSED)
                 st.phase = Phase.LIFT
@@ -255,6 +317,7 @@ class Controller:
                 self._push(hold_for(target, p.release_wait_steps), OPEN)
                 self._push(list(st.lay_exit), OPEN)
                 self._push(hold_for(st.lay_exit[-1], p.bolt_settle_laid_steps), OPEN)
+                st.retries += 1
                 st.phase = Phase.PREGRASP
             elif st.phase == Phase.OVER_SEAT:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
@@ -675,7 +738,6 @@ class Controller:
             self._push(hold_for(down[-1], p.settle_before_release_steps), CLOSED)
             st.lay_exit = tuple(retreat)
             st.bolt_laid_xy = (float(xy[0]), float(xy[1]))
-            st.retries += 1
             st.phase = Phase.LAY_RELEASE
             return
         raise PlanningError(f"no reachable lay-down pose for {part.track_id}")
@@ -865,9 +927,13 @@ class Controller:
         return TABLE_Z_M + max(p.carry_height_m, FIXTURE_TOP_Z * MM + drop + clearance) + extra
 
     def _line(self, target: np.ndarray, position: np.ndarray, yaw: float, grip: float, then: Phase,
-              settle: int = 0, speed: float | None = None) -> None:
+              settle: int = 0, speed: float | None = None, clearance_scene: SceneEstimate | None = None) -> None:
         path = cartesian_line(self.kin, target, Pose(position, tcp_rotation(yaw)),
                               self.params.cart_speed_mps if speed is None else speed, self._joint_step())
+        if clearance_scene is not None:
+            self._check_bolt_path(clearance_scene, [target, *path], grip)
+            for opening in np.linspace(grip, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]:
+                self._check_bolt_path(clearance_scene, [path[-1]], float(opening))
         self._push(path + hold_for(path[-1], settle), grip)
         self.state.phase = then
 
@@ -908,12 +974,13 @@ class Controller:
         st.retries = st.bore_retries = 0
         st.stack_laid_down = False
         st.nut_toppled_xy = None
+        st.drop_xy = None
         st.phase = Phase.PREGRASP
 
     def _push(self, path: list[np.ndarray], grip: float) -> None:
         """Queue a path, subdivided so the flange never exceeds the planning speed (safety box)."""
         start = self._queue[-1][0] if self._queue else self._plan_start
-        speed = min(self.params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS) if self.state.bolt_hole else (
-            FLANGE_SPEED_PLAN_MPS)
+        slow = self.state.bolt_hole or (self.visual_recovery and self.state.retries)
+        speed = min(self.params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS) if slow else FLANGE_SPEED_PLAN_MPS
         safe = limit_flange_speed(self.kin, start, list(path), speed)
         self._queue.extend((np.asarray(q, float), grip) for q in safe)
