@@ -217,16 +217,22 @@ def test_laid_bolt_relook_rejects_decoy(policy: ScenePolicy, monkeypatch: pytest
     assert ep.scene is scene
 
 
-@pytest.mark.parametrize("neighbor_id", ["bolt_m16x50", "bolt_m24x70"], ids=["different-size", "same-size"])
+@pytest.mark.parametrize("neighbor_id, neighbor_state, neighbor_x", [
+    ("bolt_m16x50", "lying", 0.625),
+    ("bolt_m24x70", "lying", 0.625),
+    ("washer_m33", "flat", 0.608),
+    ("nut_m24", "flat", 0.608),
+], ids=["different-size-bolt", "same-size-bolt", "closer-washer", "closer-nut"])
 def test_laid_bolt_relook_accepts_target_near_other_track(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch,
-                                                        neighbor_id: str) -> None:
+                                                        neighbor_id: str, neighbor_state: str,
+                                                        neighbor_x: float) -> None:
     from policy.learned.scene_policy import Episode
     from policy.learned.scene_reader import scene_estimate
 
     fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
     old = PartDetection("bolt_m24x70", "on_head", 0.9, (0.58, -0.25, TABLE_Z_M), 0.0, (300, 100))
     laid = PartDetection(old.kit_id, "lying", 0.9, (0.605, 0.25, TABLE_Z_M), 0.5, (300, 100))
-    neighbor = PartDetection(neighbor_id, "lying", 0.9, (0.625, 0.25, TABLE_Z_M), 0.5, (300, 100))
+    neighbor = PartDetection(neighbor_id, neighbor_state, 0.9, (neighbor_x, 0.25, TABLE_Z_M), 0.5, (300, 100))
     scene = scene_estimate(fixture, [old, neighbor])
     ep = Episode("nearby-target", scene=scene)
     reader = _StubReader()
