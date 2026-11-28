@@ -36,7 +36,7 @@ REQUIRED_PACK = "a4979fcf"
 PERCEPTION_WORKERS = 20
 PERCEPTION_BATCH = 16
 PERCEPTION_MAX_EPISODES = 8000
-DATA_VOLUME = modal.Volume.from_name("rc-data")
+DATA_VOLUME = modal.Volume.from_name("rc-data", create_if_missing=True)
 VOLUME_ONLY = os.environ.get("B20_VOLUME_ONLY") == "1"
 PUBLISH_SECRETS = [] if VOLUME_ONLY else [HF_SECRET]
 SCAN_STEPS = 16
