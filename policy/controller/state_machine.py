@@ -55,6 +55,7 @@ class ControllerState:
     retries: int = 0
     bore_retries: int = 0
     retreat_scene_step: int = -1
+    washer_tried_yaws: set[float] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)
     grasp: GraspCandidate | None = None
     grasp_yaw: float = 0.0
@@ -136,7 +137,9 @@ class Controller:
                 if part.kit.kind == PartKind.NUT and classify_nut(quat_to_matrix(part.orientation)) == StartState.ON_EDGE:
                     self._topple(part, target)
                 else:
-                    grasp = washer_grasp(part, scene.fixture, p) if washer else None
+                    if washer and not (st.retries or st.bore_retries):
+                        st.washer_tried_yaws.clear()
+                    grasp = washer_grasp(part, scene.fixture, p, st.washer_tried_yaws) if washer else None
                     self._pregrasp(part, placement, target, grasp)
             elif st.phase == Phase.DESCEND:
                 settle = p.washer_settle_steps if washer else p.settle_before_grasp_steps
@@ -241,7 +244,7 @@ class Controller:
         above = grasp.position + np.array([0.0, 0.0, p.approach_height_m])
         yaws = grasp.yaws
         retries = st.retries + st.bore_retries
-        if len(yaws) > 2 and retries:  # symmetric part missed: close across a different chord
+        if washer is None and len(yaws) > 2 and retries:  # symmetric part missed: close across a different chord
             yaws = tuple(y + retries * np.pi / 8 for y in yaws)
         for yaw in yaws:
             rotation = tcp_rotation(yaw)
@@ -260,6 +263,8 @@ class Controller:
             st.grasp, st.grasp_yaw = grasp, yaw
             st.axial_grasp = part.kit.kind == PartKind.BOLT and len(grasp.yaws) == 2
             self._push(joint_move(target, result.q, p.max_joint_step_rad), OPEN)
+            if washer is not None:
+                st.washer_tried_yaws.add(yaw)
             st.phase = Phase.DESCEND
             return
         raise PlanningError(f"no reachable grasp for {part.track_id}")

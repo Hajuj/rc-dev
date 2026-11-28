@@ -60,18 +60,22 @@ def _clear_washer_yaws(position: np.ndarray, radius: float, fixture: FixtureEsti
 
     yaws = free_yaws(fixture.yaw)
     half_step_yaws = free_yaws(fixture.yaw + math.pi / len(yaws))
-    safe = tuple(yaw for yaw in (*yaws, *half_step_yaws) if clear(yaw))
-    # The controller rotates longer lists on retry. Both yaw grids must be clear to allow that.
-    return yaws if len(safe) == len(yaws) + len(half_step_yaws) else safe[:2]
+    return tuple(yaw for yaw in (*yaws, *half_step_yaws) if clear(yaw))
 
 
-def washer_grasp(part: PartEstimate, fixture: FixtureEstimate, params: ControllerParams) -> GraspCandidate:
+def washer_grasp(part: PartEstimate, fixture: FixtureEstimate, params: ControllerParams,
+                 tried_yaws: set[float] | None = None) -> GraspCandidate:
     assert part.kit is not None
     bottom_z = part.position[2] - part.kit.height * MM / 2
     drop = params.washer_grasp_height_m
     position = np.array([*part.position[:2], bottom_z + drop])
-    yaws = _clear_washer_yaws(position, part.kit.outer_diameter * MM / 2, fixture, params)
-    return GraspCandidate(position, yaws, drop)
+    clear_yaws = _clear_washer_yaws(position, part.kit.outer_diameter * MM / 2, fixture, params)
+    if tried_yaws and clear_yaws:
+        untried_yaws = tuple(yaw for yaw in clear_yaws if yaw not in tried_yaws)
+        if untried_yaws:
+            return GraspCandidate(position, untried_yaws, drop)
+        tried_yaws.clear()
+    return GraspCandidate(position, clear_yaws, drop)
 
 
 def bore_centre(fixture: FixtureEstimate, placement: Placement) -> np.ndarray:
