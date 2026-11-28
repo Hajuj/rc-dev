@@ -6,7 +6,7 @@
     python -m tools.eval.arena gate NAME [--skip-tests] [--image IMAGE]  # pytest + selftest + ee probe + safety
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
     python -m tools.eval.arena select [--image IMAGE]  # best gated candidate vs banked (auto after gate PASS)
-    python -m tools.eval.arena official NAME --score S --id ID   # record an official result; may re-bank
+    python -m tools.eval.arena official NAME --score S --id ID [--image IMAGE]  # record an official result
     python -m tools.eval.arena cycle [--gpus 10]         # eval every new registration, then board
 
 Candidates are `arena/candidates/<name>.yaml` (flat `key: value` lines). Each is scored with `tools.eval.modal_eval`
@@ -905,14 +905,22 @@ def select(image: str | None = None) -> dict[str, Any]:
     return decision
 
 
-def record_official(cand: Candidate, score: float, submission_id: str, public: float | None) -> None:
-    handoff = json.loads(NEXT.read_text()) if NEXT.is_file() else {}
-    image = None
-    if (handoff.get("action") == "submit" and handoff.get("candidate") == cand.name
-            and handoff.get("sha", "")[:7] == cand.sha[:7] and handoff.get("revision", "")[:7] == cand.revision[:7]
-            and handoff.get("weights_repo") == cand.weights_repo):
-        image = handoff.get("image", "scripted")
-    res = load_result(cand, image)
+def record_official(cand: Candidate, score: float, submission_id: str, public: float | None,
+                    image: str | None = None) -> None:
+    if image is None:
+        handoff = json.loads(NEXT.read_text()) if NEXT.is_file() else {}
+        if (handoff.get("action") == "submit" and handoff.get("candidate") == cand.name
+                and handoff.get("sha", "")[:7] == cand.sha[:7] and handoff.get("revision", "")[:7] == cand.revision[:7]
+                and handoff.get("weights_repo") == cand.weights_repo):
+            image = handoff.get("image", "scripted")
+    if image is None:
+        results = [res for mode in IMAGES if (res := load_result(cand, mode)) is not None]
+        if len(results) > 1:
+            raise SystemExit(f"[arena] {cand.name} has results for multiple images and no matching submission "
+                             "handoff; specify --image")
+        res = results[0] if results else None
+    else:
+        res = load_result(cand, image)
     if res is None:
         raise SystemExit(f"[arena] {cand.name} has no suite v{SUITE['version']} result")
     res.update(official=score, official_id=submission_id, official_public=public)
@@ -1008,6 +1016,7 @@ def main(argv: list[str] | None = None) -> int:
     of.add_argument("--score", type=float, required=True)
     of.add_argument("--id", required=True)
     of.add_argument("--public", type=float, default=None)
+    of.add_argument("--image", choices=IMAGES)
     bk = sub.add_parser("bank")
     bk.add_argument("name")
     bk.add_argument("--official", type=float, default=None)
@@ -1034,7 +1043,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "select":
         select(image=args.image)
     elif args.cmd == "official":
-        record_official(by_name(args.name), args.score, args.id, args.public)
+        record_official(by_name(args.name), args.score, args.id, args.public, image=args.image)
         board()
     elif args.cmd == "bank":
         bank(by_name(args.name), args.official, args.id)

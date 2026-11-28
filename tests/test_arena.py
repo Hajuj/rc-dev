@@ -139,6 +139,31 @@ def test_unrestricted_select_and_official_use_learned_winner(tmp_path, monkeypat
     assert "| candidate (v13-learned) | 10.00 | 10.00 | 10.00 | 42.5 | 33.0 | +32.50 | 111 |" in arena.proxy_gap_lines()
 
 
+def test_official_requires_image_if_handoff_was_replaced(tmp_path, monkeypatch):
+    monkeypatch.setattr(arena, "RESULTS", tmp_path)
+    monkeypatch.setattr(arena, "NEXT", tmp_path / "next.json")
+    monkeypatch.setattr(arena, "BANKED", tmp_path / "banked.json")
+    cand = arena.Candidate("candidate", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")
+    base = {"name": cand.name, "sha": cand.sha, "weights_repo": cand.weights_repo, "revision": cand.revision,
+            "suite_version": arena.SUITE["version"], "metrics": {}, "episodes": []}
+    arena.save_result(cand, base)
+    arena.save_result(cand, {**base, "image": "v13-learned"})
+    arena.NEXT.write_text(json.dumps({"action": "submit", "candidate": "another", "image": "scripted"}))
+    monkeypatch.setattr(arena, "by_name", lambda name: cand)
+    monkeypatch.setattr(arena, "board", lambda: None)
+    args = ["official", cand.name, "--score", "42.5", "--id", "111"]
+
+    with pytest.raises(SystemExit, match="no matching submission handoff; specify --image"):
+        arena.main(args)
+    for image in arena.IMAGES:
+        assert "official" not in arena.load_result(cand, image)
+    assert not arena.BANKED.exists()
+
+    assert arena.main([*args, "--image", "v13-learned"]) == 0
+    assert arena.load_result(cand, "v13-learned")["official"] == 42.5
+    assert arena.load_result(cand, "scripted") == base
+
+
 def test_flat_yaml_parses_comments_and_quotes():
     data = arena.parse_flat_yaml("# c\nname: x\nnotes: 'a: b'\n\nsha: abc1234\n")
     assert data == {"name": "x", "notes": "a: b", "sha": "abc1234"}
