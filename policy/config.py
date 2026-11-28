@@ -99,6 +99,9 @@ class ControllerParams:
     # A lying bolt whose pick with the fingers wide open has no clear descent (it lies close to the fixture) is
     # tried again with the fingers this far off the shank on either side. 0 = no such second try.
     bolt_narrow_pregrasp_margin_m: float = 0.02
+    # 1 = each grasp tilt is tried wide open, then narrow, before the next tilt (so an upright narrow grasp is
+    # preferred to a tilted wide one); 0 = every tilt wide open first, then every tilt narrow.
+    bolt_upright_grasp_first: int = 0
     # Closed on the shank the fingertips reach deepest; a tilted grasp puts one of them several millimetres into
     # the table and the arm presses on it (measured 84-144 N). A grasp is raised by just as much as keeps the
     # fingertips from ending deeper than this.

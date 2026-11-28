@@ -710,14 +710,19 @@ class Controller:
         ]
         small_shank = part.kit.shank_diameter * MM <= p.bolt_tip_max_shank_m
         finger_clearance = p.bolt_pick_transit_finger_clearance_m if small_shank and st.retries else None
-        if self._try_bolt_grasp(scene, target, grasp, opening, raises, rotations,
-                                finger_clearance=finger_clearance, grip_gap_m=shank):
-            return
-        if not st.bolt_lay and p.bolt_narrow_pregrasp_margin_m > 0.0:
-            # Beside the fixture the open fingers (140 mm) do not fit: come down with them just wide of the shank.
-            narrow = opening_for_gap(shank + 2 * p.bolt_narrow_pregrasp_margin_m, p)
-            if narrow < opening and self._try_bolt_grasp(scene, target, grasp, narrow, raises, rotations,
-                                                         finger_clearance=finger_clearance, grip_gap_m=shank):
+        # Beside the fixture the open fingers (140 mm) do not fit: a lying bolt is then taken with them just wide
+        # of the shank. Each tilt is tried wide, then narrow, before the next: a tilted grasp shifts the bolt in
+        # the hand by 5-9 mm, which the camera policy cannot see, so the upright narrow grasp comes first.
+        narrow = opening_for_gap(shank + 2 * p.bolt_narrow_pregrasp_margin_m, p)
+        if st.bolt_lay or p.bolt_narrow_pregrasp_margin_m <= 0.0 or narrow >= opening:
+            attempts = [(opening, rotations)]
+        elif p.bolt_upright_grasp_first:
+            attempts = [(width, [rotation]) for rotation in rotations for width in (opening, narrow)]
+        else:
+            attempts = [(opening, rotations), (narrow, rotations)]
+        for width, tilted in attempts:
+            if self._try_bolt_grasp(scene, target, grasp, width, raises, tilted,
+                                    finger_clearance=finger_clearance, grip_gap_m=shank):
                 return
         if st.bolt_lay:
             tip_grasp = bolt_tip_grasp(part, part.kit, grasp.yaws[0], p)

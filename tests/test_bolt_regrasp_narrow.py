@@ -83,7 +83,8 @@ def test_tilted_grasp_keeps_the_fingertips_out_of_the_table(kin: Kinematics, int
                                                             deepest_mm: float) -> None:
     """Without the limit (first case) the recorded grasp is planned 4 mm into the table; with it the same grasp
     is taken just high enough (2.5 mm) to keep within the allowed 1.5 mm."""
-    controller = Controller(kin, replace(DEFAULT_PARAMS, bolt_grip_table_interference_m=interference_m))
+    controller = Controller(kin, replace(DEFAULT_PARAMS, bolt_grip_table_interference_m=interference_m,
+                                         bolt_upright_grasp_first=0))      # the tilted wide grasp of the record
     controller.state.bolt_hole = True
     controller._plan_start = TILT_TARGET
     scene = SceneEstimate(fixture=TILT_FIXTURE, parts=(TILT_BOLT,), privileged=True)
@@ -92,3 +93,27 @@ def test_tilted_grasp_keeps_the_fingertips_out_of_the_table(kin: Kinematics, int
     tips = _fingertips_above_table(controller, controller.state.bolt_descent[-1], TILT_BOLT.kit.shank_diameter * 1e-3)
     assert float(tips.min()) * 1e3 == pytest.approx(deepest_mm, abs=0.2)
     assert float(tips.min()) >= -interference_m
+
+
+# ho_bolt_m24_through_washer seed 3 (public), camera run of arch/scene-washer@6983482 at the step the re-grasp of the
+# laid-down M24x70 bolt was planned. Wide open only a tilted grasp is clear of the fixture; with it the bolt ended
+# 9 mm off in the hand and was set down on the washer instead of through it.
+UPRIGHT_FIXTURE = FixtureEstimate((0.57974, -0.01748, TABLE_Z_M), -1.77495)
+UPRIGHT_BOLT = PartEstimate("bolt", "bolt_m24x70", (0.57369, -0.24317, -0.17149),
+                            (0.32484491, -0.1414995, -0.48050496, 0.80222731))
+UPRIGHT_TARGET = np.array([-3.519131, -2.661881, -1.068946, -2.552357, 1.974464, -2.748894])
+
+
+@pytest.mark.parametrize(("upright_first", "tilt_deg", "narrow"), [(0, 17.2, False), (1, 0.0, True)])
+def test_upright_narrow_grasp_is_preferred_to_a_tilted_wide_one(kin: Kinematics, upright_first: int,
+                                                                tilt_deg: float, narrow: bool) -> None:
+    controller = Controller(kin, replace(DEFAULT_PARAMS, bolt_upright_grasp_first=upright_first))
+    controller.state.bolt_hole = True
+    controller._plan_start = UPRIGHT_TARGET
+    scene = SceneEstimate(fixture=UPRIGHT_FIXTURE, parts=(UPRIGHT_BOLT,), privileged=True)
+    controller._plan_bolt_grasp(scene, UPRIGHT_BOLT, UPRIGHT_TARGET,
+                                bolt_near_head_grasp(UPRIGHT_BOLT, UPRIGHT_BOLT.kit, controller.params))
+    st = controller.state
+    approach = kin.tcp(st.bolt_descent[-1]).rotation[:, 2]
+    assert np.degrees(np.arccos(-approach[2])) == pytest.approx(tilt_deg, abs=0.3)
+    assert (st.bolt_pick_opening < OPEN) == narrow
