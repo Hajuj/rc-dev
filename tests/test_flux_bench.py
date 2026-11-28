@@ -6,6 +6,7 @@ import pytest
 from tools.train.flux.modal_bench import (
     CAMERAS,
     RGB_SHAPE,
+    benchmark_staged_compile,
     copy_compile_cache,
     copy_offline_weights,
     decode_jpegs,
@@ -131,3 +132,14 @@ def test_compile_cache_requires_payload_that_fits_scratch(tmp_path, monkeypatch)
     monkeypatch.setattr("tools.train.flux.modal_bench.SCRATCH_LIMIT_BYTES", 3)
     assert copy_compile_cache(source, dest) == 3
     assert (dest / "inductor" / "fxgraph" / "graph").read_bytes() == b"abc"
+
+
+def test_cache_benchmark_uses_nondefault_staged_fixture(tmp_path, monkeypatch):
+    (tmp_path / "frames.json").write_text(json.dumps({"episode": 9, "sample_indices": [2, 14, 21]}))
+    monkeypatch.setattr("tools.train.flux.modal_bench.OFFLINE_MOUNT", tmp_path)
+
+    def bench(variant, episode, frames, *_):
+        return {"fixture": (variant, episode, frames)}
+
+    monkeypatch.setattr("tools.train.flux.modal_bench.offline_benchmark", bench)
+    assert benchmark_staged_compile("fp8r") == {"fixture": ("fp8r", 9, 3)}

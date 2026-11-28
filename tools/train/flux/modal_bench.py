@@ -187,8 +187,12 @@ def stage_offline_snapshot(episode: int, frames: int) -> dict[str, Any]:
     return {**info, "offline_staging_s": perf_counter() - started}
 
 
+def offline_frame_info(root: Path) -> dict[str, Any]:
+    return json.loads((root / "frames.json").read_text())
+
+
 def load_offline_frames(root: Path, episode: int, frames: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    info = json.loads((root / "frames.json").read_text())
+    info = offline_frame_info(root)
     if info["episode"] != episode or len(info["sample_indices"]) != frames:
         raise ValueError("offline inputs don't match the requested episode and frame count")
     with np.load(root / "frames.npz", allow_pickle=False) as data:
@@ -252,6 +256,11 @@ def offline_benchmark(
     return {**result, "hub_calls": len(attempts), "network_blocked": True}
 
 
+def benchmark_staged_compile(variant: str) -> dict[str, Any]:
+    info = offline_frame_info(OFFLINE_MOUNT)
+    return offline_benchmark(variant, info["episode"], len(info["sample_indices"]), 4, 1, True, None, False)
+
+
 def benchmark_compile_cache(variant: str, replay: bool) -> dict[str, Any]:
     from torch._dynamo.utils import counters
 
@@ -259,7 +268,7 @@ def benchmark_compile_cache(variant: str, replay: bool) -> dict[str, Any]:
     started = perf_counter()
     payload_size = copy_compile_cache(source, SCRATCH) if replay else None
     copy_s = perf_counter() - started
-    result = offline_benchmark(variant, 0, 4, 4, 1, True, None, False)
+    result = benchmark_staged_compile(variant)
     scratch_size = directory_bytes(SCRATCH)
     if scratch_size > SCRATCH_LIMIT_BYTES:
         raise ValueError(f"/scratch used {scratch_size} bytes, over the 8 GB limit")
