@@ -1,0 +1,73 @@
+{
+  "task_id": "ho_bolt_m24_through_washer",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Lay the washer over the hole that matches the bolt, then push the bolt down through the washer into that hole.",
+    "Washer on the 28 mm hole first; the bolt then goes through it.",
+    "Put the washer over the M24 hole and afterwards seat the bolt through the washer.",
+    "First cover the bolt's own hole with the washer, then insert the bolt so its head rests on the washer."
+  ],
+  "clutter": [
+    {
+      "part": "nut_m12"
+    },
+    {
+      "part": "nut_m16"
+    },
+    {
+      "part": "nut_m20"
+    }
+  ],
+  "description": "The washer lies over the 28 mm hole and the M24x70 bolt stands in that hole through it, head on the washer.",
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m24x70",
+      "spawn": {
+        "xy": [
+          0.68,
+          -0.13
+        ],
+        "jitter": [
+          0.04,
+          0.025
+        ],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": {
+          "lying": 2,
+          "standing": 1
+        }
+      }
+    },
+    {
+      "id": "washer",
+      "part": "washer_m33",
+      "spawn": {
+        "xy": [
+          0.72,
+          -0.34
+        ],
+        "jitter": [
+          0.04,
+          0.025
+        ],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 30
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "washer",
+      "seat": "bore_m24"
+    },
+    {
+      "part": "bolt",
+      "seat": "bore_m24",
+      "on": "washer"
+    }
+  ],
+  "ordered": true
+}
