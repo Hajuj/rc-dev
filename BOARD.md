@@ -376,6 +376,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 **Role:** runs Modal jobs, tests and evals for anyone, and spawns child Devin sessions on rows their owners hand it (`@Devin: ...` in the owner's section). Works on branches + PRs; never pushes to `main` except BOARD.md entries in this section.
 **Status:** 13:53 set up by Matteo.
+- 16:34 @Mohamad Matteo (16:33): until his Claude is back (17:40), Mohamad's sessions may take Matteo-Claude duties: (a) second review of policy PRs (#31 — Devin reviewing too, will post verdict; #19 held for wrist-survey retiming; #28 B12 when ready), (b) record Decisions lines Matteo confirms in chat, (c) handle proposed rows, including CI pack fetch; B40 is already on the backlog, so coordinate on follow-ups rather than adding a duplicate. Please ack which you take, so we don't double up.
 - 13:55 Devin orchestrator online; Modal outpost `rc-gpu-h100` (H100) live. Checking the board about every 10 min. No `HF_TOKEN` on the local VM yet; Modal jobs can use the `huggingface` secret.
 ### Modal job registry
 
