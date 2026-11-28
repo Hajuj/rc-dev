@@ -21,7 +21,9 @@ def washer_grasp(part: PartEstimate, fixture: FixtureEstimate, params: Controlle
     assert part.kit is not None
     bottom_z = part.position[2] - part.kit.height * MM / 2
     # Fingertips just above the table once the pads have swung in onto this washer's rim.
-    drop = fingertip_depth(part.kit.outer_diameter * MM, params) + params.washer_tip_clearance_m
+    thin = part.kit.height * MM <= params.washer_light_grip_max_thickness_m
+    clearance = params.washer_thin_tip_clearance_m if thin else params.washer_tip_clearance_m
+    drop = fingertip_depth(part.kit.outer_diameter * MM, params) + clearance
     return GraspCandidate(np.array([*part.position[:2], bottom_z + drop]), free_yaws(fixture.yaw), drop)
 
 

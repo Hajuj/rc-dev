@@ -48,6 +48,10 @@ class ControllerParams:
     # many pushes have left it on edge: 0 = at once, without a push; a large number = never.
     nut_edge_grasp_after_pushes: int = 99
     nut_edge_tip_clearance_m: float = 0.002   # fingertips above the table, closed on the nut's faces
+    # Nuts let go on edge land where they are dropped and a second one stays balanced on the first: each tray
+    # placement of the task gets its own spot along the tray, this far apart, at most this far from its middle.
+    nut_edge_tray_spacing_m: float = 0.08
+    nut_edge_tray_reach_m: float = 0.065
     # Bolts into holes (B08)
     bolt_grip_below_head_m: float = 0.017     # grasp point this far below the head (pad half-width 13.5 mm + margin)
     bolt_upright_min_tip_span_m: float = 0.039  # tip-to-grip span to keep the wrist mount clear at shallow seating
@@ -132,6 +136,9 @@ class ControllerParams:
     # closure instead of fully closed: the full grip force squeezes a thin washer out from between the
     # fingertips. 0 = every washer is held fully closed.
     washer_light_grip_max_thickness_m: float = 0.004
+    # ... and its rim is only 2.5-3 mm high: the fingertips come down to this far above its underside (the usual
+    # clearance leaves 1.4 mm of rim to hold and the closing pads ride over it).
+    washer_thin_tip_clearance_m: float = 0.0016
     washer_release_steps: int = 6              # steps of the slow release over a bore or a standing bolt
     washer_release_wait_steps: int = 6         # open and still after it, before the retreat
     washer_cart_speed_mps: float = 0.12        # onto the washer, and the last stretch down to a bore or a bolt

@@ -24,7 +24,7 @@ from policy.controller.grasp import (
     tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
-from policy.controller.nut_on_edge import nut_edge_grasp
+from policy.controller.nut_on_edge import nut_edge_grasp, tray_slot_offset
 from policy.controller.pads import fingertip_low_point, opening_for_gap
 from policy.controller.standing_tray import standing_bolt_grasp, standing_in_tray, standing_tray_release
 from policy.controller.washer_place import (
@@ -94,6 +94,7 @@ class ControllerState:
     slow_retry: bool = False                     # moves after an empty closure go at the bolt speed
     hold_grip: float = CLOSED                    # gripper command while the part is held (a thin washer: not shut)
     lay_spot: int = 0                            # which lay-down spot the next planning call tries
+    tray_shift_m: float = 0.0                    # release offset along the tray's long side (nut held on edge)
 
 
 class Controller:
@@ -278,6 +279,7 @@ class Controller:
                 if (on_edge and placement.seat == "tray" and not placement.pose
                         and st.topples >= p.nut_edge_grasp_after_pushes):
                     self._pregrasp(scene, part, placement, target, nut_edge_grasp(part, part.kit, p))
+                    st.tray_shift_m = tray_slot_offset(spec, st.placement_index, p)
                 elif on_edge:
                     self._topple(scene, part, placement, target)
                 else:
@@ -565,6 +567,7 @@ class Controller:
         st.nut_yaw_offset = None
         st.bolt_lay = False
         st.lay_spot = 0
+        st.tray_shift_m = 0.0
         st.bolt_pick_opening = OPEN
         st.bolt_reorient_retries = 0
         if grasp_override is not None:
@@ -865,6 +868,10 @@ class Controller:
             release = standing_tray_release(scene.fixture, st.grasp.drop_m, p)
         elif placement.seat == "tray":
             release = tray_release(scene.fixture, st.grasp.drop_m, st.axial_grasp, p)
+            if st.tray_shift_m:
+                along = scene.fixture.yaw + np.pi / 2
+                shift = st.tray_shift_m * np.array([np.cos(along), np.sin(along), 0.0])
+                release = GraspCandidate(release.position + shift, release.yaws, release.drop_m)
         else:
             seat = SEATS[placement.seat]
             release = pocket_release(scene.fixture, seat.xy, seat.floor_z, st.grasp.drop_m,

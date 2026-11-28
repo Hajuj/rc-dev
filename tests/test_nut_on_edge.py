@@ -14,7 +14,7 @@ from policy.common.kit import KIT  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec  # noqa: E402
 from policy.config import DEFAULT_PARAMS  # noqa: E402
 from policy.controller.grasp import classify_nut, quat_to_matrix  # noqa: E402
-from policy.controller.nut_on_edge import nut_edge_grasp  # noqa: E402
+from policy.controller.nut_on_edge import nut_edge_grasp, tray_slot_offset  # noqa: E402
 from policy.controller.pads import fingertip_depth  # noqa: E402
 from policy.controller.state_machine import CLOSED, OPEN, Controller, Phase  # noqa: E402
 from policy.common.types import StartState  # noqa: E402
@@ -74,3 +74,38 @@ def test_only_tray_placements_skip_the_push(kin: Kinematics, seat: str, after_pu
         np.testing.assert_allclose(st.grasp.position, nut_edge_grasp(nut, nut.kit, controller.params).position)
     else:
         assert st.topples == 1 and CLOSED in grips                    # the push is made with closed fingers
+
+
+def test_tray_placements_get_separate_spots() -> None:
+    p = DEFAULT_PARAMS
+    two = TaskSpec((Placement("a", "tray"), Placement("b", "tray")))
+    assert tray_slot_offset(two, 0, p) == pytest.approx(-0.5 * p.nut_edge_tray_spacing_m)
+    assert tray_slot_offset(two, 1, p) == pytest.approx(0.5 * p.nut_edge_tray_spacing_m)
+    assert tray_slot_offset(TaskSpec((Placement("a", "tray"),)), 0, p) == 0.0
+    mixed = TaskSpec((Placement("a", "hex_m24"), Placement("b", "tray"), Placement("c", "tray"), Placement("d", "tray")))
+    assert tray_slot_offset(mixed, 0, p) == 0.0
+    assert [tray_slot_offset(mixed, i, p) for i in (1, 2, 3)] == pytest.approx(
+        [-p.nut_edge_tray_reach_m, 0.0, p.nut_edge_tray_reach_m])
+
+
+def test_second_nut_on_edge_is_released_beside_the_first(kin: Kinematics) -> None:
+    """Two nuts on edge dropped at the same spot stay stacked (recorded: ho_twin_nuts_to_tray seeds 0, 3, 6)."""
+    from policy.controller.grasp import tray_release
+
+    controller = Controller(kin, replace(DEFAULT_PARAMS, nut_edge_grasp_after_pushes=0))
+    nut = _nut_on_edge("nut_m36")
+    spec = TaskSpec((Placement("other", "tray"), Placement("nut", "tray")))
+    scene = SceneEstimate(FIXTURE, (nut,), privileged=True)
+    st = controller.state
+    st.placement_index = 1
+    controller._plan_start = np.array(HOME_Q)
+    controller._advance(scene, spec, np.array(HOME_Q), OPEN, observed_gripper=1.0)
+    assert st.phase == Phase.DESCEND and st.tray_shift_m == pytest.approx(0.5 * controller.params.nut_edge_tray_spacing_m)
+    start = controller._queue[-1][0]
+    controller._queue.clear()
+    st.phase = Phase.OVER_SEAT
+    controller._plan_start = start
+    controller._advance(scene, spec, start, CLOSED, observed_gripper=0.3)
+    centre = tray_release(FIXTURE, st.grasp.drop_m, False, controller.params).position
+    along = np.array([math.cos(FIXTURE.yaw + math.pi / 2), math.sin(FIXTURE.yaw + math.pi / 2)])
+    assert float((st.release.position[:2] - centre[:2]) @ along) == pytest.approx(st.tray_shift_m, abs=1e-3)

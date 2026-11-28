@@ -11,7 +11,7 @@ import math
 import numpy as np
 
 from policy.common.kit import KitPart
-from policy.common.types import PartEstimate
+from policy.common.types import PartEstimate, TaskSpec
 from policy.config import ControllerParams
 from policy.controller.grasp import MM, GraspCandidate, quat_to_matrix
 from policy.controller.pads import fingertip_depth
@@ -26,3 +26,13 @@ def nut_edge_grasp(part: PartEstimate, kit: KitPart, params: ControllerParams) -
     position = np.array([part.position[0], part.position[1], bottom + drop])
     # TCP +y is the direction the fingers open in: 90 degrees ahead of the TCP heading.
     return GraspCandidate(position, (axis_yaw - math.pi / 2, axis_yaw + math.pi / 2), drop_m=drop)
+
+
+def tray_slot_offset(spec: TaskSpec, placement_index: int, params: ControllerParams) -> float:
+    """Offset along the tray's long side (m) of this placement's spot among the task's tray placements,
+    spread about the middle of the tray."""
+    tray = [i for i, placement in enumerate(spec.placements) if placement.seat == "tray" and not placement.pose]
+    if placement_index not in tray:
+        return 0.0
+    offset = (tray.index(placement_index) - 0.5 * (len(tray) - 1)) * params.nut_edge_tray_spacing_m
+    return max(-params.nut_edge_tray_reach_m, min(params.nut_edge_tray_reach_m, offset))
