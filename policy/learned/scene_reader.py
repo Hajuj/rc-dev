@@ -274,17 +274,22 @@ def scene_estimate(fixture: FixtureEstimate, detections: Sequence[PartDetection]
 
 
 def refreshed(scene: SceneEstimate, track_id: str, detections: Sequence[PartDetection],
-              radius_m: float) -> SceneEstimate | None:
+              radius_m: float, near_xy: Sequence[float] | None = None) -> SceneEstimate | None:
     """`scene` with `track_id` moved to where a new look shows it: the nearest detection of the same kind within
-    `radius_m` of its last position (same kit id preferred). None when the look does not show it."""
+    `radius_m` of `near_xy` (default: its last position), same kit id preferred, that is not another known part
+    still where the scene has it. None when the look does not show it."""
     part = scene.part(track_id)
     if part is None or part.kit is None:
         return None
+    centre = part.position[:2] if near_xy is None else near_xy
+    others = [p.position[:2] for p in scene.parts if p.track_id != track_id and p.kit is not None
+              and p.kit.kind == part.kit.kind]
     candidates = [d for d in detections if d.kind == part.kit.kind and
-                  math.dist(d.position[:2], part.position[:2]) < radius_m]
+                  math.dist(d.position[:2], centre) < radius_m and
+                  not any(math.dist(d.position[:2], xy) < MERGE_RADIUS_M for xy in others)]
     if not candidates:
         return None
-    best = min(candidates, key=lambda d: (d.kit_id != part.part_id, math.dist(d.position[:2], part.position[:2])))
+    best = min(candidates, key=lambda d: (d.kit_id != part.part_id, math.dist(d.position[:2], centre)))
     # Keep the kit id of the first identification: a part does not change size, a second look can misjudge it.
     update = part_estimate(track_id, replace(best, kit_id=part.part_id, position=(
         best.position[0], best.position[1], TABLE_Z_M + rest_height(part.part_id, best.state, best.tilt))),

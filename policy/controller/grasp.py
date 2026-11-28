@@ -162,3 +162,78 @@ def topple_push(part: PartEstimate, kit: KitPart, params: ControllerParams) -> t
     start = centre - axis * reach
     end = centre + axis * (reach + params.topple_overtravel_m)
     return start, end, math.atan2(axis[1], axis[0])
+
+
+def bolt_axis_points(kit: KitPart) -> dict[str, float]:
+    """Positions along a bolt's body x (towards the head), metres from the body origin.
+
+    The engine's bolt origin is the midpoint of its full length (shank + head): tip at -(L + k)/2.
+    """
+    total = (kit.length + kit.height) * MM
+    tip = -0.5 * total
+    under_head = tip + kit.length * MM
+    return {"tip": tip, "under_head": under_head, "head_top": 0.5 * total}
+
+
+def bolt_near_head_grasp(part: PartEstimate, kit: KitPart, params: ControllerParams) -> GraspCandidate:
+    """Top-down grasp across the shank of a lying bolt, just below its head, so the finger pads stay above the
+    fixture when the bolt later stands in its hole. TCP x runs along the bolt axis (head side first)."""
+    rot = quat_to_matrix(part.orientation)
+    axis = rot[:, 0]
+    fraction = (params.bolt_short_grasp_fraction if kit.shank_diameter * MM <= params.bolt_tip_max_shank_m
+                else params.bolt_center_grasp_fraction)
+    s = bolt_axis_points(kit)["under_head"] - max(params.bolt_grip_below_head_m, kit.length * MM * fraction)
+    point = np.asarray(part.position, float) + axis * s
+    # Fingertips just clear of the table, or they jam on it and the fingers never close on a thin shank.
+    tcp_z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)
+    yaw = math.atan2(axis[1], axis[0])
+    position = np.array([point[0], point[1], tcp_z])
+    return GraspCandidate(position, (yaw, yaw + math.pi), drop_m=tcp_z - TABLE_Z_M)
+
+
+def hole_mouth(fixture: FixtureEstimate, seat_xy_mm: tuple[float, float]) -> np.ndarray:
+    """Base-frame centre of a hole at the fixture's top face."""
+    from policy.common.kit import FIXTURE_TOP_Z
+
+    return fixture_point(fixture, seat_xy_mm[0], seat_xy_mm[1], FIXTURE_TOP_Z)
+
+
+def bolt_standing_grasp(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate,
+                        params: ControllerParams) -> GraspCandidate:
+    """Lift by the exposed shank before regrasping, opening the fingers along the fixture edge."""
+    axis = quat_to_matrix(part.orientation)[:, 0]
+    offset = bolt_axis_points(kit)["under_head"] - kit.length * MM * (
+        params.bolt_standing_grasp_fraction * axis[2] ** 2)
+    point = np.asarray(part.position) + axis * offset
+    z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)
+    away = point[:2] - fixture.position[:2]
+    u = np.array([math.cos(fixture.yaw), math.sin(fixture.yaw)])
+    v = np.array([-u[1], u[0]])
+    yaw = fixture.yaw if abs(np.dot(away, u)) > abs(np.dot(away, v)) else fixture.yaw + math.pi / 2
+    if np.dot(away, [math.cos(yaw), math.sin(yaw)]) < 0:
+        yaw += math.pi
+    return GraspCandidate(np.array([*point[:2], z]), free_yaws(yaw), z - TABLE_Z_M)
+
+
+def bolt_tip_grasp(part: PartEstimate, kit: KitPart, yaw: float,
+                   params: ControllerParams) -> GraspCandidate | None:
+    axis = quat_to_matrix(part.orientation)[:, 0]
+    if classify_bolt(axis) != StartState.ON_HEAD or kit.shank_diameter * MM > params.bolt_tip_max_shank_m:
+        return None
+    tip = np.asarray(part.position) + axis * bolt_axis_points(kit)["tip"]
+    shift = params.bolt_tip_outward_shift_m
+    position = tip + [shift * math.cos(yaw), shift * math.sin(yaw),
+                      params.bolt_tip_finger_reach_m - params.bolt_tip_overlap_m]
+    yaws = tuple(yaw + k * 2 * math.pi / params.bolt_heading_samples for k in range(params.bolt_heading_samples))
+    return GraspCandidate(position, yaws, position[2] - TABLE_Z_M)
+
+
+def rotation_for_axis(local_axis: np.ndarray, world_axis: np.ndarray, local_hint: np.ndarray,
+                      world_hint: np.ndarray) -> np.ndarray:
+    """Align one axis exactly and choose the twist by projecting the hint into its normal plane."""
+    def basis(axis: np.ndarray, hint: np.ndarray) -> np.ndarray:
+        tangent = hint - axis * np.dot(axis, hint)
+        tangent /= np.linalg.norm(tangent)
+        return np.column_stack((axis, tangent, np.cross(axis, tangent)))
+
+    return basis(world_axis, world_hint) @ basis(local_axis, local_hint).T
