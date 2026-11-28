@@ -191,17 +191,23 @@ def test_laid_bolt_looks_at_set_down_site_before_regrasp(policy: ScenePolicy,
     assert not policy._needs_relook(ep)
 
 
-@pytest.mark.parametrize("tracked", [True, False], ids=["tracked-same-size", "untracked-different-size"])
-def test_laid_bolt_relook_rejects_decoy(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch, tracked: bool) -> None:
+@pytest.mark.parametrize("tracked_id, decoy_id", [
+    ("bolt_m24x70", "bolt_m24x70"),
+    (None, "bolt_m30x100"),
+    ("bolt_m16x50", "bolt_m24x70"),
+], ids=["tracked-same-size", "untracked-different-size", "tracked-mislabeled"])
+def test_laid_bolt_relook_rejects_decoy(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch,
+                                       tracked_id: str | None, decoy_id: str) -> None:
     from policy.learned.scene_policy import Episode
     from policy.learned.scene_reader import scene_estimate
 
     fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
     old = PartDetection("bolt_m24x70", "on_head", 0.9, (0.58, -0.25, TABLE_Z_M), 0.0, (300, 100))
-    decoy_id = old.kit_id if tracked else "bolt_m30x100"
     decoy = PartDetection(decoy_id, "lying", 0.9, (0.61, 0.25, TABLE_Z_M), 0.5, (300, 100))
-    previous = PartDetection(decoy_id, "lying", 0.9, (0.615, 0.25, TABLE_Z_M), 0.5, (300, 100))
-    scene = scene_estimate(fixture, [old, previous] if tracked else [old])
+    detections = [old]
+    if tracked_id is not None:
+        detections.append(PartDetection(tracked_id, "lying", 0.9, (0.615, 0.25, TABLE_Z_M), 0.5, (300, 100)))
+    scene = scene_estimate(fixture, detections)
     ep = Episode("decoy", scene=scene)
     reader = _StubReader()
     monkeypatch.setattr(reader, "read", lambda *args: ViewReading(fixture, 8, 0.001, (decoy,)))
@@ -220,8 +226,7 @@ def test_laid_bolt_relook_accepts_target_near_other_track(policy: ScenePolicy, m
     fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
     old = PartDetection("bolt_m24x70", "on_head", 0.9, (0.58, -0.25, TABLE_Z_M), 0.0, (300, 100))
     laid = PartDetection(old.kit_id, "lying", 0.9, (0.605, 0.25, TABLE_Z_M), 0.5, (300, 100))
-    neighbor_x = 0.608 if neighbor_id != old.kit_id else 0.625
-    neighbor = PartDetection(neighbor_id, "lying", 0.9, (neighbor_x, 0.25, TABLE_Z_M), 0.5, (300, 100))
+    neighbor = PartDetection(neighbor_id, "lying", 0.9, (0.625, 0.25, TABLE_Z_M), 0.5, (300, 100))
     scene = scene_estimate(fixture, [old, neighbor])
     ep = Episode("nearby-target", scene=scene)
     reader = _StubReader()
