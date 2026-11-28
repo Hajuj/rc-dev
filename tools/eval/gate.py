@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.run_meta import max_gpus
-from tools.tasks_extra.skill_matrix import FROZEN_IDENTITY, ROLLOUT_SEED
+from tools.tasks_extra.skill_matrix import FROZEN_IDENTITY, ROLLOUT_SEED, load_matrix_identity
 from tools.tasks_extra.skill_matrix_report import metrics as matrix_metrics
 from tools.tasks_extra.skill_matrix_report import result_index as matrix_result_index
 
@@ -174,12 +174,20 @@ def wanted(rows: list[dict[str, Any]], tasks: list[str], seeds: list[int]) -> li
     return [row for row in rows if row["task"] in task_set and int(row["seed"]) in seed_set]
 
 
-def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack: str) -> bool:
+def requested_matrix_identity() -> dict | None:
+    directory = os.environ.get("RC_EVAL_TASK_PACK_DIR")
+    return load_matrix_identity(Path(directory)) if directory else None
+
+
+def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack: str, *,
+            matrix_identity: dict | None = None) -> bool:
     """A saved modal_eval run (episodes.json) that can stand in for this arm and profile: same commit, weights, pack
-    profile and policy image, its tasks and seeds cover the requested ones, and at most MAX_CACHED_MISSING of those episodes are
+    profile, policy image and matrix identity, its tasks and seeds cover the requested ones, and at most MAX_CACHED_MISSING of those episodes are
     missing (an infra error lost a shard). The comparison only pairs episodes both arms have."""
     config, meta = payload.get("config", {}), payload.get("meta", {})
     if payload.get("evaluation_mode", "camera") != "camera":
+        return False
+    if payload.get("matrix_identity") != matrix_identity:
         return False
     if payload.get("eval_image", "scripted") != os.environ.get("RC_EVAL_IMAGE", "scripted"):
         return False
@@ -204,12 +212,13 @@ def _full_sha(ref: str) -> str:
 
 
 def cached_run(arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack: str) -> Path | None:
+    identity = requested_matrix_identity()
     for path in sorted(RUNS.glob("*/episodes.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             payload = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if matches(payload, arm, tasks, seeds, profile, pack):
+        if matches(payload, arm, tasks, seeds, profile, pack, matrix_identity=identity):
             return path.parent
     return None
 

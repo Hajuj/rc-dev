@@ -97,6 +97,29 @@ def test_fixed_matrix_column_validates_policy_pin_and_schedule(monkeypatch) -> N
         gate.matrix_column(manifest, payload, arm, "Org/model")
 
 
+def test_cache_rejects_matrix_results_from_another_seed_set(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("RC_EVAL_IMAGE", raising=False)
+    monkeypatch.setattr(gate, "_full_sha", lambda sha: sha)
+    monkeypatch.setattr(gate, "RUNS", tmp_path)
+    arm = Arm("candidate", "testcommit", "c5bf13442")
+    frozen, dev = (matrix_identity({"seed_set": mode, "seed": seed}) for mode, seed in
+                   (("frozen", 82001), ("dev", 72001)))
+    payload = {"matrix_identity": dev,
+               "meta": {"pack": "a4979fcf", "commit": arm.commit, "weights": "Org/model@c5bf134"},
+               "config": {"tasks": ["mx_001"], "seeds": [31001], "profile": "eval"},
+               "episodes": [{"task": "mx_001", "seed": 31001}]}
+    run = tmp_path / "run"
+    run.mkdir()
+    path = run / "episodes.json"
+    path.write_text(gate.json.dumps(payload))
+    monkeypatch.setattr(gate, "requested_matrix_identity", lambda: frozen)
+    assert gate.cached_run(arm, ["mx_001"], [31001], "eval", "a4979fcf") is None
+    payload["matrix_identity"] = frozen
+    path.write_text(gate.json.dumps(payload))
+    assert gate.cached_run(arm, ["mx_001"], [31001], "eval", "a4979fcf") == run
+    assert not matches(payload, arm, ["mx_001"], [31001], "eval", "a4979fcf")
+
+
 def test_gpu_budget_is_split_over_launched_arms_only() -> None:
     from tools.eval.gate import per_arm_gpus
 
