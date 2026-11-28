@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from policy.common.types import Placement, SceneEstimate, TaskSpec
 from policy.learned.goal_net import IMAGE_SIZE, VIEWS, build_net, normalise
@@ -92,12 +92,18 @@ def state_from_outputs(outputs: Mapping[str, Any]) -> GoalState:
     return decode(indices, confidence)
 
 
-def placements_from_state(state: GoalState, scene: SceneEstimate) -> tuple[Placement, ...] | None:
-    """Bind the goal state's kit ids to observed parts. None when a needed part is not (yet) identified."""
+def placements_from_state(state: GoalState, scene: SceneEstimate,
+                          prefer: Sequence[str] = ()) -> tuple[Placement, ...] | None:
+    """Bind the goal state's kit ids to observed parts. None when a needed part is not (yet) identified.
+    The goal state names kit ids, not which of two identical parts moves: `prefer` (the parser's choices,
+    e.g. "the nut nearer the tray") goes first among parts of one kit id; otherwise the first one seen."""
     free: dict[str, list[str]] = {}
     for part in scene.parts:
         if part.part_id and not part.in_seat:
             free.setdefault(part.part_id, []).append(part.track_id)
+    rank = {track: i for i, track in reversed(list(enumerate(prefer)))}
+    for tracks in free.values():
+        tracks.sort(key=lambda track: rank.get(track, len(rank)))
     bound: dict[tuple[str, str], str] = {}     # (kit id, seat) -> track id, for the `on` references
     placements: list[Placement] = []
     for kit_id, seat, on, pose in state.goals():
@@ -129,7 +135,8 @@ def combine(parsed: TaskSpec, state: GoalState | None, scene: SceneEstimate,
     the reader's parts and seats, in the parser's order where it names them. Otherwise the parser's."""
     if state is None or state.confidence < min_confidence:
         return parsed
-    read = placements_from_state(state, scene)
+    read = placements_from_state(state, scene, [p.part_track_id for p in parsed.placements] +
+                                 [p.on for p in parsed.placements if p.on])
     if read is None:
         return parsed
     if {_key(p) for p in read} == {_key(p) for p in parsed.placements} and len(read) == len(parsed.placements):
