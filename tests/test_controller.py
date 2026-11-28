@@ -594,3 +594,63 @@ def test_controller_actions_are_valid(kin: Kinematics, engine_path) -> None:
     for action in actions:
         (values, _gripper), = validate_action(action)
         assert max(abs(v) for v in values) <= MAX_JOINT_STEP_RAD
+
+
+def test_standing_tray_and_on_bolt_support(kin: Kinematics) -> None:
+    import math
+    from policy.common.config import TABLE_Z_M
+    from policy.common.kit import PartKind
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate
+    from policy.controller import Controller
+    from policy.controller.bolt_standing import is_standing_tray, plan_standing_grasp, plan_standing_over_tray
+    from policy.controller.grasp import quat_to_matrix
+    from policy.controller.washer_stack import stack_kind
+
+    controller = Controller(kin)
+    fixture = FixtureEstimate((0.58, 0.0, TABLE_Z_M), -1.35, 1.0)
+    bolt_lying = PartEstimate("b0", "bolt_m24x70", (0.72, -0.22, TABLE_Z_M + 0.018), (1.0, 0.0, 0.0, 0.0))
+    nut_flat = PartEstimate("n0", "nut_m24", (0.70, -0.18, TABLE_Z_M + 0.011), (1.0, 0.0, 0.0, 0.0))
+    p_stand = Placement("b0", "tray", pose="standing")
+    assert is_standing_tray(p_stand, bolt_lying)
+    assert controller._supported(p_stand, bolt_lying)
+    assert not controller._supported(Placement("n0", "tray", pose="standing"), nut_flat)
+
+    # Standing grasp + head-down tray plan stays inside safety box and clears fixture.
+    scene = SceneEstimate(fixture, (bolt_lying,))
+    _, _, _, descent, lift, gtcp = plan_standing_grasp(
+        kin, scene, bolt_lying, np.asarray(HOME_Q), controller.params, controller._check_standing_path,
+    )
+    axis = quat_to_matrix(bolt_lying.orientation)[:, 0]
+    ltcp = kin.tcp(lift[-1])
+    pos_now = ltcp.position + ltcp.rotation @ (gtcp.rotation.T @ (np.asarray(bolt_lying.position) - gtcp.position))
+    dir_now = ltcp.rotation @ (gtcp.rotation.T @ axis)
+    path, _, r, _, _ = plan_standing_over_tray(
+        kin, scene, bolt_lying, lift[-1], pos_now, dir_now, controller.params, controller._check_standing_path,
+    )
+    assert len(path) >= 1 and r[2, 2] < -0.1
+
+    # on_bolt accepts both fitting washers and nuts on a standing (including slightly tilted) bolt.
+    tilt = math.radians(10.0)
+    # Rotate +x (bolt axis) to near -z: 90+10 deg around +y gives axis_z = -cos(10°) ≈ -0.985
+    ang = math.pi / 2 + tilt
+    q_stand = (math.cos(ang / 2), 0.0, math.sin(ang / 2), 0.0)
+    bolt_stand = PartEstimate("b1", "bolt_m24x70", (0.60, 0.05, TABLE_Z_M + 0.043), q_stand)
+    washer_fit = PartEstimate("w0", "washer_m33", (0.70, -0.10, TABLE_Z_M + 0.002), (1.0, 0.0, 0.0, 0.0))
+    washer_small = PartEstimate("w1", "washer_m20", (0.70, -0.10, TABLE_Z_M + 0.002), (1.0, 0.0, 0.0, 0.0))
+    assert stack_kind(washer_fit, bolt_stand, Placement("w0", "", on="b1")) == PartKind.WASHER
+    assert stack_kind(nut_flat, bolt_stand, Placement("n0", "", on="b1")) == PartKind.WASHER
+    assert stack_kind(washer_small, bolt_stand, Placement("w1", "", on="b1")) is None
+    assert stack_kind(washer_fit, bolt_lying, Placement("w0", "", on="b0")) is None
+
+
+@pytest.mark.parametrize("seed", [0, 1, 3])
+def test_expert_stands_bolt_in_tray(kin: Kinematics, engine_path, monkeypatch, seed: int) -> None:
+    if not (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").startswith("a4979fcf"):
+        pytest.skip("standing bolt regression uses the a4979fcf pack")
+    from policy.controller import Controller
+    from tools.expert.expert import run_episode
+
+    monkeypatch.setenv("RC_SAFETY_STOP", "enforce")
+    result = run_episode("ex_bolt_standing_in_tray", seed, Controller(kin))
+    assert result.success, result
+

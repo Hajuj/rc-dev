@@ -19,10 +19,12 @@ from policy.common.kit import FIXTURE_TOP_Z, SEATS, PartKind, SeatKind
 from policy.common.types import PartEstimate, Placement, SceneEstimate, StartState, TaskSpec
 from policy.config import APPROACH_TRANSIT_LIFT_M, DEFAULT_PARAMS, ControllerParams
 from policy.controller.bolt_clearance import BoltClearance
+from policy.controller.bolt_standing import (
+    StandingClearance, is_standing_tray, plan_standing_descent, plan_standing_grasp, plan_standing_over_tray)
 from policy.controller.grasp import (
     GraspCandidate, bolt_axis_points, bolt_near_head_grasp, bolt_standing_grasp, bolt_tip_grasp, classify_bolt, classify_nut,
     grasp_candidate, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, rotation_for_axis, tcp_rotation,
-    topple_push, tray_release)
+    topple_push, tray_center, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.washer_place import bore_centre, supports_bore, washer_grasp, washer_release
 from policy.controller.washer_stack import bolt_stack_grasp, bolt_stack_motion, stack_kind, washer_on_bolt
@@ -76,6 +78,8 @@ class ControllerState:
     release_rot: np.ndarray | None = None  # TCP rotation for insert / release / retreat
     bolt_lay: bool = False
     bolt_hole: bool = False
+    bolt_standing: bool = False
+    standing_floor: np.ndarray | None = None
     lay_exit: tuple[np.ndarray, ...] = ()
     align_repeats: int = 0
     bolt_tip_in_tcp: np.ndarray | None = None
@@ -93,6 +97,7 @@ class Controller:
         self.kin = kinematics or Kinematics()
         self.params = params
         self._bolt_clearance: BoltClearance | None = None
+        self._standing_clearance: StandingClearance | None = None
         self.state = ControllerState()
         self._queue: deque[tuple[np.ndarray, float]] = deque()
         self._plan_start = np.array(HOME_Q, dtype=float)
@@ -160,6 +165,7 @@ class Controller:
         speed = p.washer_cart_speed_mps if washer else p.cart_speed_mps
         st.bolt_hole = not placement.on and self._into_hole(placement) and part is not None and part.kit is not None and (
             part.kit.kind == PartKind.BOLT)
+        st.bolt_standing = is_standing_tray(placement, part)
         try:
             if st.phase == Phase.DONE:
                 self._push(hold_for(target, MAX_CHUNK), gripper)
@@ -185,12 +191,14 @@ class Controller:
                 rot = quat_to_matrix(part.orientation)
                 if part.kit.kind == PartKind.NUT and classify_nut(rot) == StartState.ON_EDGE:
                     self._topple(scene, part, placement, target)
+                elif st.bolt_standing:
+                    self._pregrasp_standing(scene, part, target)
                 else:
                     grasp = (washer_grasp(part, scene.fixture, p) if washer
                              else bolt_stack_grasp(part, p) if stacking == PartKind.BOLT else None)
                     self._pregrasp(scene, part, placement, target, grasp)
             elif st.phase == Phase.DESCEND:
-                if st.bolt_hole:
+                if st.bolt_hole or st.bolt_standing:
                     settle = p.settle_before_grasp_steps
                     self._push(list(st.bolt_descent) + hold_for(st.bolt_descent[-1], settle),
                                self._pregrasp_opening())
@@ -203,7 +211,7 @@ class Controller:
                 self._push(hold_for(target, p.grasp_wait_steps), CLOSED)
                 st.phase = Phase.LIFT
             elif st.phase == Phase.LIFT:
-                if st.bolt_hole:
+                if st.bolt_hole or st.bolt_standing:
                     lift = list(st.bolt_lift_path)
                     self._push(lift + hold_for(lift[-1], p.bolt_hover_settle_steps), CLOSED)
                     st.phase = Phase.LAY_DOWN if st.bolt_lay else Phase.OVER_SEAT
@@ -250,6 +258,8 @@ class Controller:
                 elif stacking == PartKind.WASHER:
                     release, approach = washer_on_bolt(base, st.grasp_yaw, st.grasp.drop_m, p)
                     self._over_standing_bolt(release, approach, target)
+                elif st.bolt_standing:
+                    self._over_standing_tray(scene, placement, target)
                 elif washer:
                     release = washer_release(scene.fixture, placement, st.grasp_yaw, st.grasp.drop_m, p)
                     above = np.array([*release.position[:2], self._carry_z(washer)])
@@ -273,18 +283,20 @@ class Controller:
                             raise
                         st.bolt_reorient_retries += 1
                         self._over_hole(scene, placement, target)
+                elif st.bolt_standing:
+                    self._insert_standing_tray(scene, placement, target)
                 else:
                     settle = p.washer_settle_steps if washer else p.settle_before_release_steps
                     self._line(target, st.release.position, st.release_yaw, CLOSED, Phase.RELEASE,
                                settle=settle, speed=speed)
             elif st.phase == Phase.RELEASE:
-                if st.bolt_hole:
+                if st.bolt_hole or st.bolt_standing:
                     for i in range(1, p.bolt_slow_release_steps + 1):
                         self._push(hold_for(target, 1), i / p.bolt_slow_release_steps)
                 self._push(hold_for(target, p.release_wait_steps), OPEN)
                 st.phase = Phase.RETREAT
             elif st.phase == Phase.RETREAT:
-                if st.bolt_hole:
+                if st.bolt_hole or st.bolt_standing:
                     self._push(list(st.lay_exit), OPEN)
                     self._finish_placement()
                 else:
@@ -386,7 +398,7 @@ class Controller:
 
     @staticmethod
     def _supported(placement: Placement, part: PartEstimate) -> bool:
-        if placement.seat == "tray" and not placement.pose:
+        if placement.seat == "tray" and (not placement.pose or (placement.pose == "standing" and part.kit.kind == PartKind.BOLT)):
             return True
         if part.kit.kind == PartKind.WASHER:
             return supports_bore(placement)
@@ -724,6 +736,54 @@ class Controller:
                 st.phase = Phase.INSERT
                 return
         raise PlanningError(f"no reachable pose over {placement.seat}")
+
+    def _check_standing_path(self, scene: SceneEstimate, path: list[np.ndarray], opening: float) -> None:
+        for q in path:
+            if not joints_in_safety_ranges(q) or self.kin.safety_box_margin(q) < SAFETY_BOX_MARGIN_M:
+                raise PlanningError("standing bolt path leaves safety box")
+        if self._standing_clearance is None:
+            self._standing_clearance = StandingClearance(self.params)
+        if not self._standing_clearance.clear(path, scene.fixture, opening):
+            raise PlanningError("standing bolt path collides with fixture")
+
+    def _pregrasp_standing(self, scene: SceneEstimate, part: PartEstimate, target: np.ndarray) -> None:
+        st, p = self.state, self.params
+        grasp, yaw, approach, descent, lift, grasp_tcp = plan_standing_grasp(
+            self.kin, scene, part, target, p, self._check_standing_path,
+        )
+        st.grasp, st.grasp_yaw = grasp, yaw
+        st.bolt_descent, st.bolt_lift_path, st.bolt_grasp_tcp = tuple(descent), tuple(lift), grasp_tcp
+        st.bolt_pick_opening, st.bolt_lay = OPEN, False
+        st.pre_move_part = part
+        self._push(approach, OPEN)
+        st.phase = Phase.DESCEND
+
+    def _over_standing_tray(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
+        st, p = self.state, self.params
+        part = scene.part(placement.part_track_id)
+        position, head_dir = self._held_bolt(scene, part, self.kin.tcp(target))
+        path, yaw, r, head_in_tcp, tray_floor = plan_standing_over_tray(
+            self.kin, scene, part, target, position, head_dir, p, self._check_standing_path,
+        )
+        st.release_yaw, st.release_rot, st.bolt_tip_in_tcp, st.standing_floor = yaw, r, head_in_tcp, tray_floor
+        self._push(path + hold_for(path[-1], p.bolt_hover_settle_steps), CLOSED)
+        st.phase = Phase.INSERT
+
+    def _insert_standing_tray(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
+        st, p = self.state, self.params
+        part = scene.part(placement.part_track_id)
+        tcp = self.kin.tcp(target)
+        position, head_dir = self._held_bolt(scene, part, tcp)
+        head_top = position + head_dir * bolt_axis_points(part.kit)["head_top"]
+        head_in_tcp = tcp.rotation.T @ (head_top - tcp.position)
+        tray_floor = st.standing_floor if st.standing_floor is not None else tray_center(scene.fixture)[0]
+        insert, path, retreat = plan_standing_descent(
+            self.kin, scene, target, tray_floor, head_in_tcp, st.release_rot, p, self._check_standing_path,
+        )
+        self._push(path + hold_for(path[-1], p.settle_before_release_steps), CLOSED)
+        st.release = GraspCandidate(insert, (st.release_yaw,), st.grasp.drop_m)
+        st.lay_exit = tuple(retreat)
+        st.phase = Phase.RELEASE
 
     def _over_hole(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
         """Carry high while turning, then let the bolt settle before measuring its grip transform again."""

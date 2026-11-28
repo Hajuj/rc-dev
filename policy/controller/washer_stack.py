@@ -21,9 +21,11 @@ def stack_kind(part: PartEstimate, base: PartEstimate, placement: Placement) -> 
     kit, base_kit = part.kit, base.kit
     if kit is None or base_kit is None or placement.pose:
         return None
-    if not placement.seat and kit.kind == PartKind.WASHER and base_kit.kind == PartKind.BOLT:
+    if not placement.seat and base_kit.kind == PartKind.BOLT and kit.kind in (PartKind.WASHER, PartKind.NUT):
         axis = quat_to_matrix(base.orientation)[:, 0]
-        if axis[2] < -0.98 and kit.inner_diameter > base_kit.shank_diameter:
+        fits = (kit.inner_diameter > base_kit.shank_diameter if kit.kind == PartKind.WASHER
+                else kit.metric >= base_kit.metric)
+        if axis[2] < -0.94 and fits:
             return PartKind.WASHER
     seat = SEATS.get(placement.seat)
     if seat is not None and seat.kind == SeatKind.HOLE and kit.kind == PartKind.BOLT and base_kit.kind == PartKind.WASHER:
