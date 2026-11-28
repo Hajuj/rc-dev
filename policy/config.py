@@ -93,13 +93,36 @@ class ControllerParams:
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
     settle_before_release_steps: int = 4
+    # Finger pads against the opening (policy/controller/pads.py): the fingertips move on an arc of this radius
+    # about a point this far below the TCP and this far off the centre line; the command for a pad gap is a
+    # quadratic in the gap (m).
+    pad_arc_radius_m: float = 0.09982
+    pad_arc_centre_depth_m: float = 0.03832
+    pad_arc_centre_half_gap_m: float = -0.00055
+    pad_opening_c0: float = 0.1277
+    pad_opening_c1: float = 5.8317
+    pad_opening_c2: float = 7.1968
     # Flat washer pinch at the ends of the 2F-140 pads, and controlled placement.
-    washer_grasp_height_m: float = 0.135
-    washer_cart_speed_mps: float = 0.12
+    washer_tip_clearance_m: float = 0.0016     # fingertips above the washer's underside once closed on its rim
+    washer_descent_check_lift_m: float = 0.006  # the descent onto a washer is checked against the fixture down to
+                                                # this far above the grasp (on the block the tips end just over it)
+    washer_preclose_margin_m: float = 0.006    # the fast part of the closure stops the pads this far off the rim
+    washer_preclose_steps: int = 4
+    washer_close_steps: int = 8                # steps of the slow part of the closure (0: snap shut)
+    washer_squeeze_m: float = 0.004            # the slow closure ends this far inside the rim
+    washer_grip_settle_steps: int = 5          # fully closed and still before lifting
+    # A washer no thicker than this is held at the end of the slow closure instead of fully closed: the full
+    # grip force squeezes a thin washer out from between the fingertips. 0 = every washer is held fully closed.
+    washer_light_grip_max_thickness_m: float = 0.0
+    washer_release_steps: int = 6              # steps of the slow release over a bore or a standing bolt
+    washer_release_wait_steps: int = 6         # open and still after it, before the retreat
+    washer_cart_speed_mps: float = 0.12        # onto the washer, and the last stretch down to a bore or a bolt
+    washer_carry_speed_mps: float = 0.25       # lift, carry and the way down into the tray
     washer_settle_steps: int = 6
     washer_carry_clearance_m: float = 0.025
     washer_tray_clearance_m: float = 0.034
-    washer_bore_clearance_m: float = 0.008
+    washer_bore_clearance_m: float = 0.003     # washer underside above the top face at release: it lands flat
+    washer_on_bolt_clearance_m: float = 0.008  # washer underside above a standing bolt's bearing face at release
     washer_bore_position_tol_m: float = 0.005  # venue WASHER_CENTRE_TOL
     washer_bore_max_retries: int = 2
     stack_cart_speed_mps: float = 0.08

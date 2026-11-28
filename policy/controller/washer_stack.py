@@ -39,7 +39,7 @@ def washer_on_bolt(base: PartEstimate, yaw: float, drop: float,
     axis = quat_to_matrix(base.orientation)[:, 0]
     bearing = np.asarray(base.position) + axis * (kit.length - kit.height) * MM / 2
     tip = bearing - axis * kit.length * MM
-    release = bearing + UP * (drop + p.washer_bore_clearance_m)
+    release = bearing + UP * (drop + p.washer_on_bolt_clearance_m)
     approach = tip + UP * (p.carry_clearance_m + drop)
     return GraspCandidate(release, (yaw,), drop), approach
 

@@ -9,6 +9,7 @@ from policy.common.kit import FIXTURE_TOP_Z, SEATS, SeatKind
 from policy.common.types import FixtureEstimate, PartEstimate, Placement
 from policy.config import ControllerParams
 from policy.controller.grasp import MM, GraspCandidate, free_yaws, tray_center
+from policy.controller.pads import fingertip_depth, opening_for_gap
 
 
 def supports_bore(placement: Placement) -> bool:
@@ -19,7 +20,8 @@ def supports_bore(placement: Placement) -> bool:
 def washer_grasp(part: PartEstimate, fixture: FixtureEstimate, params: ControllerParams) -> GraspCandidate:
     assert part.kit is not None
     bottom_z = part.position[2] - part.kit.height * MM / 2
-    drop = params.washer_grasp_height_m
+    # Fingertips just above the table once the pads have swung in onto this washer's rim.
+    drop = fingertip_depth(part.kit.outer_diameter * MM, params) + params.washer_tip_clearance_m
     return GraspCandidate(np.array([*part.position[:2], bottom_z + drop]), free_yaws(fixture.yaw), drop)
 
 
@@ -39,3 +41,37 @@ def washer_release(fixture: FixtureEstimate, placement: Placement, grasp_yaw: fl
         centre = bore_centre(fixture, placement)
         clearance = params.washer_bore_clearance_m
     return GraspCandidate(centre + [0.0, 0.0, drop + clearance], (grasp_yaw,), drop)
+
+
+def washer_closure(part: PartEstimate, params: ControllerParams) -> list[float]:
+    """Gripper commands, one per step, that close on the washer's rim: quickly to just outside it, then slowly
+    onto it. Pads that arrive at full speed knock a flat washer up between the fingertips and leave it tilted."""
+    assert part.kit is not None
+    if params.washer_close_steps <= 0:
+        return []
+    rim = part.kit.outer_diameter * MM
+    start = opening_for_gap(rim + params.washer_preclose_margin_m, params)
+    end = opening_for_gap(max(rim - params.washer_squeeze_m, 0.0), params)
+    steps = params.washer_close_steps
+    return [start] * params.washer_preclose_steps + [start + (end - start) * i / steps for i in range(1, steps + 1)]
+
+
+def washer_hold(part: PartEstimate, params: ControllerParams) -> float:
+    """Gripper command that holds the washer: fully closed, or for a thin washer the end of the slow closure.
+    A hold that is not fully closed reads the same with and without the washer, so it cannot be checked."""
+    assert part.kit is not None
+    if part.kit.height * MM > params.washer_light_grip_max_thickness_m:
+        return 0.0
+    return opening_for_gap(max(part.kit.outer_diameter * MM - params.washer_squeeze_m, 0.0), params)
+
+
+def washer_opening(part: PartEstimate, params: ControllerParams) -> list[float]:
+    """Gripper commands, one per step, that let go of the washer's rim slowly (the reverse of `washer_closure`)."""
+    assert part.kit is not None
+    if params.washer_release_steps <= 0:
+        return []
+    rim = part.kit.outer_diameter * MM
+    start = opening_for_gap(max(rim - params.washer_squeeze_m, 0.0), params)
+    end = opening_for_gap(rim + params.washer_preclose_margin_m, params)
+    steps = params.washer_release_steps
+    return [start + (end - start) * i / steps for i in range(1, steps + 1)]
