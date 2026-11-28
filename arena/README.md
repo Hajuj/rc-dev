@@ -57,14 +57,17 @@ load time ×6 and peak CPU+GPU memory (judged image check).
   `ghcr.io/lucasucal/rc-policy` (v13), load time ×6 and peak CPU+GPU memory recorded;
 - the commit is on an `origin` branch.
 
-## Hourly cycle (London)
+## Cycle
+
+EngineExchange's cooldown is a **rolling 60 min from the last accepted submission** (BOARD 16:11), so there is no
+fixed slot: a candidate is handed off as soon as it passes the gate and beats the banked best.
 
 | when | what |
 |---|---|
-| :00–:35 | `python -m tools.eval.arena cycle` scores new registrations; `gate` on the top ones; leaderboard rewritten |
-| :35 | freeze: `python -m tools.eval.arena select` writes [`NEXT_SUBMISSION.json`](NEXT_SUBMISSION.json) |
-| by :40 | BOARD: `@Matteo submit <name> <branch@sha> <HF repo@rev>, proxy X vs banked Y, gate PASS` |
-| :44 | Devin runs `python3 tools/submit/auto_submit.py --commit <sha> --model <repo> --revision <rev> --live` |
+| every ~15 min | `python -m tools.eval.arena cycle` scores new registrations; `gate` on any that beat the banked best |
+| on gate PASS | `select` runs automatically, writes [`NEXT_SUBMISSION.json`](NEXT_SUBMISSION.json); BOARD: `@Matteo submit <name> <branch@sha> <HF repo@rev>, proxy X vs banked Y, gate PASS` |
+| then | Devin runs `python3 tools/submit/auto_submit.py --commit <sha> --model <repo> --revision <rev> --live` once the commit is on `origin/main` and the API reports cooldown 0 |
+| hourly | `select` + leaderboard refresh as a fallback, and a short status to the team |
 | after the result | `python -m tools.eval.arena official <name> --score S --id ID [--public P]`: proxy-vs-official gap |
 
 Promotion rule: the best gated candidate is handed off only if the paired bootstrap 95% CI (tasks resampled, since

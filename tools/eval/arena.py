@@ -5,7 +5,7 @@
     MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 20]   # score on the fixed suite
     python -m tools.eval.arena gate NAME [--skip-tests]  # pytest + prepare_submission (selftest) + ee probe + safety
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
-    python -m tools.eval.arena select                    # :40 freeze: best gated candidate vs banked, CI, handoff
+    python -m tools.eval.arena select                    # best gated candidate vs banked, CI, handoff (auto after gate PASS)
     python -m tools.eval.arena official NAME --score S --id ID   # record an official result; may re-bank
     python -m tools.eval.arena cycle [--gpus 20]         # eval every new registration, then board
 
@@ -662,7 +662,8 @@ def proxy_gap_lines() -> list[str]:
 
 
 def select() -> dict[str, Any]:
-    """The :35 freeze: best gated candidate on this suite vs the banked best; Devin submits at :44 from NEXT."""
+    """Best gated candidate on this suite vs the banked best -> arena/NEXT_SUBMISSION.json. Run after every gate PASS
+    and hourly; Devin submits from it once the commit is on origin/main and the rolling 60-min cooldown is over."""
     banked = load_banked()
     base_rows = keyed(banked["episodes"]) if banked and banked.get("suite_version") == SUITE["version"] else {}
     pool = []
@@ -805,8 +806,10 @@ def main(argv: list[str] | None = None) -> int:
             evaluate(cand, args.gpus)
         board()
     elif args.cmd == "gate":
-        gate(by_name(args.name), skip_tests=args.skip_tests)
+        verdict = gate(by_name(args.name), skip_tests=args.skip_tests)["verdict"]
         board()
+        if verdict == "PASS":  # the cooldown is a rolling 60 min, so a gated winner is handed off at once
+            select()
     elif args.cmd == "board":
         print(board())
     elif args.cmd == "select":
