@@ -51,6 +51,9 @@ class ControllerParams:
     washer_bore_clearance_m: float = 0.008
     washer_bore_position_tol_m: float = 0.005  # venue WASHER_CENTRE_TOL
     washer_bore_max_retries: int = 2
+    stack_cart_speed_mps: float = 0.08
+    stack_rotate_step_rad: float = 0.03
+    stack_drop_clearance_m: float = 0.004
 
 
 DEFAULT_PARAMS = ControllerParams()

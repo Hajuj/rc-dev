@@ -25,6 +25,7 @@ from policy.controller.grasp import (
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.washer_place import bore_centre, supports_bore, washer_grasp, washer_release
+from policy.controller.washer_stack import bolt_stack_grasp, bolt_stack_motion, stack_kind, washer_on_bolt
 from policy.kinematics import Kinematics, Pose
 from policy.safety import FLANGE_SPEED_PLAN_MPS, joint_delta
 
@@ -55,6 +56,8 @@ class ControllerState:
     retries: int = 0
     bore_retries: int = 0
     retreat_scene_step: int = -1
+    stack_laid_down: bool = False
+    stack_lift_scene_step: int = -1
     notes: list[str] = field(default_factory=list)
     grasp: GraspCandidate | None = None
     grasp_yaw: float = 0.0
@@ -113,6 +116,8 @@ class Controller:
         part = scene.part(placement.part_track_id)
         washer = part is not None and part.kit is not None and part.kit.kind == PartKind.WASHER
         washer_bore = washer and supports_bore(placement)
+        base = scene.part(placement.on) if placement.on else None
+        stacking = stack_kind(part, base, placement) if part is not None and base is not None else None
         speed = p.washer_cart_speed_mps if washer else p.cart_speed_mps
         try:
             if st.phase == Phase.DONE:
@@ -128,7 +133,7 @@ class Controller:
                             return
                         st.notes.append(f"washer still {offset * 1000:.1f} mm off bore after retries")
                 self._finish_placement()
-            elif part is None or part.kit is None or not self._supported(placement, part):
+            elif part is None or part.kit is None or not (stacking or self._supported(placement, part)):
                 st.notes.append(f"skipped unsupported placement {placement.part_track_id} -> {placement.seat}")
                 st.placement_index += 1
                 st.phase, st.retries, st.bore_retries = Phase.PREGRASP, 0, 0
@@ -136,20 +141,48 @@ class Controller:
                 if part.kit.kind == PartKind.NUT and classify_nut(quat_to_matrix(part.orientation)) == StartState.ON_EDGE:
                     self._topple(part, target)
                 else:
-                    grasp = washer_grasp(part, scene.fixture, p) if washer else None
+                    grasp = (washer_grasp(part, scene.fixture, p) if washer
+                             else bolt_stack_grasp(part, p) if stacking == PartKind.BOLT else None)
                     self._pregrasp(part, placement, target, grasp)
             elif st.phase == Phase.DESCEND:
-                settle = p.washer_settle_steps if washer else p.settle_before_grasp_steps
+                settle = p.washer_settle_steps if washer or stacking == PartKind.BOLT else p.settle_before_grasp_steps
                 self._line(target, st.grasp.position, st.grasp_yaw, OPEN, Phase.GRASP, settle=settle, speed=speed)
             elif st.phase == Phase.GRASP:
                 self._push(hold_for(target, p.grasp_wait_steps), CLOSED)
                 st.phase = Phase.LIFT
             elif st.phase == Phase.LIFT:
                 up = np.array([*st.grasp.position[:2], self._carry_z(washer)])
-                self._line(target, up, st.grasp_yaw, CLOSED, Phase.OVER_SEAT, speed=speed)
+                self._line(target, up, st.grasp_yaw, CLOSED,
+                           Phase.REORIENT if stacking == PartKind.BOLT else Phase.OVER_SEAT, speed=speed)
+                if stacking == PartKind.BOLT:
+                    st.stack_lift_scene_step = scene.step
+                    self._push(hold_for(self._queue[-1][0], p.washer_settle_steps), CLOSED)
+            elif st.phase == Phase.REORIENT and stacking == PartKind.BOLT:
+                if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
+                    self._retry(target)
+                elif scene.step <= st.stack_lift_scene_step:
+                    st.notes.append("bolt stack needs an observed pose after lift")
+                    st.phase = Phase.DONE
+                    self._push(hold_for(target, MAX_CHUNK), CLOSED)
+                else:
+                    transport, retreat, laydown = bolt_stack_motion(self.kin, target, part, base, scene.fixture,
+                                                                     placement, p)
+                    if laydown and st.stack_laid_down:
+                        raise PlanningError("bolt did not settle on its side")
+                    self._push(transport, CLOSED)
+                    self._push(hold_for(transport[-1], p.release_wait_steps), OPEN)
+                    self._push(retreat, OPEN)
+                    if laydown:
+                        st.stack_laid_down = True
+                        st.phase = Phase.PREGRASP
+                    else:
+                        self._finish_placement()
             elif st.phase == Phase.OVER_SEAT:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
                     self._retry(target)
+                elif stacking == PartKind.WASHER:
+                    release, approach = washer_on_bolt(base, st.grasp_yaw, st.grasp.drop_m, p)
+                    self._over_standing_bolt(release, approach, target)
                 elif washer:
                     release = washer_release(scene.fixture, placement, st.grasp_yaw, st.grasp.drop_m, p)
                     above = np.array([*release.position[:2], self._carry_z(washer)])
@@ -221,11 +254,11 @@ class Controller:
         raise PlanningError(f"no reachable push for {part.track_id}")
 
     def _pregrasp(self, part: PartEstimate, placement: Placement, target: np.ndarray,
-                  washer: GraspCandidate | None = None) -> None:
+                  grasp_override: GraspCandidate | None = None) -> None:
         st, p = self.state, self.params
         st.nut_yaw_offset = None
-        if washer is not None:
-            grasp = washer
+        if grasp_override is not None:
+            grasp = grasp_override
         elif part.kit.kind == PartKind.NUT:
             seat = SEATS.get(placement.seat)
             depth = seat.depth * MM if seat is not None and seat.kind == SeatKind.HEX_POCKET else 0.0
@@ -240,7 +273,7 @@ class Controller:
             yaws = tuple(y + retries * np.pi / 8 for y in yaws)
         for yaw in yaws:
             rotation = tcp_rotation(yaw)
-            if washer is not None:
+            if part.kit.kind == PartKind.WASHER:
                 down = self.kin.solve_ik(Pose(grasp.position, rotation), target)
                 if not down.ok:
                     continue
@@ -259,6 +292,22 @@ class Controller:
             return
         raise PlanningError(f"no reachable grasp for {part.track_id}")
 
+    def _over_standing_bolt(self, release: GraspCandidate, approach: np.ndarray, target: np.ndarray) -> None:
+        st, p = self.state, self.params
+        rotation = tcp_rotation(st.grasp_yaw)
+        start = self.kin.tcp(target).position
+        if start[2] < approach[2]:
+            lift = cartesian_line(self.kin, target, Pose(np.array([*start[:2], approach[2]]), rotation),
+                                  p.washer_cart_speed_mps, p.max_joint_step_rad)
+            travel = cartesian_line(self.kin, lift[-1], Pose(approach, rotation),
+                                    p.washer_cart_speed_mps, p.max_joint_step_rad)
+            self._push(lift + travel, CLOSED)
+            st.phase = Phase.INSERT
+        else:
+            self._line(target, approach, st.grasp_yaw, CLOSED, Phase.INSERT, speed=p.washer_cart_speed_mps)
+        st.release, st.release_yaw = release, st.grasp_yaw
+
+
     def _in_hand_offset(self, part: PartEstimate | None, target: np.ndarray) -> tuple[np.ndarray, float | None]:
         """Where the held part sits relative to the TCP now: xy offset in the TCP's heading frame, and for a nut
         its flat-normal yaw minus the TCP yaw. Zero / None when the part estimate is unavailable."""
@@ -274,7 +323,6 @@ class Controller:
             rot = quat_to_matrix(part.orientation)
             nut_offset = float(np.arctan2(rot[1, 0], rot[0, 0]) - np.arctan2(heading[1], heading[0]))
         return offset_tcp, nut_offset
-
     def _over_seat(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
         st, p = self.state, self.params
         offset_tcp, nut_offset = self._in_hand_offset(scene.part(placement.part_track_id), target)
@@ -330,6 +378,7 @@ class Controller:
         st = self.state
         st.placement_index += 1
         st.retries = st.bore_retries = 0
+        st.stack_laid_down = False
         st.phase = Phase.PREGRASP
 
     def _push(self, path: list[np.ndarray], grip: float) -> None:
