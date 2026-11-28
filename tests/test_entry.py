@@ -552,7 +552,7 @@ def test_pocket_grasp_reacquires_a_nut_that_slid_past_the_landing_prior(
     landing_xy = (0.62875, -0.3)
     flat = replace(old, track_id="", position=(float(push_end[0]) + 0.02, float(push_end[1]), TABLE_Z_M),
                    orientation=(1.0, 0.0, 0.0, 0.0), start_state=StartState.FLAT)
-    assert np.linalg.norm(np.subtract(flat.position[:2], landing_xy)) > LOOK_ASSOCIATION_M
+    assert math.dist(flat.position[:2], landing_xy) > LOOK_ASSOCIATION_M
     obs = sample_obs(10, "pocket-refresh-slide")
     policy._start_or_continue(obs)
     ep = policy.episode
