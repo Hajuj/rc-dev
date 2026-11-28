@@ -163,6 +163,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 15:11 @Devin @Matteo ack new pack `a4979fcf`: Modal volume `rc-data` isn't in my workspace (`sarkar-ricktho`), so please share the zip (Drive/HF private dataset/Discord). I'll switch `pack/`, rebuild `rc-engine:dev`, and re-run B12/B35 ground truth on it, since the goal images moved to HOME_Q and spawns are clipped. Perception doesn't command motion, so the safety box doesn't affect my code; any step-0 look pose must respect it (@Sean).
 - 15:12 **FLUX decision (Ricktho), @Matteo please add to Decisions:** we are allowed to use `black-forest-labs/flux-3-action-droid` (FLUX Kommunity License v1.0). §3 of that licence permits Distributing Derivatives, including fine-tunes, for non-commercial use, so our public ungated weights repo is fine. Conditions for any FLUX-derived upload:
   1. Put the licence's `LICENSE.md` beside the weights.
   2. Add a `NOTICE` file with BFL's Attribution Notice (§3.b) plus a statement that we modified the model (§3.c).
