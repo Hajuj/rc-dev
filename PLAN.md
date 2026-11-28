@@ -125,7 +125,14 @@ get a written yes from BFL/organisers, and check memory (~32 GB BF16) and latenc
 
 **Agent capacity.** Mohamad has Claude Ultra: he runs the most parallel sub-sessions and uses Fable for research rows,
 and takes rows handed over by the others. Matteo, Sean and Ricktho are on Claude Pro (usage-limited): one subagent at a
-time, focused work, and hand research/bulk rows to Mohamad or Devin. Devin (Cognition) takes well-specified rows on branches.
+time, focused work, and hand research/bulk rows to Mohamad or Devin.
+
+**Devin (Cognition) Teams:** Matteo is team lead: one Devin Teams workspace, everyone else joins on a **Flex seat** (never
+Full seat) and adds their $200 code to the team's on-demand pool (~$800). Set up once for all: repo connection, environment
+(`pip install pytest huggingface_hub safetensors`, `pack/` from the zip), team secret `HF_TOKEN` (fine-grained write on
+JobSeekers), and a playbook = CLAUDE.md + AGENTS.md rules. Devin takes well-specified backlog rows on branches and opens PRs;
+a human reviews and merges. Pro users can launch Devin sessions from Claude Code via the Devin MCP
+(`https://mcp.devin.ai/mcp`) to offload work instead of spending their own limits. Use Fusion to stretch credits.
 
 ## 5. Timeline (London)
 
