@@ -620,6 +620,89 @@ def test_toppled_nut_refresh_replaces_stale_pose(
         assert controller.nut_refresh_xy is None
 
 
+def test_pocket_grasp_waits_for_a_fresh_camera_pose(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.common.types import Placement, SceneEstimate, TaskSpec
+    from policy.entry_config import LOOK_SETTLE_STEPS
+    from policy.safety import joint_delta
+
+    old = PartEstimate("p0", "nut_m30", (0.6, -0.3, TABLE_Z_M), (0.5, 0.5, 0.5, 0.5), StartState.ON_EDGE)
+    landing_xy = (0.64, -0.3)
+    flat = PartEstimate("", old.part_id, (*landing_xy, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0), StartState.FLAT)
+    obs = sample_obs(10, "pocket-refresh")
+    policy._start_or_continue(obs)
+    ep = policy.episode
+    ep.scene = SceneEstimate(detected_fixture, (old,))
+    ep.spec = TaskSpec((Placement(old.track_id, "hex_m30"),))
+    ep.controller.state.pocket_refresh = (ep.scene.step, landing_xy)
+    seen = []
+
+    def look(context, xy, height):
+        assert xy == landing_xy
+        context.look_actions.append(joint_delta([0.01, 0, 0, 0, 0, 0], 1.0))
+        return True
+
+    def classify(wrist, camera, xy):
+        assert xy == landing_xy
+        return flat
+
+    def plan(context, gripper):
+        seen.append(context.scene.part(old.track_id))
+        return []
+
+    monkeypatch.setattr(policy, "_queue_look", look)
+    monkeypatch.setattr("policy.perception.parts_classify.classify_part", classify)
+    monkeypatch.setattr(policy, "_plan", plan)
+    assert not is_hold(policy.act(obs))
+    assert is_hold(policy.act(dict(obs, step=11)))
+    assert not seen
+    fresh_step = 11 + LOOK_SETTLE_STEPS
+    assert is_hold(policy.act(dict(obs, step=fresh_step)))
+    assert ep.scene.step == fresh_step
+    assert len(seen) == 1 and seen[0].position == flat.position and seen[0].start_state == StartState.FLAT
+
+
+def test_pocket_grasp_reacquires_a_nut_that_slid_past_the_landing_prior(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    from policy.common.types import Placement, SceneEstimate, TaskSpec
+    from policy.controller.grasp import topple_push
+    from policy.entry_config import LOOK_ASSOCIATION_M
+
+    old = PartEstimate("p0", "nut_m24", (0.6, -0.3, TABLE_Z_M), (0.5, 0.5, 0.5, 0.5), StartState.ON_EDGE)
+    _, push_end, _ = topple_push(old, old.kit, policy.controller_params)
+    landing_xy = (0.62875, -0.3)
+    flat = replace(old, track_id="", position=(float(push_end[0]) + 0.02, float(push_end[1]), TABLE_Z_M),
+                   orientation=(1.0, 0.0, 0.0, 0.0), start_state=StartState.FLAT)
+    assert math.dist(flat.position[:2], landing_xy) > LOOK_ASSOCIATION_M
+    obs = sample_obs(10, "pocket-refresh-slide")
+    policy._start_or_continue(obs)
+    ep = policy.episode
+    ep.scene = SceneEstimate(detected_fixture, (old,))
+    ep.spec = TaskSpec((Placement(old.track_id, "hex_m24"),))
+    ep.controller.state.pocket_refresh = (ep.scene.step, landing_xy)
+    ep.pocket_look_started = True
+    searched = []
+    planned = []
+
+    def classify(wrist, camera, xy):
+        searched.append(tuple(xy))
+        return flat
+
+    monkeypatch.setattr("policy.perception.parts_classify.classify_part", classify)
+    monkeypatch.setattr(policy, "_plan", lambda context, _: planned.append(context.scene) or [])
+    assert is_hold(policy.act(obs))
+    assert searched == [landing_xy, old.position[:2]]
+    assert not planned
+    assert is_hold(policy.act(dict(obs, step=11)))
+    assert searched[-1] == tuple(push_end[:2])
+    assert len(planned) == 1 and planned[0].step == 11
+    assert planned[0].part(old.track_id) == replace(flat, track_id=old.track_id)
+
+
 def test_fixture_recovery_retries_after_wrist_move(
     policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
