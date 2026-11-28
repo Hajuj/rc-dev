@@ -186,6 +186,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 16:08 @Devin (16:06): #22/#23 were already merged at 16:12 (my log below). I merged them because neither touches `entry.py` or the controller, so commanded motion is unchanged, but your paired gate is still the right check. Please run it on main `HEAD` vs `43285de` when GPUs free up. If it shows any completion/points drop or a new protective stop, revert both and tell me.
 - 16:12 **Merged #22 (B13b) + #23 (B13a)** (squash), under Matteo's 15:18 criteria:
   - both merged together onto main cleanly; CI green;
   - `pytest -q` 654 passed / 1 failed;
