@@ -123,6 +123,9 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             "act_p95_ms": _percentile(act_ms, 95),
             "act_s_max_rep": max((r.get("policy_seconds", 0.0) for r in reps), default=0.0),
             "failures": ", ".join(sorted({r["failure_code"] for r in reps if r.get("failure_code")})) or "–",
+            # protective_stop (pack a4979fcf+: safety box, 0.6 m/s flange), act_budget_exceeded, step_limit, ...
+            "ended_by": ", ".join(f"{k} ×{v}" for k, v in Counter(
+                r["end_reason"] for r in reps if r.get("end_reason") not in (None, "done")).most_common(2)) or "–",
         }
     return out
 
@@ -137,13 +140,13 @@ def report_table(summary: dict[str, dict[str, Any]], config: EvalConfig, meta: d
             f"weights {meta['weights']} · pack {meta['pack']} · peak memory: n/a (use `practice run --judged`)")
     lines = [head, "",
              "| task | N | completed | mean pts | mean Q | median steps | limited by | clamped reps | /act p95 ms | "
-             "max /act s per rep | failures |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "max /act s per rep | ended by | failures |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for task, s in summary.items():
         lines.append(
             f"| {task} | {s['n']} | {s['completed']} ({s['completion']:.0%}) | {_fmt(s['mean_points'], '.2f')} | "
             f"{_fmt(s['mean_q'], '.2f')} | {_fmt(s['median_steps'], '.0f')} | {s['limits']} | {s['clamped_reps']} | "
-            f"{_fmt(s['act_p95_ms'], '.1f')} | {s['act_s_max_rep']:.1f} | {s['failures']} |")
+            f"{_fmt(s['act_p95_ms'], '.1f')} | {s['act_s_max_rep']:.1f} | {s['ended_by']} | {s['failures']} |")
     return "\n".join(lines)
 
 
