@@ -43,6 +43,9 @@ LOOK_SETTLE_STEPS = 6           # the servo lags the target by ~2 steps; wait be
 LOOK_ARRIVED_RAD = 0.01         # ... and until every joint is this close to the commanded look pose
 LOOK_TIMEOUT_STEPS = 40         # give up waiting after this long and read the frame from where the arm is
 LOOK_HEADINGS = 8               # camera headings tried for a look (the view straight down is the same for all)
+LONG_LOOK_STEPS = 80            # a close look that takes longer than this is traded for the survey pose
+LOOK_LIFT_M = 0.20              # straight rise before a look move that is unsafe from where the arm is
+LOOK_MARGIN_SLACK_M = 0.002     # numerical slack on the table-clearance and safety-box floors of a look move
 LAG_TOLERANCE_RAD = 0.08        # the servo normally trails the target by a few hundredths of a radian
 LAG_TIMEOUT_STEPS = 60
 LOOK_MAX_JOINT_OFFSET_RAD = 1.3  # a look pose further than this (any joint but the last) from the survey pose is
@@ -83,7 +86,7 @@ class Episode:
     look_actions: collections.deque = field(default_factory=collections.deque)
     look_ready_step: int = 0
     look_deadline_step: int = 0
-    return_q: Any = None                      # where the current look started (the arm goes back there)
+    return_path: Any = None                   # joint targets leading back to where the current look started
     lag_since: int = -1
     pick_key: tuple[int, int, int] | None = None
     verify_key: tuple[int, int] | None = None
@@ -329,41 +332,101 @@ class ScenePolicy(Policy):
                 best, best_cost = q, cost
         return best
 
-    def _queue_look(self, ep: Episode, goal_q: Any) -> bool:
-        """Queue a joint-space move of the camera to `goal_q` (gripper target unchanged). False when the path
-        would leave the table clearance, the safety box or the speed limits."""
+    def _leg_actions(self, start: Any, goal_q: Any) -> list[Action] | None:
+        """Joint-space move from `start` to `goal_q` (gripper target unchanged), or None when it would come
+        closer to the table or the safety box than the margins allow. A leg that starts or ends inside a margin
+        (the controller's own poses sometimes do) may keep that distance but not reduce it."""
         import numpy as np
 
         from policy.controller.motion import joint_move, limit_flange_speed
         from policy.kinematics import CLEARANCE_MARGIN_M
         from policy.safety import FLANGE_SPEED_PLAN_MPS, SAFETY_BOX_MARGIN_M, joint_delta
 
-        if goal_q is None:
-            return False
-        start = np.asarray(self.state.target, float)
-        path = limit_flange_speed(self.kin, start, joint_move(start, goal_q, LOOK_JOINT_STEP_RAD),
-                                  FLANGE_SPEED_PLAN_MPS)
+        goal = np.asarray(goal_q, float)
+        ends = (start, goal)
+        clearance_floor = min(CLEARANCE_MARGIN_M, *(self.kin.table_clearance(q)[0] for q in ends)) - LOOK_MARGIN_SLACK_M
+        box_floor = min(SAFETY_BOX_MARGIN_M, *(self.kin.safety_box_margin(q) for q in ends)) - LOOK_MARGIN_SLACK_M
+        if clearance_floor < 0.0 or box_floor < 0.0:
+            return None
+        path = limit_flange_speed(self.kin, start, joint_move(start, goal, LOOK_JOINT_STEP_RAD), FLANGE_SPEED_PLAN_MPS)
         actions, previous = [], start
         for q in path:
             clearance, _ = self.kin.table_clearance(q)
-            if not math.isfinite(clearance) or clearance < CLEARANCE_MARGIN_M or \
-                    self.kin.safety_box_margin(q) < SAFETY_BOX_MARGIN_M:
-                return False
+            if not math.isfinite(clearance) or clearance < clearance_floor or \
+                    self.kin.safety_box_margin(q) < box_floor:
+                return None
             if max(self.kin.step_speeds(q, q - previous, 1 / CONTROL_HZ)) > MAX_TCP_SPEED_MPS:
-                return False
+                return None
             actions.append(joint_delta((q - previous).tolist(), self.state.gripper))
             previous = q
-        ep.look_actions.extend(actions)
-        ep.return_q = start
+        return actions
+
+    def _path_actions(self, waypoints: list) -> list[Action] | None:
+        """Actions for the legs through `waypoints` from the current target; None unless every leg is safe."""
+        import numpy as np
+
+        actions, previous = [], np.asarray(self.state.target, float)
+        for waypoint in waypoints:
+            leg = self._leg_actions(previous, waypoint)
+            if leg is None:
+                return None
+            actions.extend(leg)
+            previous = np.asarray(waypoint, float)
+        return actions
+
+    def _lift(self, start: Any) -> list:
+        """Joint targets that raise the TCP straight up from `start` (same orientation), or [] when unreachable.
+        Low, tilted poses (the bolt lay-down exit) leave the safety box when interpolated in joint space."""
+        from policy.controller.motion import PlanningError, cartesian_line
+        from policy.kinematics import Pose
+
+        tcp = self.kin.tcp(start)
+        try:
+            return cartesian_line(self.kin, start, Pose(tcp.position + [0.0, 0.0, LOOK_LIFT_M], tcp.rotation),
+                                  self.controller_params.cart_speed_mps, LOOK_JOINT_STEP_RAD)
+        except PlanningError:
+            return []
+
+    def _plan_look(self, goal_q: Any) -> tuple[list[Action], list] | None:
+        """(actions, way back) of the shortest safe route of the camera to `goal_q`: straight there in joint
+        space, through HOME, or after a straight lift (then straight or through HOME). None when none is safe."""
+        import numpy as np
+
+        if goal_q is None:
+            return None
+        start = np.asarray(self.state.target, float)
+        home = np.asarray(HOME_Q, float)
+        best, lift = None, None
+        for use_lift, use_home in ((False, False), (False, True), (True, False), (True, True)):
+            if best is not None and use_lift:
+                break                                   # a route without the lift exists: take the shorter of those
+            if use_lift and lift is None:
+                lift = self._lift(start)
+            if use_lift and not lift:
+                continue
+            via = [*(lift if use_lift else []), *([home] if use_home else [])]
+            actions = self._path_actions([*via, goal_q])
+            if actions is not None and (best is None or len(actions) < len(best[0])):
+                best = (actions, [*reversed(via), start])
+        return best
+
+    def _queue_look(self, ep: Episode, goal_q: Any, plan: Any = None) -> bool:
+        """Queue the move of the camera to `goal_q` (or an already planned one) and remember the way back."""
+        plan = plan if plan is not None else self._plan_look(goal_q)
+        if plan is None:
+            return False
+        ep.look_actions.extend(plan[0])
+        ep.return_path = plan[1]
         return True
 
     def _queue_return(self, ep: Episode) -> bool:
         """After a look, go back to where the look started, so the controller plans from the pose it left (its
         IK picks the branch nearest the current target; from a look pose that can be a far, slow one)."""
-        back, ep.return_q = ep.return_q, None
-        if back is None or not self._queue_look(ep, back):
+        back, ep.return_path = ep.return_path, None
+        actions = self._path_actions(back) if back else None
+        if actions is None:
             return False
-        ep.return_q = None
+        ep.look_actions.extend(actions)
         return True
 
     def _pop_look(self, ep: Episode, step: int) -> list[Action]:
@@ -455,23 +518,35 @@ class ScenePolicy(Policy):
                 and part.kit.kind == PartKind.WASHER and supports_bore(placement))
 
     def _queue_relook(self, ep: Episode, wide: bool = False) -> bool:
-        """Look at where the current part should be now; `wide` looks from the survey pose instead."""
+        """Look at where the current part should be now: from close above it, or from the survey pose when
+        `wide`, when no close look is safe, or when the close look is a long way round (the survey sees it too)."""
         _, part = self._current(ep)
         if part is None:
             return False
         hint = self._refresh_hint(ep.controller)
         xy = tuple(hint) if hint is not None else part.position[:2]
-        back = ep.return_q
-        goal_q = self.survey_q if wide else self._look_joints(xy, RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX,
-                                                              near=self.state.target)
-        if not self._queue_look(ep, goal_q):
-            ep.return_q = back
+        back = ep.return_path
+        plan = None if wide else self._plan_look(
+            self._look_joints(xy, RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target))
+        if plan is None or len(plan[0]) > LONG_LOOK_STEPS:
+            survey = self._plan_look(self.survey_q)
+            if survey is not None and (plan is None or len(survey[0]) < len(plan[0])):
+                plan, wide = survey, True
+        if plan is None:
+            _log(f"{ep.episode_id}: no safe look at {part.track_id}")
             self._confirm_refresh(ep.controller, found=False)
             return False
-        ep.return_q = back if back is not None else ep.return_q
+        self._queue_look(ep, None, plan)
+        ep.return_path = self._chained_return(back, ep.return_path)
         ep.look_purpose, ep.relook_track, ep.relook_xy = (WIDE_LOOK if wide else PART_LOOK), part.track_id, xy
         ep.relooks += 1
         return True
+
+    @staticmethod
+    def _chained_return(earlier: Any, latest: Any) -> Any:
+        """The way back after a look that followed another look without returning in between: back to the pose
+        this look started from, then along the earlier look's way back."""
+        return latest if not earlier else [*latest, *earlier]
 
     def _needs_verify(self, ep: Episode) -> bool:
         """True once per release of a washer over a bore: the controller is about to check where it lies."""
@@ -494,13 +569,13 @@ class ScenePolicy(Policy):
         placement, part = self._current(ep)
         if not self._washer_over_bore(placement, part):
             return False
-        back = ep.return_q
+        back = ep.return_path
         centre = bore_centre(ep.scene.fixture, placement)
         goal_q = self._look_joints(centre[:2], BLOCK_LOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
         if not self._queue_look(ep, goal_q):
-            ep.return_q = back
+            ep.return_path = back
             return False
-        ep.return_q = back if back is not None else ep.return_q
+        ep.return_path = self._chained_return(back, ep.return_path)
         ep.look_purpose, ep.relook_track = purpose, part.track_id
         ep.relooks += 1
         return True
