@@ -43,6 +43,11 @@ TCP_SITE = "gripperframe"  # 2F-140 palm TCP: +z approach, +y finger-open (engin
 TOOL0_BODY = "tool0"
 WRIST_CAMERA = "wrist"
 ELBOW_BODY = "forearm_link"  # its origin is the elbow joint (engine arm_limits.py)
+# Plain ints: a numpy int32 compares unequal to a mjtGeom enum on Linux (C long is 64-bit there), so
+# `model.geom_type[g] == mujoco.mjtGeom.X` silently fails off Windows.
+GEOM_CAPSULE = int(mujoco.mjtGeom.mjGEOM_CAPSULE)
+GEOM_CYLINDER = int(mujoco.mjtGeom.mjGEOM_CYLINDER)
+GEOM_BOX = int(mujoco.mjtGeom.mjGEOM_BOX)
 
 
 @dataclass(frozen=True)
@@ -120,8 +125,7 @@ class Kinematics:
         self._clearance_geoms = [
             g for g in range(self.model.ngeom)
             if self.model.geom_contype[g] and not self.model.body(self.model.geom_bodyid[g]).name.startswith("gripper/")
-            and self.model.geom_type[g] in (mujoco.mjtGeom.mjGEOM_CAPSULE, mujoco.mjtGeom.mjGEOM_CYLINDER,
-                                             mujoco.mjtGeom.mjGEOM_BOX)
+            and int(self.model.geom_type[g]) in (GEOM_CAPSULE, GEOM_CYLINDER, GEOM_BOX)
         ]
         rng = np.random.default_rng(0)
         home = np.array(HOME_Q)
@@ -200,10 +204,10 @@ class Kinematics:
             z = self.data.geom_xpos[g][2]
             rot = self.data.geom_xmat[g].reshape(3, 3)
             size = self.model.geom_size[g]
-            gtype = self.model.geom_type[g]
-            if gtype == mujoco.mjtGeom.mjGEOM_CAPSULE:
+            gtype = int(self.model.geom_type[g])
+            if gtype == GEOM_CAPSULE:
                 bottom = z - abs(rot[2, 2]) * size[1] - size[0]
-            elif gtype == mujoco.mjtGeom.mjGEOM_CYLINDER:
+            elif gtype == GEOM_CYLINDER:
                 bottom = z - abs(rot[2, 2]) * size[1] - size[0] * math.sqrt(max(0.0, 1 - rot[2, 2] ** 2))
             else:
                 bottom = z - float(np.abs(rot[2, :]) @ size)
