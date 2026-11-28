@@ -42,6 +42,7 @@ class Phase(str, Enum):
     LAY_DOWN = "lay_down"
     LAY_RELEASE = "lay_release"
     REORIENT = "reorient"
+    STACK_RELEASE = "stack_release"
     OVER_SEAT = "over_seat"
     ALIGN_BOLT = "align_bolt"
     INSERT = "insert"
@@ -62,6 +63,10 @@ class ControllerState:
     retreat_scene_step: int = -1
     stack_laid_down: bool = False
     stack_lift_scene_step: int = -1
+    stack_pick_tcp: Pose | None = None
+    stack_held_part: PartEstimate | None = None
+    stack_exit: tuple[np.ndarray, ...] = ()
+    stack_reset_pick: bool = False
     notes: list[str] = field(default_factory=list)
     grasp: GraspCandidate | None = None
     grasp_yaw: float = 0.0
@@ -140,12 +145,22 @@ class Controller:
             if ordered:
                 self.state.phase = Phase.DONE
 
+    @property
+    def lift_observation(self) -> Pose | None:
+        st = self.state
+        if st.phase is Phase.REORIENT and not self._queue and st.stack_held_part is None:
+            return st.stack_pick_tcp
+        return None
+
+    def observe_held_part(self, part: PartEstimate) -> None:
+        self.state.stack_held_part = part
+
     def plan(self, scene: SceneEstimate, spec: TaskSpec, target_q: tuple[float, ...], gripper: float,
              observed_gripper: float | None = None) -> list[dict[str, Any]]:
         """Return 1-16 joint_delta actions (within the action boundary)."""
         target = np.asarray(target_q, float)
         self._plan_start = target
-        if (self.visual_recovery and self.state.phase in (Phase.INSERT, Phase.ALIGN_BOLT)
+        if (self.visual_recovery and self.state.phase in (Phase.INSERT, Phase.ALIGN_BOLT, Phase.STACK_RELEASE)
                 and observed_gripper is not None and observed_gripper <= self.params.empty_grip_reading):
             self._recover_drop(scene, spec, target, gripper)
         if self.drop_recovery_xy is not None:
@@ -176,7 +191,7 @@ class Controller:
             if tcp.position[2] < height:
                 pose = Pose(np.array([*tcp.position[:2], height]), tcp.rotation)
                 path = cartesian_line(self.kin, target, pose, p.cart_speed_mps, self._joint_step())
-            if st.bolt_hole:
+            if st.bolt_hole or st.phase is Phase.STACK_RELEASE:
                 self._check_bolt_path(scene, [target, *path], gripper)
                 self._check_bolt_path(scene, [path[-1] if path else target], OPEN)
         except PlanningError as exc:
@@ -261,19 +276,30 @@ class Controller:
                                Phase.REORIENT if stacking == PartKind.BOLT else Phase.OVER_SEAT, speed=speed)
                     if stacking == PartKind.BOLT:
                         st.stack_lift_scene_step = scene.step
+                        st.stack_pick_tcp = self.kin.tcp(target)
                         self._push(hold_for(self._queue[-1][0], p.washer_settle_steps), CLOSED)
             elif st.phase == Phase.REORIENT and stacking == PartKind.BOLT:
+                held = st.stack_held_part
+                if not self.visual_recovery and scene.step > st.stack_lift_scene_step:
+                    held = part
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
                     self._retry(target)
-                elif scene.step <= st.stack_lift_scene_step:
+                elif held is None:
                     st.notes.append("bolt stack needs an observed pose after lift")
                     st.phase = Phase.DONE
                     self._push(hold_for(target, MAX_CHUNK), CLOSED)
                 else:
-                    transport, retreat, laydown = bolt_stack_motion(self.kin, target, part, base, scene.fixture,
+                    transport, retreat, laydown = bolt_stack_motion(self.kin, target, held, base, scene.fixture,
                                                                      placement, p)
                     if laydown and st.stack_laid_down:
                         raise PlanningError("bolt did not settle on its side")
+                    if self.visual_recovery:
+                        self._check_bolt_path(scene, [target, *transport], CLOSED)
+                        self._check_bolt_path(scene, [transport[-1], *retreat], OPEN)
+                        self._push(transport, CLOSED)
+                        st.stack_exit, st.stack_reset_pick = tuple(retreat), laydown
+                        st.phase = Phase.STACK_RELEASE
+                        return
                     self._push(transport, CLOSED)
                     self._push(hold_for(transport[-1], p.release_wait_steps), OPEN)
                     self._push(retreat, OPEN)
@@ -282,6 +308,14 @@ class Controller:
                         st.phase = Phase.PREGRASP
                     else:
                         self._finish_placement()
+            elif st.phase == Phase.STACK_RELEASE:
+                self._push(hold_for(target, p.release_wait_steps), OPEN)
+                self._push(list(st.stack_exit), OPEN)
+                if st.stack_reset_pick:
+                    st.stack_laid_down = True
+                    st.phase = Phase.PREGRASP
+                else:
+                    self._finish_placement()
             elif st.phase == Phase.LAY_DOWN:
                 if observed_gripper is not None and observed_gripper <= p.empty_grip_reading:
                     self._missed_grasp(scene, spec, target, gripper)
@@ -350,7 +384,10 @@ class Controller:
                         self._finish_placement()
         except PlanningError as exc:
             st.notes.append(f"{st.phase.value}: {exc}")
-            if st.bolt_hole:
+            if self.visual_recovery and st.phase is Phase.REORIENT:
+                st.phase = Phase.DONE
+                self._push(hold_for(target, MAX_CHUNK), CLOSED)
+            elif st.bolt_hole:
                 if not self._skip_failed_bolt(scene, spec, target, gripper):
                     st.phase = Phase.DONE
             else:
@@ -494,6 +531,8 @@ class Controller:
                   grasp_override: GraspCandidate | None = None) -> None:
         st, p = self.state, self.params
         st.nut_yaw_offset = None
+        st.stack_held_part = None
+        st.stack_pick_tcp = None
         st.bolt_lay = False
         st.bolt_pick_opening = OPEN
         st.bolt_reorient_retries = 0

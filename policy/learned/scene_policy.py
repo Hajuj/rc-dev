@@ -82,7 +82,7 @@ class Episode:
     look_deadline_step: int = 0
     return_q: Any = None                      # where the current look started (the arm goes back there)
     lag_since: int = -1
-    pick_key: tuple[int, int, int] | None = None
+    pick_key: tuple[int, int, int, bool] | None = None
     verify_key: tuple[int, int] | None = None
     look_purpose: str = ""                    # what the look in progress is for (PART_LOOK, BLOCK_LOOK, VERIFY_LOOK)
     relook_track: str = ""
@@ -231,7 +231,29 @@ class ScenePolicy(Policy):
             return self._pop_look(ep, step)
         if self._lagging(ep, obs, step):
             return self._wait(1)
-        return self._plan(ep, _observed_gripper(obs))
+        grip = _observed_gripper(obs)
+        self._observe_lift(ep, obs, grip)
+        return self._plan(ep, grip)
+
+    def _observe_lift(self, ep: Episode, obs: Mapping[str, Any], grip: float | None) -> None:
+        controller = ep.controller
+        if (controller is None or self.scene_reader is None or grip is None
+                or grip <= controller.params.empty_grip_reading or controller.lift_observation is None):
+            return
+        from policy.learned.held_pose import observe_held_bolt
+
+        _, part = self._current(ep)
+        q = _joint_pos(obs)
+        camera = self._camera(obs)
+        image = self._rgb(obs, "images", "wrist")
+        if part is None or q is None or camera is None or image is None:
+            return
+        reading = self.scene_reader.read(image, camera)
+        if reading is None:
+            return
+        held = observe_held_bolt(part, controller.lift_observation, self.kin.tcp(q), camera, reading.parts)
+        if held is not None:
+            controller.observe_held_part(held)
 
     # ------------------------------------------------------------ perception
 
@@ -395,9 +417,9 @@ class ScenePolicy(Policy):
     # --------------------------------------------------------------- relooks
 
     @staticmethod
-    def _pick_key(controller: Any) -> tuple[int, int, int]:
+    def _pick_key(controller: Any) -> tuple[int, int, int, bool]:
         st = controller.state
-        return (st.placement_index, st.topples, st.retries)
+        return (st.placement_index, st.topples, st.retries, st.stack_laid_down)
 
     def _needs_relook(self, ep: Episode) -> bool:
         """True when the controller is about to plan a pick of the same part again: it pushed a standing nut
