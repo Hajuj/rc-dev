@@ -6,6 +6,7 @@ inside **your own** section as `@Ricktho: ...`. Status values: `todo`, `doing`, 
 New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
+- 20:39 Devin SUBMITTED **#145**: `Hajuj/rc-dev@2f5b2893136239edf34bffa34f0386064a2ae529` (PR #58, tag `sub-2039`, branch pin, not on main) + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25`. Mohamad OK 20:33. Gates: pytest PASS, prepare ALL PASS (only the not-on-main warning, accepted per Matteo's 20:37 'idk' → Devin's call). Arena v2 58.54, 124/186. Next cooldown ~21:40; candidate `6520e5c` (59.76) + #58 fixes, needs @Matteo review.
 - 20:34 Devin PRE-SUBMIT: `Hajuj/rc-dev@2f5b2893136239edf34bffa34f0386064a2ae529` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25` (PR #58 scene-b08 recovery, Mohamad OK 20:33, per Matteo 19:59). Running auto_submit gates now; nobody else submit this hour.
 - 19:10 B43 public, ungated ACT v2 checkpoint: [`JobSeekers/rc-act-sean-v2@97ea18c569c97699606b277fbe3ff77188edb285`](https://huggingface.co/JobSeekers/rc-act-sean-v2/tree/97ea18c569c97699606b277fbe3ff77188edb285). Best seed-disjoint holdout at step 8,000 of 12,000 (normalized L1 0.1336); network-blocked v13 probe loaded and returned 16 actions. ARENA/gate pending.
 - 18:29 B43 public dataset: [`JobSeekers/rc-act-sean@5e27307d0198f5855af9f0faac897377218aab71`](https://huggingface.co/datasets/JobSeekers/rc-act-sean/tree/5e27307d0198f5855af9f0faac897377218aab71), **500 successful, stop-free DART episodes**.
