@@ -181,7 +181,7 @@ class _ScriptedController:
 def detected_fixture(monkeypatch: pytest.MonkeyPatch) -> FixtureEstimate:
     fixture = FixtureEstimate((0.58, 0.04, TABLE_Z_M), -1.3)
     monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: fixture)
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [])
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **__: [])
     return fixture
 
 
@@ -253,7 +253,7 @@ def test_real_controller_plans_from_grounded_scene(
 
     part = PartEstimate("detected-bolt", "bolt_m24x70", (0.52, -0.25, -0.173),
                         (1.0, 0.0, 0.0, 0.0), StartState.LYING)
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [part])
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **__: [part])
     plan = Controller.plan
 
     def check_plan(controller, scene, spec, target_q, gripper, *, observed_gripper):
@@ -333,7 +333,8 @@ def test_step_zero_deadline_skips_remaining_perception(
 
     steps_detected = []
 
-    def detect_parts(_wrist, _camera, step):
+    def detect_parts(_wrist, _camera, step, *, left_bgr, right_bgr, fixture):
+        assert left_bgr is not None and right_bgr is not None
         steps_detected.append(step)
         return []
 
@@ -369,7 +370,7 @@ def test_always_slow_classical_fixture_resumes_at_parts(
 
     parts_steps = []
 
-    def detect_parts(_wrist, _camera, step):
+    def detect_parts(_wrist, _camera, step, **_side_views):
         parts_steps.append(step)
         return []
 
@@ -458,7 +459,7 @@ def test_close_looks_rebind_to_classified_track(
 
     coarse = [PartEstimate(f"p{i}", "", (x, -0.3, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
               for i, x in enumerate((0.55, 0.65))]
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: coarse)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **__: coarse)
     classes = iter(("washer_m33", "bolt_m24x70"))
     viewed = []
     clock = SimpleNamespace(now=0.0)
