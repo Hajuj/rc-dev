@@ -15,8 +15,8 @@ if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_
     sys.path.insert(0, str(ROOT / "rc_sdk"))
 
 from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
-from policy.common.types import FixtureEstimate, PartEstimate, StartState  # noqa: E402
-from policy.entry import TeamPolicy  # noqa: E402
+from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, StartState, TaskSpec  # noqa: E402
+from policy.entry import EpisodeContext, TeamPolicy  # noqa: E402
 
 SAMPLE_DIR = ROOT / "scripts" / "sample_obs"
 VIEWS = ("wrist", "left", "right")
@@ -177,7 +177,7 @@ class _ScriptedController:
 def detected_fixture(monkeypatch: pytest.MonkeyPatch) -> FixtureEstimate:
     fixture = FixtureEstimate((0.58, 0.04, TABLE_Z_M), -1.3)
     monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: fixture)
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [])
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **_views: [])
     return fixture
 
 
@@ -188,7 +188,7 @@ def test_real_controller_plans_from_grounded_scene(
 
     part = PartEstimate("detected-bolt", "bolt_m24x70", (0.52, -0.25, -0.173),
                         (1.0, 0.0, 0.0, 0.0), StartState.LYING)
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [part])
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **_views: [part])
     plan = Controller.plan
 
     def check_plan(controller, scene, spec, target_q, gripper, *, observed_gripper):
@@ -263,7 +263,7 @@ def test_close_looks_rebind_to_classified_track(
 
     coarse = [PartEstimate(f"p{i}", "", (x, -0.3, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
               for i, x in enumerate((0.55, 0.65))]
-    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: coarse)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_, **_views: coarse)
     classes = iter(("washer_m33", "bolt_m24x70"))
     viewed = []
 
@@ -288,6 +288,67 @@ def test_close_looks_rebind_to_classified_track(
     assert viewed == [p.position[:2] for p in coarse]
     assert policy.episode.scene.part("p1").part_id == "bolt_m24x70"
     assert policy.episode.spec.placements[0].part_track_id == "p1"
+
+
+@pytest.mark.parametrize("views", ["both", "missing", "invalid"])
+def test_coarse_perception_passes_valid_side_views_once(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch, views: str,
+) -> None:
+    obs = sample_obs()
+    if views != "both":
+        for role in ("left", "right"):
+            if views == "missing":
+                del obs["images"][role]
+            else:
+                obs["images"][role] = "bad jpeg"
+    captured = []
+    part = PartEstimate("side", "", (0.6, 0.03, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
+
+    def detect(*args, **kwargs):
+        captured.append(kwargs)
+        return [part]
+
+    monkeypatch.setattr("policy.perception.parts.detect_parts", detect)
+    ep = EpisodeContext("side-views")
+    policy._perceive(ep, obs)
+    policy._perceive(ep, obs)
+    assert len(captured) == 1
+    assert ep.scene.parts == (part,)
+    if views == "both":
+        assert captured[0]["left_bgr"].ndim == captured[0]["right_bgr"].ndim == 3
+        assert captured[0]["fixture"] is detected_fixture
+    else:
+        assert not captured[0]
+
+
+@pytest.mark.parametrize("classified", ["match", "unknown", "wrong_size"])
+def test_laid_bolt_refresh_requires_a_matching_lying_part(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch, classified: str,
+) -> None:
+    from policy.controller import Controller
+
+    controller = Controller(policy.kin)
+    xy = (0.50, -0.25)
+    controller.state.bolt_laid_xy = xy
+    initial = PartEstimate("bolt", "bolt_m16x50", (0.6, -0.3, TABLE_Z_M), (1., 0., 0., 0.), StartState.ON_HEAD)
+    ep = EpisodeContext("laid-bolt", controller, SceneEstimate(detected_fixture, (initial,)),
+                        TaskSpec((Placement("bolt", "bore_m16"),)))
+    obs = sample_obs()
+    monkeypatch.setattr(policy, "_queue_look", lambda *_: True)
+    assert not policy._survey_laid_bolt(ep, obs, 0)
+    assert ep.look_part.position[:2] == xy
+    ep.look_ready_step = 2
+    assert policy._survey_laid_bolt(ep, obs, 1)
+    part_id = {"match": initial.part_id, "unknown": "", "wrong_size": "bolt_m24x70"}[classified]
+    lying = PartEstimate("", part_id, (*xy, TABLE_Z_M), initial.orientation, StartState.LYING)
+    monkeypatch.setattr("policy.perception.parts_classify.classify_part", lambda *_: lying)
+    assert not policy._survey_laid_bolt(ep, obs, 2)
+    if classified == "match":
+        assert controller.bolt_regrasp_xy is None
+        assert ep.scene.part("bolt").position[:2] == xy
+    else:
+        assert controller.bolt_regrasp_xy == xy
+        assert ep.scene.part("bolt") == initial
 
 
 def test_fixture_recovery_retries_after_wrist_move(

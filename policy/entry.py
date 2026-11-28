@@ -20,7 +20,7 @@ from rc_sdk.policy import Policy
 from policy.common.config import (
     CONTROL_HZ, ELBOW_INDEX, HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M,
 )
-from policy.common.types import PartEstimate, SceneEstimate, TaskSpec
+from policy.common.types import PartEstimate, SceneEstimate, StartState, TaskSpec
 from policy.config import DEFAULT_PARAMS, load_params
 from policy.entry_config import (
     CONFIG_FILE, FIXTURE_LOOK_HEIGHT_M, FIXTURE_LOOK_OFFSETS_M, FIXTURE_RETRY_STEPS,
@@ -204,6 +204,8 @@ class TeamPolicy(Policy):
         try:
             if ep.spec is None:
                 self._survey(ep, obs, step)
+            elif self._survey_laid_bolt(ep, obs, step):
+                return state.commit(ep.episode_id, step, hold(state.gripper))
             if ep.look_actions:
                 actions = [ep.look_actions.popleft() for _ in range(min(MAX_CHUNK, len(ep.look_actions)))]
                 if not ep.look_actions:
@@ -220,6 +222,22 @@ class TeamPolicy(Policy):
         else:
             raw = {"type": "action_chunk", "actions": actions}
         return state.commit(ep.episode_id, step, raw)   # sanitized: a malformed plan becomes a hold
+
+    def _survey_laid_bolt(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> bool:
+        xy = getattr(ep.controller, "bolt_regrasp_xy", None)
+        if xy is None or ep.look_actions:
+            return False
+        if ep.look_part is not None:
+            if step < ep.look_ready_step:
+                return True
+            part, ep.look_part = ep.look_part, None
+            self._classify(ep, obs, part, regrasp=True)
+            return False
+        placement = ep.spec.placements[ep.controller.state.placement_index]
+        part = ep.scene.part(placement.part_track_id)
+        if part is not None and self._queue_look(ep, xy, PART_LOOK_HEIGHT_M):
+            ep.look_part = replace(part, position=(*xy, part.position[2]))
+        return False
 
     # ------------------------------------------------------------ perception
 
@@ -269,7 +287,11 @@ class TeamPolicy(Policy):
         except Exception as exc:  # noqa: BLE001
             _log(f"fixture estimate failed: {exc!r}")
         try:
-            parts = tuple(detect_parts(wrist, camera, step))
+            if not ep.coarse_parts:
+                sides = {f"{role}_bgr": frame for role in ("left", "right")
+                         if (frame := decode_jpeg(_view(obs, "images", role))) is not None}
+                parts = tuple(detect_parts(wrist, camera, step, **sides, fixture=fixture)
+                              if sides else detect_parts(wrist, camera, step))
         except Exception as exc:  # noqa: BLE001
             _log(f"part detection failed: {exc!r}")
         if not ep.coarse_parts:
@@ -366,7 +388,8 @@ class TeamPolicy(Policy):
         ep.look_actions.extend(actions)
         return True
 
-    def _classify(self, ep: EpisodeContext, obs: Mapping[str, Any], part: PartEstimate) -> None:
+    def _classify(self, ep: EpisodeContext, obs: Mapping[str, Any], part: PartEstimate, *,
+                  regrasp: bool = False) -> None:
         from policy.perception.parts_classify import classify_part
 
         wrist, camera = self._wrist(obs)
@@ -375,9 +398,13 @@ class TeamPolicy(Policy):
         refined = classify_part(wrist, camera, part.position[:2])
         if refined.kit is None or math.dist(refined.position[:2], part.position[:2]) > LOOK_ASSOCIATION_M:
             return
+        if regrasp and (refined.part_id != part.part_id or refined.start_state != StartState.LYING):
+            return
         parts = tuple(replace(refined, track_id=p.track_id) if p.track_id == part.track_id else p
                       for p in ep.scene.parts)
         ep.scene = replace(ep.scene, parts=parts)
+        if regrasp:
+            ep.controller.confirm_bolt_regrasp()
 
     def _bind(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> None:
         from policy.taskspec import parse
