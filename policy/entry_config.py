@@ -12,6 +12,13 @@ from pathlib import Path
 
 CONFIG_FILE = "config.json"
 CONFIG_SECTION = "entry"
+PART_LOOK_HEIGHT_M = 0.20
+FIXTURE_LOOK_HEIGHT_M = 0.42
+FIXTURE_LOOK_OFFSETS_M = ((0.0, 0.0), (0.08, 0.0), (0.0, 0.08))
+LOOK_JOINT_STEP_RAD = 0.025
+LOOK_SETTLE_STEPS = 8
+LOOK_ASSOCIATION_M = 0.035
+FIXTURE_RETRY_STEPS = 12
 
 
 @dataclass(frozen=True)

@@ -1,8 +1,7 @@
 """TeamPolicy: the judged entry point (B24). `load()` builds and warms up; `act()` never raises.
 
-Per episode, on its first request only: decode the wrist + goal-wrist JPEGs, place the wrist camera by FK on
-`proprio.joint_pos`, estimate the fixture and the parts (SceneEstimate), parse the instruction (TaskSpec) and
-cross-check it with the goal picture. Every request then asks the controller for 1-16 actions planned against
+Per episode, localize the fixture and refine coarse parts with wrist close looks (SceneEstimate), then bind
+the instruction and goal picture (TaskSpec). The controller then plans 1-16 actions against
 the commanded joint target, which is tracked exactly as the runner applies it (api.md "How actions move
 the arm"). Any failure degrades to a hold: zero deltas with the last gripper target.
 """
@@ -13,15 +12,19 @@ import binascii
 import collections
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
 from rc_sdk.policy import Policy
 
-from policy.common.config import HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS
-from policy.common.types import SceneEstimate, TaskSpec
+from policy.common.config import CONTROL_HZ, HOME_Q, JOINT_LIMIT_RAD, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M
+from policy.common.types import PartEstimate, SceneEstimate, TaskSpec
 from policy.config import DEFAULT_PARAMS, load_params
-from policy.entry_config import CONFIG_FILE, EntryConfig, load_entry_config, weights_dir
+from policy.entry_config import (
+    CONFIG_FILE, FIXTURE_LOOK_HEIGHT_M, FIXTURE_LOOK_OFFSETS_M, FIXTURE_RETRY_STEPS,
+    LOOK_ASSOCIATION_M, LOOK_JOINT_STEP_RAD, LOOK_SETTLE_STEPS, PART_LOOK_HEIGHT_M,
+    EntryConfig, load_entry_config, weights_dir,
+)
 from policy.safety import hold
 
 N_JOINTS = 6
@@ -42,13 +45,19 @@ def _finite(value: Any) -> bool:
 
 @dataclass
 class EpisodeContext:
-    """What the policy works out once per episode (target tracking and retries live in `policy.episode`)."""
+    """Scene, task and pre-grasp survey state for one episode."""
 
     episode_id: str
     controller: Any = None
     scene: SceneEstimate | None = None
     spec: TaskSpec | None = None
-    perceived: bool = False
+    coarse_parts: tuple[PartEstimate, ...] = ()
+    inspected: set[str] = field(default_factory=set)
+    look_actions: collections.deque[Action] = field(default_factory=collections.deque)
+    look_part: PartEstimate | None = None
+    look_ready_step: int = 0
+    fixture_looks: int = 0
+    next_fixture_step: int = 0
 
 
 def decode_jpeg(payload: Any) -> Any:
@@ -192,10 +201,14 @@ class TeamPolicy(Policy):
         if cached is not None:
             return cached
         try:
-            if not ep.perceived:
-                ep.perceived = True
-                self._perceive(ep, obs)
-            actions = self._plan(ep, _observed_gripper(obs))[:MAX_CHUNK]
+            if ep.spec is None:
+                self._survey(ep, obs, step)
+            if ep.look_actions:
+                actions = [ep.look_actions.popleft() for _ in range(min(MAX_CHUNK, len(ep.look_actions)))]
+                if not ep.look_actions:
+                    ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
+            else:
+                actions = self._plan(ep, _observed_gripper(obs))[:MAX_CHUNK]
         except Exception as exc:  # noqa: BLE001 - cache the fail-safe reply as well
             _log(f"act failed, holding: {exc!r}")
             actions = []
@@ -209,48 +222,135 @@ class TeamPolicy(Policy):
 
     # ------------------------------------------------------------ perception
 
-    def _perceive(self, ep: EpisodeContext, obs: Mapping[str, Any]) -> None:
-        """Scene + TaskSpec from the first request of an episode. Each stage degrades on its own."""
+    def _wrist(self, obs: Mapping[str, Any]) -> tuple[Any, Any]:
         from policy.perception.camera import camera_from_mujoco
+
+        q = _joint_pos(obs)
+        wrist = decode_jpeg(_view(obs, "images", "wrist"))
+        if wrist is None or q is None:
+            return None, None
+        pose = self.kin.wrist_camera(q)
+        return wrist, camera_from_mujoco(pose.position, pose.rotation)
+
+    def _survey(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> None:
+        if ep.look_actions or step < ep.look_ready_step:
+            return
+        if ep.scene is None:
+            if step < ep.next_fixture_step:
+                return
+            ep.next_fixture_step = step + FIXTURE_RETRY_STEPS
+            self._perceive(ep, obs)
+            if ep.scene is None:
+                return
+        if ep.look_part is not None:
+            part, ep.look_part = ep.look_part, None
+            self._classify(ep, obs, part)
+        for part in ep.scene.parts:
+            if part.kit is not None or part.track_id in ep.inspected:
+                continue
+            ep.inspected.add(part.track_id)
+            if self._queue_look(ep, part.position[:2], PART_LOOK_HEIGHT_M):
+                ep.look_part = part
+                return
+        self._bind(ep, obs, step)
+
+    def _perceive(self, ep: EpisodeContext, obs: Mapping[str, Any]) -> None:
         from policy.perception.fixture import estimate_fixture
         from policy.perception.parts import detect_parts
+
+        step = obs["step"]
+        wrist, camera = self._wrist(obs)
+        if wrist is None:
+            return
+        fixture, parts = None, ()
+        try:
+            fixture = estimate_fixture(wrist, camera)
+        except Exception as exc:  # noqa: BLE001
+            _log(f"fixture estimate failed: {exc!r}")
+        try:
+            parts = tuple(detect_parts(wrist, camera, step))
+        except Exception as exc:  # noqa: BLE001
+            _log(f"part detection failed: {exc!r}")
+        if not ep.coarse_parts:
+            ep.coarse_parts = parts
+        if fixture is None:
+            self._recover_fixture(ep, wrist, camera)
+            return
+        ep.scene = SceneEstimate(fixture=fixture, parts=ep.coarse_parts, step=step)
+
+    def _recover_fixture(self, ep: EpisodeContext, wrist: Any, camera: Any) -> None:
+        import numpy as np
+
+        from policy.perception.config import FIXTURE_TOP_ABOVE_TABLE_M
+        from policy.perception.fixture import bright_top_face
+
+        if ep.fixture_looks >= len(FIXTURE_LOOK_OFFSETS_M):
+            return
+        y, x = np.nonzero(bright_top_face(wrist))
+        if not len(x):
+            return
+        xy = camera.backproject_to_plane([[x.mean() + 0.5, y.mean() + 0.5]],
+                                         TABLE_Z_M + FIXTURE_TOP_ABOVE_TABLE_M)[0, :2]
+        offset = FIXTURE_LOOK_OFFSETS_M[ep.fixture_looks]
+        ep.fixture_looks += 1
+        if np.isfinite(xy).all():
+            self._queue_look(ep, xy + offset, FIXTURE_LOOK_HEIGHT_M)
+
+    def _queue_look(self, ep: EpisodeContext, xy: Any, height: float) -> bool:
+        from policy.controller.motion import joint_move
+        from policy.kinematics import CLEARANCE_MARGIN_M
+        from policy.safety import joint_delta
+
+        previous = self.state.target
+        look = self.kin.look_pose(xy, height, previous)
+        if not look.ok:
+            return False
+        actions = []
+        for q in joint_move(previous, look.q, LOOK_JOINT_STEP_RAD):
+            clearance, _ = self.kin.table_clearance(q)
+            if not math.isfinite(clearance) or clearance < CLEARANCE_MARGIN_M:
+                return False
+            delta = q - previous
+            if max(self.kin.step_speeds(q, delta, 1 / CONTROL_HZ)) > MAX_TCP_SPEED_MPS:
+                return False
+            actions.append(joint_delta(delta.tolist(), self.cfg.gripper_open))
+            previous = q
+        ep.look_actions.extend(actions)
+        return True
+
+    def _classify(self, ep: EpisodeContext, obs: Mapping[str, Any], part: PartEstimate) -> None:
+        from policy.perception.parts_classify import classify_part
+
+        wrist, camera = self._wrist(obs)
+        if wrist is None:
+            return
+        refined = classify_part(wrist, camera, part.position[:2])
+        if refined.kit is None or math.dist(refined.position[:2], part.position[:2]) > LOOK_ASSOCIATION_M:
+            return
+        parts = tuple(replace(refined, track_id=p.track_id) if p.track_id == part.track_id else p
+                      for p in ep.scene.parts)
+        ep.scene = replace(ep.scene, parts=parts)
+
+    def _bind(self, ep: EpisodeContext, obs: Mapping[str, Any], step: int) -> None:
         from policy.taskspec import parse
         from policy.taskspec.goal_diff import goal_occupancy, reconcile
 
-        step = obs.get("step") if isinstance(obs.get("step"), int) else 0
-        q = _joint_pos(obs)
-        wrist = decode_jpeg(_view(obs, "images", "wrist"))
-        goal = decode_jpeg(_view(obs, "goal", "wrist"))
-        fixture, parts = None, ()
-        if wrist is not None and q is not None:
-            pose = self.kin.wrist_camera(q)
-            camera = camera_from_mujoco(pose.position, pose.rotation)
-            try:
-                fixture = estimate_fixture(wrist, camera)
-            except Exception as exc:  # noqa: BLE001
-                _log(f"fixture estimate failed: {exc!r}")
-            try:
-                parts = tuple(detect_parts(wrist, camera, step))
-            except Exception as exc:  # noqa: BLE001
-                _log(f"part detection failed: {exc!r}")
-        if fixture is None:
-            _log(f"{ep.episode_id} step {step}: fixture not observed; holding")
-            return
-        ep.scene = SceneEstimate(fixture=fixture, parts=parts, step=step)
         instruction = obs.get("instruction")
         spec = parse(instruction if isinstance(instruction, str) else "", ep.scene)
+        goal = decode_jpeg(_view(obs, "goal", "wrist"))
         if goal is not None and self.goal_camera is not None:
             try:
                 spec = reconcile(spec, goal_occupancy(goal, self.goal_camera, ep.scene.fixture), ep.scene)
             except Exception as exc:  # noqa: BLE001
                 _log(f"goal cross-check failed: {exc!r}")
         ep.spec = spec
+        fixture, parts = ep.scene.fixture, ep.scene.parts
         _log(f"{ep.episode_id} step {step}: fixture ({fixture.position[0]:.3f}, {fixture.position[1]:.3f}) "
-             f"yaw {fixture.yaw:.3f} conf {fixture.confidence:.2f}; {len(parts)} parts; "
+             f"yaw {fixture.yaw:.3f} conf {fixture.confidence:.2f}; "
+             f"{sum(p.kit is not None for p in parts)}/{len(parts)} parts classified; "
              f"{len(spec.placements)} placements "
              f"[{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in spec.placements)}] "
-             f"conf {spec.confidence:.2f}; wrist {'ok' if wrist is not None else 'missing'}, "
-             f"goal {'ok' if goal is not None else 'missing'}")
+             f"conf {spec.confidence:.2f}; goal {'ok' if goal is not None else 'missing'}")
 
     # ------------------------------------------------------------- control
 

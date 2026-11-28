@@ -171,6 +171,7 @@ class _ScriptedController:
 def detected_fixture(monkeypatch: pytest.MonkeyPatch) -> FixtureEstimate:
     fixture = FixtureEstimate((0.58, 0.04, TABLE_Z_M), -1.3)
     monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: fixture)
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [])
     return fixture
 
 
@@ -246,6 +247,69 @@ def test_perception_failure_is_cached(policy: TeamPolicy, monkeypatch: pytest.Mo
     assert is_hold(action)
     assert policy.state._cache[("perception-error", 0)] == action
     assert policy.act(obs) == action
+
+
+def test_close_looks_rebind_to_classified_track(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.entry_config import LOOK_SETTLE_STEPS
+    from policy.safety import joint_delta
+
+    coarse = [PartEstimate(f"p{i}", "", (x, -0.3, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
+              for i, x in enumerate((0.55, 0.65))]
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: coarse)
+    classes = iter(("washer_m33", "bolt_m24x70"))
+    viewed = []
+
+    def classify(wrist, camera, xy):
+        viewed.append(xy)
+        return PartEstimate("", next(classes), (*xy, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
+
+    def look(ep, xy, height):
+        ep.look_actions.append(joint_delta([0.01, 0, 0, 0, 0, 0], 1.0))
+        return True
+
+    monkeypatch.setattr("policy.perception.parts_classify.classify_part", classify)
+    monkeypatch.setattr(policy, "_queue_look", look)
+    obs = sample_obs(0, "look-rebind")
+    action = policy.act(obs)
+    assert not is_hold(action)
+    assert policy.act(obs) == action and not viewed
+    assert is_hold(policy.act(dict(obs, step=1))) and not viewed
+    assert not is_hold(policy.act(dict(obs, step=1 + LOOK_SETTLE_STEPS)))
+    assert policy.episode.spec is None
+    assert_well_formed(policy.act(dict(obs, step=2 + 2 * LOOK_SETTLE_STEPS)))
+    assert viewed == [p.position[:2] for p in coarse]
+    assert policy.episode.scene.part("p1").part_id == "bolt_m24x70"
+    assert policy.episode.spec.placements[0].part_track_id == "p1"
+
+
+def test_fixture_recovery_retries_after_wrist_move(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.entry_config import FIXTURE_RETRY_STEPS, LOOK_SETTLE_STEPS
+    from policy.safety import joint_delta
+
+    cameras = []
+
+    def estimate(wrist, camera):
+        cameras.append(camera.position.copy())
+        return detected_fixture if len(cameras) == 2 else None
+
+    def look(ep, xy, height):
+        ep.look_actions.append(joint_delta([0.01, 0, 0, 0, 0, 0], 1.0))
+        return True
+
+    monkeypatch.setattr("policy.perception.fixture.estimate_fixture", estimate)
+    monkeypatch.setattr("policy.perception.fixture.bright_top_face", lambda wrist: wrist[..., 0])
+    monkeypatch.setattr(policy, "_queue_look", look)
+    obs = sample_obs(0, "fixture-retry")
+    assert not is_hold(policy.act(obs)) and policy.episode.scene is None
+    assert is_hold(policy.act(dict(obs, step=1))) and len(cameras) == 1
+    obs["proprio"]["joint_pos"][0] += 0.01
+    assert_well_formed(policy.act(dict(obs, step=max(FIXTURE_RETRY_STEPS, 1 + LOOK_SETTLE_STEPS))))
+    assert len(cameras) == 2 and list(cameras[0]) != list(cameras[1])
+    assert policy.episode.scene.fixture == detected_fixture
 
 
 def test_step0_latency_and_steady_p95(policy: TeamPolicy) -> None:
