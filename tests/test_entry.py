@@ -78,6 +78,25 @@ def test_garbage_requests_hold(obs) -> None:
 
 # --------------------------------------------------------------------------- loaded policy
 
+def test_classifier_is_preloaded_before_warmup_actions(monkeypatch) -> None:
+    pytest.importorskip("mujoco")
+    pytest.importorskip("cv2")
+    p = TeamPolicy()
+    imported = []
+    import_module = entry.import_module
+
+    def record_import(name):
+        imported.append(name)
+        return import_module(name)
+
+    def act(_obs):
+        assert imported == ["policy.perception.parts_classify"]
+
+    monkeypatch.setattr(entry, "import_module", record_import)
+    monkeypatch.setattr(p, "act", act)
+    p.load()
+
+
 @pytest.fixture(scope="module")
 def policy() -> TeamPolicy:
     pytest.importorskip("mujoco")
