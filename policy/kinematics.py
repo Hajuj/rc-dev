@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Sequence
 
@@ -203,6 +204,26 @@ class Kinematics:
         raise ValueError(f"unknown frame {frame!r}")
 
     # -------------------------------------------------------------- clearance
+
+    @cached_property
+    def _self_collision_pairs(self) -> tuple[tuple[int, int], ...]:
+        proximal, distal = [], []
+        for g in range(self.model.ngeom):
+            if not (self.model.geom_contype[g] or self.model.geom_conaffinity[g]):
+                continue
+            body = self.model.body(self.model.geom_bodyid[g]).name
+            name = self.model.geom(g).name
+            if body in ("upper_arm_link", "forearm_link"):
+                proximal.append(g)
+            elif body.startswith("gripper/") or name.startswith("wrist_") or name == "spacer_collision":
+                distal.append(g)
+        return tuple((g, h) for g in distal for h in proximal)
+
+    def has_self_clearance(self, q: Sequence[float], margin_m: float) -> bool:
+        """Check wrist and gripper primitives at the embedded model's nominal finger pose."""
+        self._forward(q)
+        return all(mujoco.mj_geomDistance(self.model, self.data, g, h, margin_m, None) >= margin_m
+                   for g, h in self._self_collision_pairs)
 
     def table_clearance(self, q: Sequence[float]) -> tuple[float, str]:
         """Lowest point of any arm/mount collision primitive above the tabletop (m), and that geom's name."""

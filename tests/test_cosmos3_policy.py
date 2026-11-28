@@ -6,6 +6,7 @@ import pytest
 
 from policy.common.config import CONTROL_HZ, HOME_Q, MAX_CHUNK
 from policy.config import (COSMOS3_FLANGE_LEAD_M, COSMOS3_JOINT_LEAD_RAD, COSMOS3_MAX_AXIS_DELTA_RAD,
+                           COSMOS3_SELF_COLLISION_MARGIN_M,
                            FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD)
 from policy.episode import EpisodeState, TargetTracker
 from policy.kinematics import Kinematics
@@ -128,3 +129,20 @@ def test_cosmos3_does_not_worsen_existing_tracking_lead():
     away = np.array([0.01, 0, 0, 0, 0, 0])
     np.testing.assert_array_equal(_guarded_delta(tracker, away, lead), np.zeros(6))
     assert _guarded_delta(tracker, -away, lead)[0] < 0
+
+
+def test_cosmos3_rejects_steps_that_bring_the_gripper_near_the_arm():
+    kin = Kinematics()
+    start = np.array([-3.96269, 2.95689, -2.60747, 2.17929, -2.09205, -2.68981])
+    request = np.array([0.02304, -0.03144, -0.00250, -0.02814, 0.00501, -0.03313])
+    tracker = TargetTracker(kin, start)
+    lead = _TrackingLead(kin, tuple(start))
+    target = start + request
+
+    assert kin.has_self_clearance(start, COSMOS3_SELF_COLLISION_MARGIN_M)
+    assert not kin.has_self_clearance(target, COSMOS3_SELF_COLLISION_MARGIN_M)
+    assert kin.safety_box_margin(target) >= SAFETY_BOX_MARGIN_M
+    np.testing.assert_allclose(lead.shrink(tracker, target), target)
+    np.testing.assert_array_equal(_guarded_delta(tracker, request, lead), np.zeros(6))
+    np.testing.assert_array_equal(tracker.target, start)
+    np.testing.assert_allclose(_guarded_delta(tracker, -request, lead), -request)

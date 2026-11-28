@@ -15,6 +15,7 @@ from rc_sdk.policy import Policy
 from policy.common.config import ELBOW_INDEX, HOME_Q, MAX_CHUNK, MAX_STEPS
 from policy.config import (
     COSMOS3_FLANGE_LEAD_M, COSMOS3_JOINT_LEAD_RAD, COSMOS3_LEAD_SHRINK_TRIES, COSMOS3_MAX_AXIS_DELTA_RAD,
+    COSMOS3_SELF_COLLISION_MARGIN_M,
     FLANGE_SPEED_PLAN_MPS, J1_RANGE, J3_RANGE, SAFETY_BOX_MARGIN_M, SAFETY_JOINT_MARGIN_RAD,
 )
 from policy.controller.motion import limit_flange_speed
@@ -70,11 +71,15 @@ def _guarded_delta(plan: TargetTracker, values: np.ndarray, lead: _TrackingLead 
     target = limit_flange_speed(plan.kin, start, [target], FLANGE_SPEED_PLAN_MPS)[0]
     if lead is not None:
         target = lead.shrink(plan, target)
+    delta = plan.applied_delta(target - start)
+    target = start + delta
     margin = SAFETY_JOINT_MARGIN_RAD
     if (J1_RANGE[0] + margin <= target[0] <= J1_RANGE[1] - margin
             and J3_RANGE[0] + margin <= target[ELBOW_INDEX] <= J3_RANGE[1] - margin
-            and plan.kin.safety_box_margin(target) >= SAFETY_BOX_MARGIN_M):
-        return plan.apply(target - start)
+            and plan.kin.safety_box_margin(target) >= SAFETY_BOX_MARGIN_M
+            and plan.kin.has_self_clearance(target, COSMOS3_SELF_COLLISION_MARGIN_M)):
+        plan.target = target
+        return delta
     return np.zeros_like(start)
 
 
