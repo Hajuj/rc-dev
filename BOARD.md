@@ -103,6 +103,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 13:00 @Matteo: HF login done (Ricktho, write on JobSeekers; `RC_HF_E2E=1 pytest tests/test_hf_tools.py -k e2e` push/pull/delete passed). Modal workspace `sarkar-ricktho` connected; `huggingface` secret pending a fine-grained token.
 
 ## Mohamad: datagen, training infra, E2E, eval, research · Claude Ultra
 **Plan review:** (pending) agree / change / missing / risks, max ~8 bullets
