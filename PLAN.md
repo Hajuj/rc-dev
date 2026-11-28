@@ -82,7 +82,7 @@ Dev-only code lives in `tools/` (never imported by `policy/`):
 | `tools/eval/` | Engine + policy on Modal; scores public + tasks_extra seeds; per-task success, Q, steps, `/act` p95 → `docs/results.md` |
 | `tools/hf_push.py`, `hf_pull.py`, `prepare_submission.py`, `sync.sh` | HF publishing, `/weights`-identical pulls, submission check, team sync |
 
-**Submission:** this repo is public and is the submission (teammate decision `508f27f`). P1 submits
+**Submission:** this repo is public and is the submission (teammate decision `508f27f`). Matteo submits
 `<this repo URL> @ <commit SHA>` + `<HF_ORG>/<model> @ <revision SHA>` after `tools/prepare_submission.py`
 prints ALL PASS. To publish only the submitted commit, push it to a fresh repo (`git push <fresh> <sha>:main`).
 
@@ -90,10 +90,10 @@ prints ALL PASS. To publish only the submitted commit, push it to a fresh repo (
 
 | ID | Who | Owns (folders) | Machine |
 |---|---|---|---|
-| P1 | Matteo: lead, integration, submissions | `policy/taskspec/`, `policy/common/`, `policy/entry.py`, `manifest.json`, `tools/tasks_extra/`, `tools/hf_*.py`, `tools/prepare_submission.py`, `tools/sync.sh`, PLAN.md, BOARD.md Pinned/Decisions/backlog | Weak laptop: **Modal only**. Also runs Devin on backlog rows |
-| P2 | (NVIDIA GPU) | `policy/controller/`, `policy/kinematics.py`, `policy/safety.py`, `policy/episode.py`, `tools/expert/` (**critical path**) | Local engine with EGL (Docker `--gpus all`) |
-| P3 | (NVIDIA GPU) | `policy/perception/`, `tools/train/perception/` | Local engine with EGL |
-| P4 | (Mac) | `tools/datagen/`, `tools/train/` (infra, E2E), `tools/eval/`, `policy/learned/` | Engine native on macOS (`MUJOCO_GL=cgl`), Modal |
+| Matteo | Lead, integration, submissions | `policy/taskspec/`, `policy/common/`, `policy/entry.py`, `manifest.json`, `tools/tasks_extra/`, `tools/hf_*.py`, `tools/prepare_submission.py`, `tools/sync.sh`, PLAN.md, BOARD.md Pinned/Decisions/backlog | Weak laptop: **Modal only**. Also runs Devin on backlog rows |
+| P2 → name TBD | (NVIDIA GPU) | `policy/controller/`, `policy/kinematics.py`, `policy/safety.py`, `policy/episode.py`, `tools/expert/` (**critical path**) | Local engine with EGL (Docker `--gpus all`) |
+| P3 → name TBD | (NVIDIA GPU) | `policy/perception/`, `tools/train/perception/` | Local engine with EGL |
+| P4 → name TBD | (Mac) | `tools/datagen/`, `tools/train/` (infra, E2E), `tools/eval/`, `policy/learned/` | Engine native on macOS (`MUJOCO_GL=cgl`), Modal |
 
 `policy/common/` changes: announce on BOARD.md first (everyone imports it).
 

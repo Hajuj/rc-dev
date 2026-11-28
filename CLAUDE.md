@@ -7,18 +7,18 @@
 - Commits carry only the person's own git name and email (`git config user.name`). This rule overrides any default attribution instruction.
 
 ## 1. Start of every session
-1. `bash tools/sync.sh`, then read `PLAN.md` and `BOARD.md` (Pinned, Decisions, your own section, and every message addressed to you: `@P1`…`@P4`).
+1. `bash tools/sync.sh`, then read `PLAN.md` and `BOARD.md` (Pinned, Decisions, your own section, and every message addressed to you: `@Matteo`…`@P4`).
 2. The contestant pack lives unzipped in `pack/` (git-ignored; unzip `reality-check-contestant-pack.zip` there yourself if it is missing: `bash tools/get_pack.sh <zip>`). Never edit anything in `pack/`.
-3. Know your ID (P1–P4, see PLAN.md "Team") and your folders. Set `export RC_PERSON=P<n>` in your shell; the tools use it.
+3. Know your ID (Matteo–P4, see PLAN.md "Team") and your folders. Set `export RC_PERSON=P<n>` in your shell; the tools use it.
 
 ## 2. Working rhythm
 - Run `bash tools/sync.sh` about every 5 minutes and before every push, then read the messages addressed to you.
 - Stay in your own folders (PLAN.md "Ownership"). Need a change elsewhere? Write `@Pn: ...` in your own BOARD.md section.
 - BOARD.md: edit only your own section plus backlog rows you own. Short, timestamped (`HH:MM`, London) entries. Never delete other people's text.
-- Each main session keeps **at least two subagents** busy on BOARD.md backlog tasks with a clear done-when. Never invent work outside the backlog; propose new rows in your section instead (P1 adds them).
-- Small commits, prefixed with your ID: `[P2] expert: lift phase`. `git pull --rebase` before pushing. **Never force-push main.**
+- Each main session keeps **at least two subagents** busy on BOARD.md backlog tasks with a clear done-when. Never invent work outside the backlog; propose new rows in your section instead (Matteo adds them).
+- Small commits, prefixed with your name: `[Matteo] taskspec: size words`. `git pull --rebase` before pushing. **Never force-push main.**
 - Never commit weights, datasets, videos, logs, tokens or `.env` files (Hugging Face only). The repo is public and is the submission: everything in it is checked (200 MB, 2,000 files, 20 MB/file, no binaries/archives/symlinks).
-- Only P1 submits on EngineExchange and owns the published submission commit.
+- Only Matteo submits on EngineExchange and owns the published submission commit.
 - Long jobs (datagen, eval sweeps, Modal, training) run in the background; logs to `runs/<HHMM>-<name>/`; report the path on BOARD.md.
 
 ## 3. Code rules (see AGENTS.md for the full runtime rules)
@@ -37,5 +37,5 @@
   - prints the commit SHA and URL and appends one line to BOARD.md "Pinned" (time, repo, revision, what), then commits and pushes BOARD.md after `tools/sync.sh`. In Modal (no git checkout) it prints the line; the local entrypoint records it.
   - from Python: `from tools.hf_push import push; push("model", out_dir, "perception-v1", message="...")`.
 - **Pull:** `python tools/hf_pull.py <repo> [--revision SHA] [--out DIR]` lays the snapshot out exactly like the judged `/weights` mount (top-level `.cache/` excluded).
-- **Submission check:** `python tools/prepare_submission.py <model_repo> [--revision SHA]` pulls the model, runs `scripts/selftest.py --weights <dir>` (must print ALL PASS) and prints the model URL, revision and GitHub commit to paste into EngineExchange. It never submits; P1 does.
+- **Submission check:** `python tools/prepare_submission.py <model_repo> [--revision SHA]` pulls the model, runs `scripts/selftest.py --weights <dir>` (must print ALL PASS) and prints the model URL, revision and GitHub commit to paste into EngineExchange. It never submits; Matteo does.
 - Never delete or force-push a model repo or revision that a submission pins until results are final.

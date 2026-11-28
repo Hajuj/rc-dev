@@ -1,4 +1,4 @@
-# policy/taskspec (owner: P1)
+# policy/taskspec (owner: Matteo)
 
 `parse(instruction, scene, goal_obs) -> TaskSpec` (`policy/common/types.py`).
 

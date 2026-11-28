@@ -1,4 +1,4 @@
-# tools/tasks_extra (owner: P1)
+# tools/tasks_extra (owner: Matteo)
 
 Our own task pack for hidden-task generalisation: the same JSON as `pack/engine/rc_engine/assets/tasks/*.json`,
 registered with `packs.py:load_packs(dir, catalog)`. Only SimReady kit parts (`policy/common/kit.py`).

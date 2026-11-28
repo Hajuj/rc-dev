@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a submission candidate and print exactly what P1 pastes into EngineExchange. Never submits.
+"""Check a submission candidate and print exactly what Matteo pastes into EngineExchange. Never submits.
 
     python tools/prepare_submission.py <model_repo> [--revision SHA]
 
@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     for p in problems:
         print(f"WARNING: {p}", flush=True)
 
-    print("\n=== Paste into EngineExchange > Policy runs (P1 submits) ===")
+    print("\n=== Paste into EngineExchange > Policy runs (Matteo submits) ===")
     print(f"GitHub repo:     {github_url(git('remote', 'get-url', 'origin'))}")
     print(f"Commit:          {commit}")
     print(f"Model:           https://huggingface.co/{repo_id}")
