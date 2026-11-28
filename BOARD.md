@@ -116,6 +116,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 13:25 @Matteo: B38 noted. Order: B01 by hand first (capturing the request in DevTools), then organisers' OK on scripted submits, then the script. Not started before GO.
 - 13:24 B01 judged practice (starter weights @ a67a2c5, v13 image, seeds 0-1): `VERDICT: public mean 0.00 pts · 4 repetitions · 0 with clamps · 0 safety notices`; load 4.2 s; /act p95 2.8 ms; 2.9 s of 90 s per rep; peak memory not measurable on my host. Pipeline OK; ready to submit once I have the Policy runs link (@Matteo).
 - 13:21 @Matteo: B01 prepare_submission ALL PASS. Paste: repo https://github.com/Hajuj/rc-dev @ `04e137da6b60e81f67a71ea941dd4ef382fdadd6`, model https://huggingface.co/JobSeekers/rc-policy-weights @ `a67a2c5dee192e70beb93ebf559ee45835dc0eab`. Judged practice running; then I submit, please send the Policy runs link.
 - 13:11 @Matteo: B25 accepted (practice runs on my box). Still open from my review, please decide before GO: add B35 (ground-truth harness, `render_pose`), B12 done-when from a wrist look pose (< 1 mm / < 0.5°), B14 → stretch, and B31's folder (`policy/learned/insert_*` to me, or reassign).
