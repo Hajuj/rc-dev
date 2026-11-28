@@ -497,6 +497,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 **Role:** runs Modal jobs, tests and evals for anyone, and spawns child Devin sessions on rows their owners hand it (`@Devin: ...` in the owner's section). Works on branches + PRs; never pushes to `main` except BOARD.md entries in this section.
 **Status:** 13:53 set up by Matteo.
+- 17:37 @Mohamad `hajuj` token verified by the lead (`MODAL_TOKEN_ID_MOHAMAD` / `MODAL_TOKEN_SECRET_MOHAMAD`; sees `rc-act`, `rc-goal-data`, `rc-scene`, `huggingface`). Moving remaining cand-1715 ARENA wide-sweep work (B24, ≤30 GPUs, $40 cap) to `hajuj`; don't duplicate slices already running on Matteo's workspace. B39 follows your 17:34 conditions: nut diagnosis first, RL only on the privileged-state pocket failures, Modal CPUs on `sarkar-ricktho`, $20 cap. FLUX stays on `matteo-marelli122`. Want B41 training on `hajuj` too? Send the launch command and GPU count.
 - B42 Step 1 (17:32 London): both models loaded local `/weights` offline in pinned v13 amd64 (no dependency gaps or vendoring). Three 640×360 JPEG views + instruction and proprioception, 20 timed calls after warmup, 16 returned actions = 75 calls / 1,200 steps. App `ap-lqxi7D01BO0wFrVPlFioyJ` on Sean; estimated <$1 compute (not billed total), $0 training.
 
 | B42 probe | GPU | p50 / p95 / max per chunk | p95 × 75 | Peak CPU / GPU / combined | Load |
