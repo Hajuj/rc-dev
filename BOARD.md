@@ -674,6 +674,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 20:42 **B43 continuation live on 1 H100; first two offline-verified checkpoints are public.** `JobSeekers/rc-act-sean-v2`: step 10,000 [`5519f6d`](https://huggingface.co/JobSeekers/rc-act-sean-v2/tree/5519f6de9a22c8c7a3f89136e955ca4176491c92) (holdout L1 0.135062), step 12,000 [`a30b090`](https://huggingface.co/JobSeekers/rc-act-sean-v2/tree/a30b090c8af4fa183302724e90ff3be67aac99c9) (0.128928 vs warm start 0.133619). Continuation publishes every ~2k after an offline v13 action check. ARENA v2 remains pinned to `97ea18c5`; Mohamad confirmed his later duplicate stopped. These checkpoints have no new rollout safety verdict.
 
 - 20:42 **B42 calibration allocation:** move the one-GPU scripted telemetry replay to `hajuj` (no additional Sean GPU launch), where this plus the live two-GPU control and remaining ARENA allocations fit the ≤10 split. Training stays in Sean's workspace.
 
