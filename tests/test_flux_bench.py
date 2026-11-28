@@ -339,6 +339,63 @@ def test_continuation_reserves_timeout_and_limits_the_final_segment():
     assert continue_lora.terminal_result('{"step":1}\n{\n  "updates": 7\n}\n✓ App completed') == {"updates": 7}
 
 
+def test_b23_force_audit_only_classifies_matching_completed_replays():
+    from types import SimpleNamespace
+
+    from tools.train.flux.b23_force_audit import replay_episode
+
+    row = {"steps": 1, "seed": 1010, "profile": "public"}
+    shard = {"joint_pos": np.zeros((1, 6)), "gripper": [1.],
+             "delta": np.zeros((1, 6)), "action_gripper": [0.5]}
+    obs = SimpleNamespace(joint_pos=np.zeros(6), gripper=1.)
+    result = SimpleNamespace(obs=obs, limits={"safety_peaks": {"tcp_force_n": 100.}},
+                             done=True, success=True)
+    env = SimpleNamespace(reset=lambda **kwargs: obs, step=lambda action: result)
+    assert replay_episode(env, row, shard, tuple_action) == {
+        "status": "replayed", "peak_force_n": 100., "low_force": False,
+    }
+    result.limits["safety_peaks"]["tcp_force_n"] = 99.
+    assert replay_episode(env, row, shard, tuple_action)["low_force"] is True
+    obs.gripper = 0.8
+    assert replay_episode(env, row, shard, tuple_action) == {"status": "state_mismatch", "step": 0}
+
+
+def tuple_action(values, gripper):
+    return values, gripper
+
+
+def test_contact_continuation_stops_at_phase_budget_after_publishing(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from tools.train.flux import contact_continuation as contact
+
+    initial = tmp_path / "initial"
+    initial.write_text('{\n  "updates": 900\n}')
+    calls = []
+
+    def run_job(name, entry, gpus, reserve, logs, *flags, **kwargs):
+        calls.append((entry, flags))
+        if entry == "launch":
+            assert flags[flags.index("--resume") + 1] == "900"
+            assert flags[flags.index("--updates") + 1] == "1100"
+            return {"updates": 1100, "world_size": 2}
+        if entry == "publish":
+            return {"revision": "rev"}
+        if entry == "holdout_main":
+            return {"scores": [{"mean_loss": 0.2}]}
+        pytest.fail(f"unexpected {entry}")
+
+    monkeypatch.setattr(contact, "run_job", run_job)
+    monkeypatch.setattr(contact, "posted_spend", lambda _: 46.)
+    contact.run(SimpleNamespace(
+        initial_train_log=initial, manifest=tmp_path / "manifest", run_id="test", cache_id="train",
+        holdout_cache="holdout", logs=tmp_path / "logs", billing_start="2026-11-28", baseline=36.,
+        initial_reserve=8., budget=18., first_eval_in=1800,
+    ))
+    assert sorted(entry for entry, _ in calls) == ["holdout_main", "holdout_main", "launch", "publish", "publish"]
+    assert [flags[-1] for entry, flags in calls if entry == "publish"] == ["900", "1100"]
+
+
 def test_final_benchmark_does_not_launch_if_posted_spend_overtakes_reserve(tmp_path, monkeypatch, capsys):
     from types import SimpleNamespace
 

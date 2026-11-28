@@ -68,7 +68,8 @@ def require_workspace() -> None:
         raise RuntimeError(f"expected Modal workspace {WORKSPACE}, got {workspace.name!r}; no job launched")
 
 
-def run_job(name: str, entry: str, gpus: int, reserve: float, logs: Path, *args: str) -> dict:
+def run_job(name: str, entry: str, gpus: int, reserve: float, logs: Path, *args: str,
+            module: str = LORA) -> dict:
     require_workspace()
     active = active_task_budget(modal_json("app", "list", "--json", "--limit", "0"))
     if active + gpus > 30:
@@ -76,7 +77,7 @@ def run_job(name: str, entry: str, gpus: int, reserve: float, logs: Path, *args:
     started = monotonic()
     path = logs / f"{name}.log"
     with path.open("x") as out:
-        process = subprocess.run([*MODAL, "run", "-m", f"{LORA}::{entry}", *args],
+        process = subprocess.run([*MODAL, "run", "-m", f"{module}::{entry}", *args],
                                  stdout=out, stderr=subprocess.STDOUT, check=False)
     log = path.read_text()
     match = re.search(rf"https://modal\.com/apps/{WORKSPACE}/[^/\s]+/ap-\w+", log)

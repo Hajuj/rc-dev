@@ -72,6 +72,53 @@ def test_flux_rollout_governs_absolute_targets_on_the_commanded_path(kin: Kinema
     assert governed_chunk(kin, q, 0.5, plan) == hold(0.5)
 
 
+def test_flux_split_plan_reuses_only_the_next_reply_in_the_same_episode(kin: Kinematics) -> None:
+    from policy.common.config import HOME_Q
+    from policy.episode import TargetTracker
+    from tools.train.flux.modal_rollout import SplitPlan
+
+    target = np.array(HOME_Q)
+    tracker = TargetTracker(kin, target)
+    splitter = SplitPlan()
+    calls = []
+
+    def predict():
+        calls.append(None)
+        plan = np.tile([*target, 0.8], (32, 1))
+        plan[16:, 4] += 0.01
+        return plan
+
+    def reply(episode, step):
+        actions = splitter.actions({"episode_id": episode, "step": step}, kin, tracker.target, 1., predict)
+        assert len(actions) == 16
+        for values, _ in actions:
+            tracker.apply(values)
+        return actions
+
+    assert reply("first", 0)[0][0][4] == pytest.approx(0)
+    assert reply("first", 16)[0][0][4] == pytest.approx(0.01)
+    assert len(calls) == 1
+    reply("first", 32)
+    reply("second", 16)
+    reply("second", 33)
+    assert len(calls) == 4
+
+
+def test_flux_split_plan_stops_before_a_disallowed_step(kin: Kinematics) -> None:
+    from policy.common.config import HOME_Q
+    from tools.train.flux.modal_rollout import SplitPlan
+
+    splitter = SplitPlan()
+    target = np.array(HOME_Q)
+    plan = np.tile([*target, 1.], (32, 1))
+    plan[:, 4] += np.arange(32) * 0.001
+    actions = splitter.actions({"episode_id": "contact", "step": 0}, kin, target, 1., lambda: plan,
+                               lambda mid, end: end[4] < target[4] + 0.0035)
+    assert len(actions) == 4
+    assert all(gripper == 1. for _, gripper in actions)
+    assert splitter.pending is None
+
+
 def test_flux_probe_counts_engine_force_events_and_pairs_http_timings():
     import io
 
