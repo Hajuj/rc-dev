@@ -152,6 +152,14 @@ def test_open_washer_counts_as_filled_and_reconciles_without_adding_a_bolt() -> 
     assert reconcile(TaskSpec(()), diff, SceneEstimate(fixture, (bolt, part))).placements == (
         Placement("w33", seat_id, SeatKind.HOLE),
     )
+    scene = SceneEstimate(fixture, (bolt, part))
+    for unbound in (Placement("", seat_id), Placement("", "", SeatKind.HOLE), Placement("w33", "")):
+        assert reconcile(TaskSpec((unbound,)), diff, scene).placements == (
+            Placement("w33", seat_id, SeatKind.HOLE),
+        )
+    assert reconcile(TaskSpec((Placement("b30", ""),)), diff, scene).placements == (
+        Placement("b30", ""), Placement("w33", seat_id, SeatKind.HOLE),
+    )
 
 
 def test_solid_bolt_head_is_not_a_washer() -> None:
