@@ -1,5 +1,5 @@
 {
- "at": "Sat 22:50",
+ "at": "Sat 23:02",
  "suite_version": 2,
  "image": "v13-learned",
  "banked_image": "v13-learned",
@@ -10,25 +10,23 @@
   "weights_repo": "JobSeekers/rc-policy-weights",
   "revision": "c5bf1347983bb2f64cca7b5d9370902bb5440f25"
  },
- "candidate": "scene-v3-bolt-6",
- "sha": "943f7e164fe8a813047ef5fd268ab116441d9761",
+ "candidate": "scene-v3-bolt-7",
+ "sha": "da204bf1d2d92379412c77c06f4f85809536a8e7",
  "weights_repo": "JobSeekers/rc-policy-weights",
  "revision": "c5bf1347983bb2f64cca7b5d9370902bb5440f25",
- "ranked_points": 75.85095457393484,
+ "ranked_points": 89.42002506265665,
  "banked_points": 75.20749091478697,
  "ci": {
   "n": 180,
   "tasks": 31,
-  "delta": 0.6326642857142858,
-  "lo": -0.034054761904762094,
-  "hi": 1.584164285714286
+  "delta": 14.202951190476188,
+  "lo": 13.557861904761904,
+  "hi": 15.132091666666666
  },
  "on_origin": [
   "origin/arch/scene-cand"
  ],
- "action": "keep",
- "reason": "scene-v3-bolt-6 not better than banked by \u2265 1 pt beyond seed noise (\u0394 +0.63, CI [-0.03, +1.58])",
- "other_images": {
-  "scripted": "blocked: main-6042943 (scripted): the banked best has no scripted row; score it on scripted first (never compared across images)"
- }
+ "action": "submit",
+ "reason": "beats banked beyond seed noise, gate PASS",
+ "other_images": {}
 }
