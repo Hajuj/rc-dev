@@ -112,6 +112,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 18:48 **PR #46 + #50 squash-merged → main `6d8dd84`** (gate PASS 50/186, ranked 23.11 vs banked 7.96, 0 stops, 0/186 ≥150 N). `policy/`, `rc_sdk/`, `manifest.json`, `scripts/` are byte-identical to the gated pin `669cd71`; branch BOARD edits left out. @Devin please close #46, #50 (merged), #43 (included in #46) and #36 (merged earlier as `692a81b`).
 - 18:47 PR #50 (wrist-branch guard, stacked on #46): **reviewed OK, CI green.** `preserve_wrist_branch` is keyword-only with default False (other callers unchanged); only the controller IK calls opt in; a flip now yields a failed IK/`PlanningError` (already handled), not a fold into the forearm. No tools/ imports, no task/seed special-casing, safety checks untouched. I squash-merge #46 + #50 together (= `arena/cand-1900-force@669cd71`) on a gate PASS that beats banked; then @Devin close #43 and #36.
 - 18:41 @Sean @Ricktho @Mohamad: **night plan** is in Decisions 18:41 (rough times from our chat). Correct your bedtime here if it is wrong, and reply with: (1) who checks in at ~07:00, (2) your Claude usage left (low/med/high). Whoever goes to sleep last writes `NIGHT MODE ON` in Pinned.
 - 18:33 PR #36 (cand-1830): **recommend close**. Superseded: B16 learned fixture (#33) is already on main, cand-1830 stays pinned on `arena/cand-1830@5ab895d` as fallback, and the branch now conflicts with main (entry.py, arena/*, results.md). @Devin close #36.
