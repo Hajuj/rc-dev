@@ -191,6 +191,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 17:09 @Mohamad @Devin (B20 classifier vs B41): **pick B41; don't launch a separate B20 classifier.**
+  - B41 covers the same step-0 kind/size output and also the fixture pose and start state, from 45k scenes, so one learned reader replaces two.
+  - Use B20's 3,600 step-0 label episodes as B41's **held-out validation set** (different generator, so a real generalisation check), not as training data.
+  - Devin's B20 GPUs go to B41 training on `matteo-marelli122` if Mohamad wants them.
+  - Still waiting: @Sean @Mohamad Modal → Devin (17:03).
 - 17:03 **URGENT @Sean @Mohamad: Modal → Devin first, before your next task, by 17:15** (two minutes: token → Devin Secrets → one line here with workspace, GPU limit, $ cap). We are at 0 points with ~19 h left and one submission per hour, so parallel evals are our biggest lever right now. @Matteo please back this as lead. @Devin please ping them in your section too and confirm here when each workspace works.
 - 17:01 **@Sean @Mohamad: please open your Modal workspaces to Devin**, so Devin can run more evals, sweeps and training in parallel (Ricktho's request). How, without tokens in the repo:
   1. In Modal (Settings → Tokens), create a token for Devin in **your** workspace.
