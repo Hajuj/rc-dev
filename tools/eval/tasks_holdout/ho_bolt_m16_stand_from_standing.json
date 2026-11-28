@@ -1,0 +1,80 @@
+{
+  "task_id": "ho_bolt_m16_stand_from_standing",
+  "kind": "tabletop",
+  "visibility": "public",
+  "instructions": [
+    "Stand the shorter bolt on its head in the tray.",
+    "The short bolt should end up upright, head down, in the tray.",
+    "Put the 50 mm bolt in the tray standing on its head; leave the other bolt.",
+    "Place the smaller bolt in the tray so that it stands on its head."
+  ],
+  "clutter": [
+    {
+      "part": "nut_m12"
+    },
+    {
+      "part": "nut_m16"
+    },
+    {
+      "part": "nut_m20"
+    }
+  ],
+  "description": "An M16x50 bolt starting on its head ends standing on its head in the tray; an M24x70 bolt is a decoy.",
+  "parts": [
+    {
+      "id": "short_bolt",
+      "part": "bolt_m16x50",
+      "spawn": {
+        "xy": [
+          0.68,
+          -0.13
+        ],
+        "jitter": [
+          0.04,
+          0.025
+        ],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": "standing"
+      }
+    },
+    {
+      "id": "long_bolt",
+      "part": "bolt_m24x70",
+      "spawn": {
+        "xy": [
+          0.72,
+          -0.34
+        ],
+        "jitter": [
+          0.04,
+          0.025
+        ],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": {
+          "lying": 2,
+          "standing": 1
+        }
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "short_bolt",
+      "seat": "tray",
+      "pose": "standing"
+    }
+  ],
+  "ordered": false,
+  "decoys": [
+    {
+      "part": "long_bolt",
+      "not_in": [
+        "bore_m24",
+        "bore_m30"
+      ]
+    }
+  ],
+  "spawn_swap": true
+}
