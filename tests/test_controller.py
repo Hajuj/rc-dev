@@ -42,6 +42,36 @@ def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
     np.testing.assert_allclose(kin.tcp(path[-1]).position, end.position, atol=1e-3)
 
 
+def test_retreat_clears_fixture_before_next_placement(kin: Kinematics) -> None:
+    from policy.common.config import TABLE_Z_M
+    from policy.common.kit import FIXTURE_TOP_Z
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller.grasp import GraspCandidate, tcp_rotation
+    from policy.controller.state_machine import Controller, Phase
+
+    yaw = 0.0
+    position = np.array([0.60, -0.3, TABLE_Z_M + 0.16])
+    start = kin.solve_ik(Pose(position, tcp_rotation(yaw)), HOME_Q)
+    assert start.ok
+    part = PartEstimate("washer", "washer_m33", (0.6, -0.3, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.6, -0.3, TABLE_Z_M), 0.0), (part,))
+    spec = TaskSpec((Placement(part.track_id, "tray"), Placement("nut", "tray")))
+    controller = Controller(kin)
+    controller.state.phase = Phase.RETREAT
+    controller.state.release = GraspCandidate(position, (yaw,), 0.0)
+    controller.state.release_yaw = yaw
+
+    controller._plan_start = start.q
+    controller._advance(scene, spec, start.q, 1.0, None)
+
+    targets = [q for q, _ in controller._queue]
+    assert controller.state.placement_index == 1
+    height = kin.tcp(targets[-1]).position[2] - controller.params.fingertip_below_tcp_m
+    assert height >= TABLE_Z_M + FIXTURE_TOP_Z / 1000 + controller.params.carry_clearance_m - 1e-3
+    settle = targets[-controller.params.settle_over_seat_steps:]
+    np.testing.assert_allclose(settle, np.tile(targets[-1], (len(settle), 1)), atol=1e-9)
+
+
 def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     path.write_text('{"carry_height_m": 0.3, "grasp_wait_steps": 12, "unknown": 1}', encoding="utf-8")

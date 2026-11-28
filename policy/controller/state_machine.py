@@ -145,7 +145,13 @@ class Controller:
                 st.phase = Phase.RETREAT
             elif st.phase == Phase.RETREAT:
                 up = st.release.position + np.array([0.0, 0.0, p.retreat_height_m])
-                self._line(target, up, st.release_yaw, OPEN, Phase.PREGRASP)
+                between_placements = st.placement_index + 1 < len(spec.placements)
+                if between_placements:
+                    # Clear the fixture and let the arm catch up before swinging toward the next part.
+                    up[2] = max(up[2], TABLE_Z_M + FIXTURE_TOP_Z * MM
+                                + p.fingertip_below_tcp_m + p.carry_clearance_m)
+                self._line(target, up, st.release_yaw, OPEN, Phase.PREGRASP,
+                           settle=p.settle_over_seat_steps if between_placements else 0)
                 st.placement_index += 1
                 st.retries = st.topples = 0
         except PlanningError as exc:
