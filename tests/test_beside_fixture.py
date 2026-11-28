@@ -120,3 +120,49 @@ def test_another_part_against_the_fixture_needs_a_clear_closing_sweep(kin: Kinem
     blocked = plan(marked=True, blocked=True)
     assert blocked.state.phase == Phase.PREGRASP and blocked.state.retries == 1
     assert blocked.state.notes == ["pregrasp: no reachable grasp for part0"]
+
+
+def _leaning_bolt():
+    """bolt_and_nut_to_fixture seed 3 (public), traced: the M16 on its head, leaning 35 degrees on the block."""
+    from policy.common.types import PartEstimate
+
+    fixture = FixtureEstimate((0.57974, -0.01748, TABLE_Z_M), -1.77495, 1.0)
+    x = np.array([-0.12, -0.56, -0.82]) / np.linalg.norm([-0.12, -0.56, -0.82])     # head direction
+    y = np.cross([0.0, 0.0, 1.0], x) / np.linalg.norm(np.cross([0.0, 0.0, 1.0], x))
+    r = np.column_stack((x, y, np.cross(x, y)))
+    w = np.sqrt(1.0 + r[0, 0] + r[1, 1] + r[2, 2]) / 2.0
+    quat = (w, (r[2, 1] - r[1, 2]) / (4 * w), (r[0, 2] - r[2, 0]) / (4 * w), (r[1, 0] - r[0, 1]) / (4 * w))
+    return fixture, PartEstimate("bolt", "bolt_m16x50", (0.609, -0.175, TABLE_Z_M + 0.031), quat), x
+
+
+def test_a_bolt_leaning_on_the_block_is_gripped_where_the_fingers_clear_it(kin: Kinematics) -> None:
+    from policy.common.types import SceneEstimate
+    from policy.controller.grasp import bolt_axis_points, bolt_standing_grasp, fixture_gap
+
+    fixture, bolt, head = _leaning_bolt()
+    grasp = bolt_standing_grasp(bolt, bolt.kit, fixture, DEFAULT_PARAMS)
+    assert fixture_gap(fixture, grasp.position[:2]) >= DEFAULT_PARAMS.bolt_lean_finger_room_m - 1e-6
+    # The shank still passes between the pads: within their width of the TCP's centre line at the pads' height.
+    along = (grasp.position[2] - DEFAULT_PARAMS.fingertip_below_tcp_m + 0.02 - bolt.position[2]) / head[2]
+    on_shank = np.asarray(bolt.position) + head * along
+    points = bolt_axis_points(bolt.kit)
+    assert points["tip"] < along < points["under_head"]
+    assert np.linalg.norm(on_shank[:2] - grasp.position[:2]) < DEFAULT_PARAMS.pad_half_width_m
+
+    controller = Controller(kin, visual_recovery=True)
+    scene = SceneEstimate(fixture=fixture, parts=(bolt,), privileged=False)
+    controller.plan(scene, TaskSpec((Placement("bolt", "bore_m16"),)), tuple(HOME_Q), 1.0, observed_gripper=1.0)
+    st = controller.state
+    assert st.phase == Phase.DESCEND and not st.notes
+    assert st.bolt_grasp_tcp.rotation[2, 2] == pytest.approx(-1.0, abs=1e-6)    # straight down, not the tip grasp
+    np.testing.assert_allclose(st.bolt_grasp_tcp.position[:2], grasp.position[:2], atol=1e-4)
+
+
+def test_an_upright_bolt_beside_the_block_keeps_its_grasp_point() -> None:
+    from policy.controller.grasp import bolt_axis_points, bolt_standing_grasp
+
+    fixture, bolt, _ = _leaning_bolt()
+    upright = replace(bolt, orientation=(0.70710678, 0.0, 0.70710678, 0.0))      # body +x straight down
+    grasp = bolt_standing_grasp(upright, upright.kit, fixture, DEFAULT_PARAMS)
+    np.testing.assert_allclose(grasp.position[:2], upright.position[:2], atol=1e-9)
+    assert bolt_axis_points(upright.kit)["under_head"] > 0.0

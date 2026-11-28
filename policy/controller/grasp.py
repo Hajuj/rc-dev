@@ -18,6 +18,7 @@ from policy.config import ControllerParams
 from policy.kinematics import down_rotation
 
 MM = 1e-3
+FIXTURE_WALL_M = 0.004          # tray wall: the footprint is 250 x 230 mm about the fixture origin
 N_FREE_YAWS = 8
 
 
@@ -91,6 +92,28 @@ def retry_grasp(part: PartEstimate, grasp: GraspCandidate, attempt: int,
                 position[:2] -= axis[:2] * min(params.pad_half_width_m, kit.length * MM / 8)
     position[2] += lift
     return GraspCandidate(position, grasp.yaws, grasp.drop_m + lift)
+
+
+def fixture_gap(fixture: FixtureEstimate, xy: np.ndarray) -> float:
+    """Distance (m) from a base-frame xy to the fixture's footprint (tray and block, outer walls); 0 inside."""
+    c, s = math.cos(fixture.yaw), math.sin(fixture.yaw)
+    dx, dy = float(xy[0]) - fixture.position[0], float(xy[1]) - fixture.position[1]
+    half_x, half_y = -TRAY_INNER_X[0] * MM + FIXTURE_WALL_M, TRAY_INNER_Y[1] * MM + FIXTURE_WALL_M
+    return math.hypot(max(abs(c * dx + s * dy) - half_x, 0.0), max(abs(-s * dx + c * dy) - half_y, 0.0))
+
+
+def fixture_outward(fixture: FixtureEstimate, xy: np.ndarray) -> np.ndarray:
+    """Unit base-frame direction from the fixture's footprint to an xy outside it (zeros inside)."""
+    c, s = math.cos(fixture.yaw), math.sin(fixture.yaw)
+    dx, dy = float(xy[0]) - fixture.position[0], float(xy[1]) - fixture.position[1]
+    lx, ly = c * dx + s * dy, -s * dx + c * dy
+    half_x, half_y = -TRAY_INNER_X[0] * MM + FIXTURE_WALL_M, TRAY_INNER_Y[1] * MM + FIXTURE_WALL_M
+    ox = math.copysign(max(abs(lx) - half_x, 0.0), lx)
+    oy = math.copysign(max(abs(ly) - half_y, 0.0), ly)
+    norm = math.hypot(ox, oy)
+    if norm == 0.0:
+        return np.zeros(2)
+    return np.array([c * ox - s * oy, s * ox + c * oy]) / norm
 
 
 def tray_center(fixture: FixtureEstimate) -> tuple[np.ndarray, float]:
@@ -223,11 +246,27 @@ def hole_mouth(fixture: FixtureEstimate, seat_xy_mm: tuple[float, float]) -> np.
 
 def bolt_standing_grasp(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate,
                         params: ControllerParams) -> GraspCandidate:
-    """Lift by the exposed shank before regrasping, opening the fingers along the fixture edge."""
+    """Lift by the exposed shank before regrasping, opening the fingers along the fixture edge. A bolt that
+    leans on the fixture is gripped lower on its shank and off the pads' centre line, away from the fixture: the
+    finger linkage is 40 mm wide there and reaches below the block's top, so at the usual point (pads 2 mm from
+    the block) no grasp passes the clearance check, and the tip grasp tried instead ends a few millimetres short
+    of a leaning shank and closes on nothing."""
     axis = quat_to_matrix(part.orientation)[:, 0]
-    offset = bolt_axis_points(kit)["under_head"] - kit.length * MM * (
-        params.bolt_standing_grasp_fraction * axis[2] ** 2)
+    under_head = bolt_axis_points(kit)["under_head"]
+    offset = under_head - kit.length * MM * (params.bolt_standing_grasp_fraction * axis[2] ** 2)
     point = np.asarray(part.position) + axis * offset
+    shift_max = params.pad_half_width_m - params.bolt_lean_pad_hold_m
+    if float(np.linalg.norm(axis[:2])) > params.bolt_lean_min_sin and (
+            fixture_gap(fixture, point[:2]) < params.bolt_lean_finger_room_m):
+        for towards_head in np.linspace(offset, under_head - params.bolt_lean_below_head_m, 12)[1:]:
+            lower = np.asarray(part.position) + axis * towards_head
+            if fixture_gap(fixture, lower[:2]) <= fixture_gap(fixture, point[:2]):
+                break                                   # it leans away from the fixture: lower is no clearer
+            point = lower
+            if fixture_gap(fixture, point[:2]) >= params.bolt_lean_finger_room_m - shift_max:
+                break
+        shift = min(max(params.bolt_lean_finger_room_m - fixture_gap(fixture, point[:2]), 0.0), shift_max)
+        point = point + np.array([*fixture_outward(fixture, point[:2]), 0.0]) * shift
     z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)
     away = point[:2] - fixture.position[:2]
     u = np.array([math.cos(fixture.yaw), math.sin(fixture.yaw)])

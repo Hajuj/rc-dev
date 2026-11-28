@@ -66,6 +66,11 @@ class ControllerParams:
     bolt_motion_speed_mps: float = 0.25
     bolt_joint_step_rad: float = 0.025
     bolt_standing_grasp_fraction: float = 0.72
+    bolt_lean_min_sin: float = 0.17           # a standing bolt tilted more than this (10 degrees) counts as leaning
+    bolt_lean_finger_room_m: float = 0.032    # TCP to the fixture's side when gripping a bolt that leans on it:
+                                              # the finger linkage is 20 mm to either side, below the block's top
+    bolt_lean_pad_hold_m: float = 0.0055      # ... the shank may sit this close to the pads' edge
+    bolt_lean_below_head_m: float = 0.006     # ... and the grip stays at least this far below the head
     bolt_standing_preopen: float = 0.34
     bolt_pick_tilt_rad: float = 0.30
     bolt_pick_raise_m: float = 0.012
