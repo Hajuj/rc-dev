@@ -199,3 +199,25 @@ def test_no_relook_after_a_planning_failure(policy: ScenePolicy, monkeypatch: py
     assert not policy._needs_relook(ep)                                         # noqa: SLF001
     controller.state.retries += 1                                               # an empty closure: no note
     assert policy._needs_relook(ep)                                             # noqa: SLF001
+
+
+def test_controller_notes_are_logged_once_and_restart_with_a_new_list(capsys: pytest.CaptureFixture[str]) -> None:
+    from types import SimpleNamespace
+
+    from policy.learned.scene_policy import Episode, log_new_notes
+
+    controller = SimpleNamespace(state=SimpleNamespace(notes=["pregrasp: no safe path"]))
+    ep = Episode("ep-notes", controller)
+    log_new_notes(ep)
+    log_new_notes(ep)  # nothing new: no second line
+    controller.state.notes.append("skipping failed bolt")
+    log_new_notes(ep)
+    controller.state = SimpleNamespace(notes=[])  # a reset controller state starts a fresh list
+    log_new_notes(ep)
+    controller.state.notes.append("verify: nut not seated")
+    log_new_notes(ep)
+    lines = [line for line in capsys.readouterr().out.splitlines() if "controller:" in line]
+    assert lines == ["[scene_policy] ep-notes: controller: pregrasp: no safe path",
+                     "[scene_policy] ep-notes: controller: skipping failed bolt",
+                     "[scene_policy] ep-notes: controller: verify: nut not seated"]
+    log_new_notes(Episode("no-controller"))  # never raises without a controller

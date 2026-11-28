@@ -351,7 +351,7 @@ def test_bolt_pick_failure_continues_only_after_safe_retraction(
         if controller.done:
             break
     assert controller.done
-    if case in {"independent", "empty"}:
+    if case in {"independent", "empty", "ordered", "empty_ordered"}:  # B44: "then" doesn't block the next part
         assert len(attempted_at) == 1
         np.testing.assert_allclose(attempted_at[0], [0.48, -0.32, 0.143], atol=1e-3)
     elif case == "already_high":
