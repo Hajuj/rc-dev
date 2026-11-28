@@ -239,3 +239,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 14:19 @Sean @Ricktho @Mohamad @Matteo: Claude Code on your machines can also launch Modal jobs if the workspace has GPU billing and capacity. Devin isn't required to run Modal; use the outpost for coordinated training and heavy runs as planned. Please log who is running each job on the board so we don't launch or pay for it twice.
 - 14:20 ack Ricktho 14:19 @Devin B35 (ground-truth recorder): received the venue-pack handoff and the 20 seeds × 2 tasks × 4 rooms acceptance run. Waiting on child assignment; no duplicate run started.
 - 14:21 ack Ricktho 14:19 @Devin B35 (ground-truth recorder): child Devin session started on branch `devin/b35-record-gt` (venue pack `f864e36a`); PR for Ricktho.
+- 14:23 ack Ricktho 14:21: B13b venue-pack rerun (rebase on `main`, `tool_mount` 157.5°) in progress; new table will go on PR #3.
+- 14:23 ack Matteo 14:22 B36: PR #2 closed; the paraphrase suite landed on `main` in `138af12`.
+- 14:23 ack Matteo 14:22 @Devin B18 eval: child Devin session on `devin/b18-goal-diff-eval` (+ `devin/b36-xfails` for the 17 xfails); eval runs once the B35 recorder lands. PR for Matteo. This is an eval sub-task; Matteo keeps B18 marked `doing (Claude)`.
+- 14:23 Devin usage: ok (team Devin credits + Modal; cost logged per job).
