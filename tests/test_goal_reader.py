@@ -128,3 +128,27 @@ def test_instruction_pool_inside_the_output_folder_survives(tmp_path):
     build_task_packs(tmp_path, instructions=pool)
     profile = json.loads((tmp_path / "profiles" / "eval.json").read_text())
     assert profile["instructions"] == {"bolt_to_tray": ["Put it in the tray."]}
+
+
+def test_entry_bind_uses_the_goal_state(monkeypatch):
+    """TeamPolicy._bind: a confident goal state drops the decoy the parser added; without one the parser stands."""
+    pytest.importorskip("mujoco")
+    pytest.importorskip("cv2")
+    import sys
+
+    if str(ROOT / "rc_sdk") not in sys.path:      # the starter SDK is a folder, not an installed package
+        sys.path.insert(0, str(ROOT / "rc_sdk"))
+    from policy import entry
+
+    policy = entry.TeamPolicy()
+    scene = _scene({"short": "bolt_m16x50", "long": "bolt_m30x100"})
+    parsed = TaskSpec((Placement("short", "tray"), Placement("long", "tray")))
+    monkeypatch.setattr("policy.taskspec.parse", lambda instruction, scene: parsed)
+    ep = entry.EpisodeContext("e1")
+    ep.scene = scene
+    policy._act_deadline = float("inf")
+    policy._bind(ep, {"instruction": "x"}, 0)
+    assert [p.part_track_id for p in ep.spec.placements] == ["short", "long"]
+    ep.goal_state = state_from_goals([("bolt_m16x50", "tray", "", "")])
+    policy._bind(ep, {"instruction": "x"}, 0)
+    assert [p.part_track_id for p in ep.spec.placements] == ["short"]
