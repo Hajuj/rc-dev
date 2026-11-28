@@ -1,0 +1,8 @@
+name: scene-v3
+owner: Mohamad
+branch: arch/scene-cand
+sha: 90916cd3c6ee1be4dce325b7bf118e5d3c347dfd
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: B41 ScenePolicy v3: learned step-0 scene reader + goal reader -> controller of devin/b10-stretch (washer over hole, nut pocket, washer on bolt); base predates main's tray-release force fix
