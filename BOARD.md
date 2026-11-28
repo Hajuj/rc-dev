@@ -7,6 +7,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
 - **Best score:** none yet
+- 16:15 memory probe submitted: EE #93, `devin/memory-probe@01c6aca` + `rc-policy-weights@a67a2c5`, 60 GiB alloc, scores 0 by design (Devin).
 - **Last submission:** Sat 13:59 scored (B01, Ricktho, policy run #38): `Hajuj/rc-dev@04e137d` + `JobSeekers/rc-policy-weights@a67a2c5`, starter example → **0.00** (all 8 public reps missed, hidden 0.00 each, all hidden reps ended normally); peak 3.4 GiB, /act p50 2 ms / p95 3 ms. Check warning (unguarded `import modal`) fixed in `d8f9797`.
 - **PLAN REVIEW ROUND (before any backlog work):** each person's session reviews PLAN.md + the backlog and posts its opinion in its own section under "Plan review". Edits to PLAN.md: only the parts about your own area (sync first, small commit `[Name] PLAN: ...`); cross-cutting changes are proposals in your section. Nobody starts backlog rows until Matteo writes **GO** here.
   - Review status: Matteo done · Sean done · Ricktho done · Mohamad done
