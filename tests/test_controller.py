@@ -508,3 +508,107 @@ def test_retry_grasp_lifts_a_lying_bolt_off_the_table_only_on_retries() -> None:
     nut = PartEstimate("nut", "nut_m24", (0.6, -0.3, TABLE_Z_M + 0.011), (1.0, 0.0, 0.0, 0.0))
     grasp = grasp_candidate(nut, nut.kit, p)
     np.testing.assert_allclose(retry_grasp(nut, grasp, 2, p).position, grasp.position)
+
+
+def _held_nut_scene():
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+
+    fixture = FixtureEstimate((0.6, -0.05, -0.187), 0.0)
+    nut = PartEstimate("nut", "nut_m30", (0.6, -0.35, -0.174), (1.0, 0.0, 0.0, 0.0))
+    other = PartEstimate("nut2", "nut_m24", (0.7, -0.35, -0.176), (1.0, 0.0, 0.0, 0.0))
+    spec = TaskSpec((Placement("nut", "hex_m30"), Placement("nut2", "hex_m24")))
+    return SceneEstimate(fixture, (nut, other)), spec
+
+
+@pytest.mark.parametrize("visual", [False, True])
+def test_lost_grip_during_carry_asks_for_a_look_only_with_visual_recovery(kin: Kinematics, visual: bool) -> None:
+    """With visual recovery a closed, empty gripper mid-insert stops the motion, opens and waits for the policy
+    to find the part; without it (TeamPolicy's default) the controller behaves as before."""
+    from policy.controller.grasp import GraspCandidate
+    from policy.controller.state_machine import Controller, Phase
+
+    scene, spec = _held_nut_scene()
+    controller = Controller(kin, visual_recovery=visual)
+    controller.state.phase = Phase.INSERT
+    pose = kin.tcp(HOME_Q)
+    controller.state.release = GraspCandidate(pose.position - [0.0, 0.0, 0.02], (0.0,), 0.0)
+    controller.state.grasp = GraspCandidate(pose.position, (0.0,), 0.14)
+    actions = controller.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.02)
+    if not visual:
+        assert controller.drop_recovery_xy is None and controller.state.phase == Phase.PREGRASP
+        assert controller.state.retries == 1 and not controller.state.notes
+        return
+    assert controller.state.notes == ["grip lost during carry; reacquiring"] and controller.state.retries == 1
+    assert actions and all(a["gripper"] == 1.0 for a in actions)                # rises if needed, then opens
+    controller._queue.clear()                                                   # noqa: SLF001 - opening played
+    np.testing.assert_allclose(controller.drop_recovery_xy, pose.position[:2], atol=1e-6)
+    hold = controller.plan(scene, spec, HOME_Q, 1.0, observed_gripper=1.0)
+    assert hold == [{"type": "joint_delta", "values": [0.0] * 6, "gripper": 1.0}]             # waits for the look
+    controller.resolve_drop_recovery(False, ordered=False)
+    assert controller.drop_recovery_xy is None and controller.state.placement_index == 1
+    assert controller.state.notes[-1] == "could not reacquire dropped part"
+
+
+def test_drop_recovery_found_restarts_the_pick_slowly(kin: Kinematics, monkeypatch: pytest.MonkeyPatch) -> None:
+    from policy.controller.grasp import GraspCandidate
+    from policy.controller.state_machine import Controller, Phase
+    from policy.safety import FLANGE_SPEED_PLAN_MPS
+
+    scene, spec = _held_nut_scene()
+    controller = Controller(kin, visual_recovery=True)
+    controller.state.phase = Phase.INSERT
+    pose = kin.tcp(HOME_Q)
+    controller.state.release = GraspCandidate(pose.position - [0.0, 0.0, 0.02], (0.0,), 0.0)
+    controller.state.grasp = GraspCandidate(pose.position, (0.0,), 0.14)
+    controller.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.02)
+    controller._queue.clear()                                                   # noqa: SLF001
+    controller.resolve_drop_recovery(True, ordered=False)
+    assert controller.state.placement_index == 0 and controller.state.phase == Phase.PREGRASP
+    speeds = []
+    real = __import__("policy.controller.state_machine", fromlist=["limit_flange_speed"]).limit_flange_speed
+    monkeypatch.setattr("policy.controller.state_machine.limit_flange_speed",
+                        lambda k, start, path, speed: speeds.append(speed) or real(k, start, path, speed))
+    controller.plan(scene, spec, HOME_Q, 1.0, observed_gripper=1.0)
+    assert controller.state.phase == Phase.DESCEND
+    assert speeds and max(speeds) < FLANGE_SPEED_PLAN_MPS                       # every move after a retry is slow
+
+
+def test_lay_down_counts_its_retry_when_it_completes(kin: Kinematics) -> None:
+    from policy.controller.state_machine import Controller, Phase
+
+    scene, spec = _held_nut_scene()
+    controller = Controller(kin, visual_recovery=True)
+    controller.state.phase = Phase.LAY_RELEASE
+    controller.state.lay_exit = (np.asarray(HOME_Q, float),)
+    controller.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.4)             # still holding: the lay-down ends
+    assert controller.state.retries == 1 and controller.state.phase == Phase.PREGRASP
+    cancelled = Controller(kin, visual_recovery=True)
+    cancelled.state.phase = Phase.LAY_RELEASE
+    cancelled.state.lay_exit = (np.asarray(HOME_Q, float),)
+    cancelled.state.bolt_laid_xy = (0.6, -0.2)
+    cancelled.plan(scene, spec, HOME_Q, 0.0, observed_gripper=0.02)             # lost before it was laid down
+    assert cancelled.state.retries == 1 and cancelled.state.bolt_laid_xy is None and cancelled.state.lay_exit == ()
+
+
+def test_empty_bolt_grasp_is_retried_before_the_bolt_is_given_up(kin: Kinematics) -> None:
+    """With visual recovery a bolt for a hole that the gripper closed on nothing is picked again (twice at
+    most); without it the controller skips to the next independent placement at once, as on main."""
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller.state_machine import Controller, Phase
+
+    fixture = FixtureEstimate((0.6, -0.05, -0.187), 0.0)
+    bolt = PartEstimate("bolt", "bolt_m16x50", (0.6, -0.35, -0.157), (0.707107, 0.0, 0.707107, 0.0))
+    nut = PartEstimate("nut", "nut_m30", (0.7, -0.35, -0.174), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (bolt, nut))
+    spec = TaskSpec((Placement("bolt", "bore_m16"), Placement("nut", "hex_m30")))
+    for visual, expected in ((True, [(0, 1), (0, 2), (1, 0)]), (False, [(1, 0)])):
+        controller = Controller(kin, visual_recovery=visual)
+        seen = []
+        for _ in expected:
+            controller._queue.clear()                                           # noqa: SLF001
+            controller.state.phase, controller.state.bolt_hole = Phase.LAY_DOWN, True
+            controller._missed_grasp(scene, spec, np.asarray(HOME_Q, float), 0.0)   # noqa: SLF001
+            seen.append((controller.state.placement_index, controller.state.empty_bolt_grasps))
+            if controller.state.placement_index:
+                break
+        assert seen == expected, (visual, seen)
