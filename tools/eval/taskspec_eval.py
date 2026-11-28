@@ -108,12 +108,8 @@ def _run(job: tuple[str, int, str]) -> Row:
 def run(suite: str, seeds: list[int], profile: str, instructions: Path | None, reader: str | None,
         workers: int) -> list[Row]:
     with tempfile.TemporaryDirectory(prefix="rc-packs-") as packs_dir:
-        build_task_packs(packs_dir, with_tasks=suite != "holdout", with_holdout=suite != "proxy")
-        if instructions is not None:
-            profile_path = Path(packs_dir) / "profiles" / "eval.json"
-            doc = json.loads(profile_path.read_text())
-            doc["instructions"] = json.loads(instructions.read_text())
-            profile_path.write_text(json.dumps(doc))
+        build_task_packs(packs_dir, with_tasks=suite != "holdout", with_holdout=suite != "proxy",
+                         instructions=instructions)
         public = PUBLIC_TASKS if suite != "holdout" else ()
         tasks = sorted([*public, *(p.stem for p in Path(packs_dir).glob("*.json"))])
         jobs = [(t, s, profile) for t in tasks for s in seeds]
