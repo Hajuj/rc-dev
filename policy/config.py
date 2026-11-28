@@ -9,6 +9,9 @@ import json
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
+WASHER_FOLLOWER_SWEEP_M = (0.008, 0.031, 0.102, 0.106)
+WASHER_PAD_SWEEP_M = (0.014, 0.010, 0.073, 0.139)
+
 
 @dataclass(frozen=True)
 class ControllerParams:
@@ -51,6 +54,10 @@ class ControllerParams:
     washer_bore_clearance_m: float = 0.008
     washer_bore_position_tol_m: float = 0.005  # venue WASHER_CENTRE_TOL
     washer_bore_max_retries: int = 2
+    washer_fixture_wall_m: float = 0.004
+    washer_fixture_wall_top_m: float = 0.022
+    washer_finger_lateral_margin_m: float = 0.002
+    washer_pad_depth_per_radius: float = 0.22
 
 
 DEFAULT_PARAMS = ControllerParams()
