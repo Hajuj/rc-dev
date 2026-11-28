@@ -1,5 +1,5 @@
 {
- "at": "Sat 23:02",
+ "at": "Sat 23:08",
  "suite_version": 2,
  "image": "v13-learned",
  "banked_image": "v13-learned",
@@ -28,5 +28,7 @@
  ],
  "action": "submit",
  "reason": "beats banked beyond seed noise, gate PASS",
- "other_images": {}
+ "other_images": {
+  "scripted": "blocked: main-6042943 (scripted): the banked best has no scripted row; score it on scripted first (never compared across images)"
+ }
 }
