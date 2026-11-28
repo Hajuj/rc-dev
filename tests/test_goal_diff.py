@@ -148,3 +148,62 @@ def test_missing_placement_is_added_from_the_goal() -> None:
 def test_tray_placements_are_untouched() -> None:
     spec = TaskSpec((Placement("b24", "tray", SeatKind.TRAY),))
     assert reconcile(spec, _diff(set()), SCENE).placements == spec.placements
+
+
+def test_zero_parsed_placements_builds_spec_from_goal_occupancy() -> None:
+    spec = TaskSpec((), confidence=0.0)
+    out = reconcile(spec, _diff({"bore_m16", "hex_m30"}), SCENE)
+    assert sorted((p.part_track_id, p.seat) for p in out.placements) == [("b16", "bore_m16"), ("n30", "hex_m30")]
+    assert any("parse had 0" in n for n in out.notes)
+
+
+def test_zero_parsed_placements_falls_back_to_nearest_size_part() -> None:
+    # Nut M24 in larger pocket hex_m36 (no exact matching_seat match).
+    scene = SceneEstimate(POSES[0], (
+        PartEstimate("n24", "nut_m24", (0.85, -0.1, -0.18), IDENTITY),
+        PartEstimate("w30", "washer_m30", (0.75, -0.2, -0.18), IDENTITY),
+    ))
+    out = reconcile(TaskSpec((), confidence=0.0), _diff({"hex_m36", "bore_m24"}), scene)
+    assert sorted((p.part_track_id, p.seat) for p in out.placements) == [("n24", "hex_m36"), ("w30", "bore_m24")]
+
+
+def test_unbound_empty_arrow_is_filled_in_place_from_goal() -> None:
+    spec = TaskSpec((
+        Placement("b16", "bore_m16", SeatKind.HOLE),
+        Placement("", "", SeatKind.HEX_POCKET),
+    ), confidence=0.3)
+    out = reconcile(spec, _diff({"bore_m16", "hex_m30"}), SCENE)
+    assert [(p.part_track_id, p.seat) for p in out.placements] == [("b16", "bore_m16"), ("n30", "hex_m30")]
+
+
+def test_unbound_part_with_known_seat_is_bound_from_goal() -> None:
+    spec = TaskSpec((Placement("", "hex_m30", SeatKind.HEX_POCKET),), confidence=0.3)
+    out = reconcile(spec, _diff({"hex_m30"}), SCENE)
+    assert [(p.part_track_id, p.seat) for p in out.placements] == [("n30", "hex_m30")]
+
+
+def test_bound_part_with_empty_seat_is_bound_from_goal() -> None:
+    spec = TaskSpec((Placement("n30", "", SeatKind.HEX_POCKET),), confidence=0.3)
+    out = reconcile(spec, _diff({"hex_m36"}), SCENE)
+    assert [(p.part_track_id, p.seat) for p in out.placements] == [("n30", "hex_m36")]
+
+
+def test_zero_parsed_placements_with_empty_goal_stays_zero_confidence() -> None:
+    spec = TaskSpec((), confidence=0.0)
+    out = reconcile(spec, _diff(set()), SCENE)
+    assert out.placements == ()
+    assert out.confidence == 0.0
+
+
+def test_excluded_part_is_not_bound_by_fallback() -> None:
+    spec = TaskSpec((Placement("", "", SeatKind.HEX_POCKET),), confidence=0.3, excluded=("n30",))
+    out = reconcile(spec, _diff({"hex_m30"}), SCENE)
+    assert [(p.part_track_id, p.seat) for p in out.placements] == [("", "")]
+
+
+def test_nearest_fallback_does_not_steal_later_exact_match() -> None:
+    scene = SceneEstimate(POSES[0], (
+        PartEstimate("n36", "nut_m36", (0.85, -0.1, -0.18), IDENTITY),
+    ))
+    out = reconcile(TaskSpec((), confidence=0.0), _diff({"hex_m24", "hex_m36"}), scene)
+    assert [(p.part_track_id, p.seat) for p in out.placements] == [("n36", "hex_m36")]
