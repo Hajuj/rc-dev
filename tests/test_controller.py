@@ -1,0 +1,89 @@
+"""B07: motion primitives stay inside the action boundary; the privileged expert completes bolt_to_tray."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("mujoco")
+
+from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD  # noqa: E402
+from policy.config import DEFAULT_PARAMS, load_params  # noqa: E402
+from policy.controller.motion import cartesian_line, joint_move  # noqa: E402
+from policy.kinematics import Kinematics, Pose, down_rotation  # noqa: E402
+from policy.safety import validate_action  # noqa: E402
+
+PACK = Path(__file__).resolve().parents[1] / "pack"
+VENUE_PACK = "f864e36"
+
+
+@pytest.fixture(scope="module")
+def kin() -> Kinematics:
+    return Kinematics()
+
+
+def test_joint_move_respects_step_limit() -> None:
+    path = joint_move(HOME_Q, np.array(HOME_Q) + [1.0, -0.5, 0.3, 0.0, 2.0, -1.0], 0.045)
+    steps = np.diff(np.vstack([HOME_Q, *path]), axis=0)
+    assert np.max(np.abs(steps)) <= 0.045 + 1e-12
+    np.testing.assert_allclose(path[-1], np.array(HOME_Q) + [1.0, -0.5, 0.3, 0.0, 2.0, -1.0])
+
+
+def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
+    start = kin.solve_ik(Pose(np.array([0.6, -0.3, -0.0]), down_rotation(0.3)), HOME_Q).q
+    end = Pose(np.array([0.6, -0.3, -0.1]), down_rotation(0.3))
+    path = cartesian_line(kin, start, end, speed=0.25, max_step=0.045)
+    steps = np.diff(np.vstack([start, *path]), axis=0)
+    assert np.max(np.abs(steps)) <= 0.045 + 1e-12
+    xy = np.array([kin.tcp(q).position[:2] for q in path])
+    assert np.max(np.linalg.norm(xy - [0.6, -0.3], axis=1)) < 1e-3
+    np.testing.assert_allclose(kin.tcp(path[-1]).position, end.position, atol=1e-3)
+
+
+def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"carry_height_m": 0.3, "grasp_wait_steps": 12, "unknown": 1}', encoding="utf-8")
+    params = load_params(path)
+    assert params.carry_height_m == 0.3 and params.grasp_wait_steps == 12
+    assert load_params(tmp_path / "missing.json") == DEFAULT_PARAMS
+
+
+@pytest.fixture(scope="module")
+def engine_path():
+    published = (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").strip() if (PACK / "PUBLISHED_FROM").is_file() else ""
+    if not published.startswith(VENUE_PACK):
+        pytest.skip(f"needs the venue pack {VENUE_PACK} unzipped in pack/")
+    pytest.importorskip("PIL")
+    sys.path.insert(0, str(PACK / "engine"))
+    yield
+    sys.path.remove(str(PACK / "engine"))
+
+
+def test_expert_completes_bolt_to_tray(kin: Kinematics, engine_path) -> None:
+    """B07 done-when: >= 8/10 public seeds complete with privileged state."""
+    from policy.controller import Controller
+    from tools.expert.expert import run_episode
+
+    controller = Controller(kin)
+    results = [run_episode("bolt_to_tray", seed, controller) for seed in range(10)]
+    done = [r for r in results if r.success]
+    assert len(done) >= 8, [(r.seed, r.steps, r.notes) for r in results]
+
+
+def test_controller_actions_are_valid(kin: Kinematics, engine_path) -> None:
+    from rc_engine.tasks import make_env
+
+    from policy.controller import Controller
+    from tools.expert.expert import scene_from_engine, task_spec_from_engine
+
+    env = make_env("bolt_to_tray")
+    env.render = False
+    env.reset(seed=0)
+    controller = Controller(kin)
+    actions = controller.plan(scene_from_engine(env), task_spec_from_engine(env.task), HOME_Q, 1.0)
+    assert 1 <= len(actions) <= MAX_CHUNK
+    for action in actions:
+        (values, _gripper), = validate_action(action)
+        assert max(abs(v) for v in values) <= MAX_JOINT_STEP_RAD

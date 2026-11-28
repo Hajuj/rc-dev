@@ -232,17 +232,19 @@ class Kinematics:
             q = _within_limits(q + dq)
         return q, pos_err, rot_err
 
-    def solve_ik(self, target: Pose, seed: Sequence[float], frame: str = "tcp") -> IKResult:
+    def solve_ik(self, target: Pose, seed: Sequence[float], frame: str = "tcp", local: bool = False) -> IKResult:
         """IK for `frame` ("tcp" or "wrist_camera") reaching `target`.
 
         Tries `seed` (normally the commanded target), HOME_Q and fixed perturbations of HOME_Q; among the
         converged solutions inside the limits with table clearance it returns the one closest to `seed`
         (smallest largest joint move). If none qualifies, the best-effort result has ok=False.
+        `local=True` tries `seed` only: for dense waypoints along a path that must stay on one branch.
         """
         seed = np.asarray(seed, dtype=float)
         best: IKResult | None = None
         best_key: tuple[float, float] | None = None
-        for q0 in [seed, np.array(HOME_Q), *self._extra_seeds]:
+        seeds = [seed] if local else [seed, np.array(HOME_Q), *self._extra_seeds]
+        for q0 in seeds:
             q, pos_err, rot_err = self._solve_from(target, q0, frame)
             q = nearest_equivalent(q, seed)
             clearance, geom = self.table_clearance(q)
