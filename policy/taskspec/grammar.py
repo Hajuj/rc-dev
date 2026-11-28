@@ -116,8 +116,10 @@ _DESC_SPLIT = frozenset({"while", "whilst"})
 def _has_until_placement(tokens: list[str], start: int) -> bool:
     boundary = _CLAUSE_SPLIT | _ORDER_SPLIT | C.ORDER_WORDS
     end = next((i for i in range(start, len(tokens)) if tokens[i] in boundary), len(tokens))
-    step = _parse_clause(tokens[start:end])
-    return step is not None and not step.part.pronoun and _has_seat(step)
+    condition = tokens[start:end]
+    step = _parse_clause(condition)
+    return (step is not None and not step.part.pronoun and
+            (_has_seat(step) or bool(_PLACEMENT_VERBS.intersection(condition))))
 
 
 def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
@@ -154,10 +156,13 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             ordered = True
             if tok == "after" and current:
                 swaps.append(len(clauses))
-            if tok == "until" and current and _has_until_placement(tokens, i + 1):
-                swaps.append(len(clauses))
-                if current[0] == "dont" and len(current) > 1:
-                    current = current[1:]
+            if tok == "until" and current:
+                start = i + (2 if nxt == "after" else 1)
+                if _has_until_placement(tokens, start):
+                    swaps.append(len(clauses))
+                    if current[0] == "dont" and len(current) > 1:
+                        current = current[1:]
+                    i = start - 1
             if tok == "before" and not current and not clauses:
                 swaps.append(0)                    # "Before A, B": B runs first
             close()
@@ -463,6 +468,7 @@ def _parse_clause(clause: list[str]) -> Step | None:
 
 
 _SEATING_VERBS = ("insert", "seat", "fit", "slot", "plug", "sink", "drive", "feed")
+_PLACEMENT_VERBS = frozenset({"place", "put", "set", "move", "drop", "position", *_SEATING_VERBS})
 _LEADING_PREPOSITIONS = frozenset({"in", "into", "onto", "on", "around", "over", "through", "to", "with", "for"})
 
 
