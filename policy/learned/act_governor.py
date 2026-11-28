@@ -4,8 +4,9 @@ A learned policy has no notion of the real arm's limits, so every chunk is repla
 with forward kinematics before it is returned:
 
 - speed: a step that would move the flange (tool0 origin) more than `flange_step_m` is scaled down as a whole
-  (0.45 m/s against the 0.6 m/s stop), and so is one the runner itself would scale (TCP or elbow over 1.5 m/s),
-  so the commanded-target tracking stays exact;
+  (0.45 m/s against the 0.6 m/s stop; slower still when it lowers the TCP near the table, where contact
+  happens), and so is one the runner itself would scale (TCP or elbow over 1.5 m/s), so the commanded-target
+  tracking stays exact;
 - acceleration: the flange's displacement may change only so much from one step to the next (the step before
   the chunk included), because the arm's servo overshoots when the commanded velocity jumps;
 - box and joint ranges: a step that would leave the safety box (minus a margin) or the J1/J3 ranges is replaced
@@ -34,6 +35,7 @@ from policy.safety import J1_RANGE, J3_RANGE, JointStep
 DT = 1.0 / CONTROL_HZ
 SPEED_BACKOFF = 0.98        # a scaled step lands just under the limit, not on it
 RUNNER_SPEED_FRACTION = 0.9  # stay clear of the runner's own 1.5 m/s scaling
+PATH_EPS_RAD = 1e-9         # a planned step shorter than this is a wait: it always counts as done
 
 _LOWER = np.full(6, -JOINT_LIMIT_RAD)
 _UPPER = np.full(6, JOINT_LIMIT_RAD)
@@ -75,13 +77,21 @@ def unwind(kin: Kinematics, target: Sequence[float], joint_pos: Sequence[float],
     return [total / count] * count
 
 
-def limit_speed(kin: Kinematics, start: np.ndarray, dq: np.ndarray, runtime: ActRuntime) -> np.ndarray:
-    """`dq` scaled so the flange moves at most `flange_step_m` and the runner's speed scaling never engages."""
+def limit_speed(kin: Kinematics, start: np.ndarray, dq: np.ndarray, previous: np.ndarray,
+                runtime: ActRuntime) -> np.ndarray:
+    """`dq` scaled so the flange moves at most `flange_step_m` (less when descending near the table) and the
+    runner's speed scaling never engages. A lower limit is ramped into at the acceleration limit, not jumped to."""
+    here = kin.flange_position(start)
+    tcp = kin.tcp(start).position[2]
+    descending = kin.tcp(start + dq).position[2] < tcp and tcp - TABLE_Z_M < runtime.contact_zone_height_m
+    limit = min(runtime.flange_step_m, runtime.contact_flange_step_m) if descending else runtime.flange_step_m
+    last_travel = float(np.linalg.norm(here - kin.flange_position(start - previous)))
+    limit = min(runtime.flange_step_m, max(limit, last_travel - runtime.flange_accel_step_m))
     for _ in range(3):  # the flange path is not linear in the scale; a few passes settle it
         end = start + dq
-        travel = float(np.linalg.norm(kin.flange_position(end) - kin.flange_position(start)))
+        travel = float(np.linalg.norm(kin.flange_position(end) - here))
         runner = max(kin.step_speeds(end, dq, DT)) / (MAX_TCP_SPEED_MPS * RUNNER_SPEED_FRACTION)
-        over = max(travel / runtime.flange_step_m, runner)
+        over = max(travel / limit, runner)
         if over <= 1.0:
             break
         dq = dq * (SPEED_BACKOFF / over)
@@ -100,25 +110,44 @@ def limit_acceleration(kin: Kinematics, start: np.ndarray, dq: np.ndarray, previ
     return previous + (dq - previous) * (runtime.flange_accel_step_m / change)
 
 
+def _point(path: np.ndarray, progress: float) -> np.ndarray:
+    """The planned target at a fractional step along `path` (path[0] is the start, path[k] the target after k steps)."""
+    progress = min(max(progress, 0.0), len(path) - 1.0)
+    low = int(progress)
+    high = min(low + 1, len(path) - 1)
+    return path[low] + (path[high] - path[low]) * (progress - low)
+
+
 def govern(kin: Kinematics, target: Sequence[float], deltas: Sequence[Sequence[float]],
            grippers: Sequence[float], runtime: ActRuntime,
            previous: Sequence[float] | None = None) -> list[JointStep]:
     """The chunk as (increments, gripper) steps that are safe to apply in order from `target`.
-    `previous`: the increments of the step applied just before the chunk (None: the arm was at rest)."""
+    `previous`: the increments of the step applied just before the chunk (None: the arm was at rest).
+
+    The chunk is a path with a gripper schedule. When a step has to be shortened, progress along the path slows
+    with it, so the gripper still closes where the plan closes it rather than when; a step that must be held
+    stops the progress."""
     q = np.asarray(target, dtype=float).copy()
     last = np.zeros(6) if previous is None else np.asarray(previous, dtype=float)
+    planned = [np.asarray(d, dtype=float) for d in deltas]
+    planned = [np.clip(d, -MAX_JOINT_STEP_RAD, MAX_JOINT_STEP_RAD) if d.shape == (6,) and np.isfinite(d).all()
+               else np.zeros(6) for d in planned]
+    path = np.vstack([q, q + np.cumsum(planned, axis=0)]) if planned else q[None]
+    progress = 0.0
     steps: list[JointStep] = []
-    for delta, gripper in zip(deltas, grippers):
-        dq = np.asarray(delta, dtype=float)
-        if dq.shape != (6,) or not np.isfinite(dq).all():
-            dq = np.zeros(6)
-        dq = np.clip(dq, -MAX_JOINT_STEP_RAD, MAX_JOINT_STEP_RAD)
+    for _ in planned:
+        gripper = grippers[min(int(progress), len(planned) - 1)]
+        wanted = _point(path, progress + 1.0) - q
+        dq = np.clip(wanted, -MAX_JOINT_STEP_RAD, MAX_JOINT_STEP_RAD)
         dq = limit_acceleration(kin, q, dq, last, runtime)
         dq = np.clip(q + dq, _LOWER, _UPPER) - q
-        dq = limit_speed(kin, q, dq, runtime)
+        dq = limit_speed(kin, q, dq, last, runtime)
         before, after = safety_margin(kin, q, runtime), safety_margin(kin, q + dq, runtime)
         if after < 0.0 and after <= before:
             dq = np.zeros(6)                      # hold: the step would leave (or go further out of) the limits
+        distance = float(np.linalg.norm(wanted))
+        left = float(np.linalg.norm(wanted - dq))
+        progress += 1.0 if distance < PATH_EPS_RAD else min(1.0, max(0.0, 1.0 - left / distance))
         q, last = q + dq, dq
         grip = float(gripper) if np.isfinite(gripper) else runtime.gripper_open
         steps.append((tuple(float(v) for v in dq), min(1.0, max(0.0, grip))))

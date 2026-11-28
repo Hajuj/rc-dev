@@ -265,8 +265,10 @@ def _replay(kin: Kinematics, start, steps, runtime: ActRuntime, previous=None) -
         nxt = q + np.array(values)
         move = kin.flange_position(nxt) - kin.flange_position(q)
         assert np.linalg.norm(move) <= runtime.flange_step_m + 1e-6
-        if any(v != 0.0 for v in values):       # a hold (limit reached) may stop the flange at once
-            assert np.linalg.norm(move - last) <= runtime.flange_accel_step_m * 1.1 + 1e-6
+        # A step may change the flange's motion faster than the acceleration limit only by slowing it down
+        # (a hold at a limit, or the lower speed limit near the table).
+        slowing = np.linalg.norm(move) < np.linalg.norm(last)
+        assert slowing or np.linalg.norm(move - last) <= runtime.flange_accel_step_m * 1.1 + 1e-6
         q, last = nxt, move
     return q
 
@@ -297,6 +299,22 @@ def test_governor_limits_flange_acceleration(kin: Kinematics) -> None:
     reverse = govern(kin, q, [[-v for v in forward]] * 4, [1.0] * 4, runtime, previous=moving)
     _replay(kin, q, reverse, runtime, previous=moving)
     assert reverse[0][0][0] > 0
+
+
+def test_governor_keeps_the_gripper_schedule_on_the_path(kin: Kinematics) -> None:
+    """A chunk that has to be slowed down closes the gripper where the plan closes it, not at the planned step."""
+    runtime = ActRuntime()
+    fast = np.array([0.03, -0.03, 0.03, 0.0, 0.0, 0.0])
+    planned_close = np.array(HOME_Q) + 3 * fast            # the plan: three steps, then close while moving on
+    steps = govern(kin, HOME_Q, [fast] * 16, [1.0] * 3 + [0.0] * 13, runtime)
+    q = np.array(HOME_Q)
+    first_closed = None
+    for i, (values, gripper) in enumerate(steps):
+        if gripper == 0.0 and first_closed is None:
+            first_closed = (i, q.copy())
+        q = q + np.array(values)
+    assert first_closed is not None and first_closed[0] > 3            # later than planned, because slower
+    assert np.linalg.norm(first_closed[1] - planned_close) < np.linalg.norm(fast)    # but at the planned place
 
 
 def test_governor_leaves_slow_steps_untouched(kin: Kinematics) -> None:
@@ -339,6 +357,23 @@ def test_governor_keeps_the_gripper_off_the_table(kin: Kinematics) -> None:
             q = q + np.array(values)
             lowest = min(lowest, kin.tcp(q).position[2] - TABLE_Z_M)
     assert runtime.min_tcp_height_m - EPS <= lowest < runtime.min_tcp_height_m + 0.02    # went down, then held
+
+
+def test_governor_descends_slowly_near_the_table(kin: Kinematics) -> None:
+    runtime = ActRuntime()
+    q = np.array(HOME_Q)
+    travel = []
+    for _ in range(60):                                     # 2 cm per step straight down, as fast as allowed
+        down = np.linalg.pinv(kin.tcp_jacobian(q)[:3]) @ np.array([0.0, 0.0, -0.02])
+        (values, _), = govern(kin, q, [down], [1.0], runtime, previous=travel[-1][2] if travel else None)
+        nxt = q + np.array(values)
+        travel.append((kin.tcp(q).position[2] - TABLE_Z_M,
+                       np.linalg.norm(kin.flange_position(nxt) - kin.flange_position(q)), values))
+        q = nxt
+    high = [step for height, step, _ in travel if height > runtime.contact_zone_height_m + 0.02]
+    low = [step for height, step, _ in travel if runtime.min_tcp_height_m + 0.02 < height < runtime.contact_zone_height_m]
+    assert max(high) > runtime.contact_flange_step_m * 1.5      # free space: faster
+    assert low and max(low[2:]) <= runtime.contact_flange_step_m + 1e-6
 
 
 def test_governor_random_chunks_stay_safe(kin: Kinematics) -> None:

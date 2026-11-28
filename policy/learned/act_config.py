@@ -62,6 +62,10 @@ class ActRuntime:
     # Lowest TCP (palm frame) height above the tabletop: the finger pads are about 0.095 m below it and the
     # expert never goes under 0.105 m, so anything lower is the gripper pressing on the table.
     min_tcp_height_m: float = 0.10
+    # Below this TCP height a downward step is slower still: contact with the table, the fixture or a part
+    # happens there, and within a chunk nothing can notice it, so the chunk must not be able to press far.
+    contact_zone_height_m: float = 0.28
+    contact_flange_step_m: float = 0.008
     # Anti-windup. A blocked arm (pressing on the fixture or the table) lets the commanded target run away from
     # the measured joints; when the contact slips the arm snaps after it, past 0.6 m/s. The expert's own contacts
     # leave up to 37 mm between the two TCPs, and free motion lags by about 1.4-1.8 commanded steps.
