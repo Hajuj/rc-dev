@@ -1,7 +1,9 @@
 """B23 on Modal: record expert demonstrations (GPU EGL rendering) and train ACT. Everything lives on volume `rc-act`.
 
     modal run -m tools.train.act.modal_app::record --name v1 --seeds 1000-1069 --containers 12
+    modal run -m tools.train.act.modal_app::record --name dart --seeds 1100-1169 --noise 0.01     # perturbed
     modal run --detach -m tools.train.act.modal_app::train --name v1 --demos v1 --steps 60000
+    modal run --detach -m tools.train.act.modal_app::train --name v2 --demos v1,dart --init v1/ckpt/step-10000/act
     modal volume get rc-act /out/v1/act runs/<HHMM>-act/weights/act      # model.safetensors + config.json
 
 The engine source comes from the local contestant pack (`pack/engine/rc_engine`, or `$RC_PACK_DIR`).
@@ -49,12 +51,12 @@ app = modal.App("rc-act")
 
 @app.function(image=record_image, gpu=RENDER_GPUS, cpu=8, memory=16384, timeout=2 * 3600, volumes={"/vol": VOLUME})
 def record_remote(name: str, tasks: list[str], profiles: list[str], seeds: str, part: int, parts: int,
-                  workers: int) -> list[dict]:
+                  workers: int, noise: float = 0.0) -> list[dict]:
     """Record shard `part` of `parts` (round-robin over the (task, profile, seed-block) jobs)."""
     from tools.train.act.record import RecordConfig, make_jobs, parse_seeds, run_jobs
 
     out = f"/vol/demos/{name}"
-    jobs = make_jobs(tasks, profiles, parse_seeds(seeds), out, RecordConfig())[part::parts]
+    jobs = make_jobs(tasks, profiles, parse_seeds(seeds), out, RecordConfig(noise_rad=noise))[part::parts]
     summaries = run_jobs(jobs, workers)
     Path(out, f"summary-{part:03d}.json").write_text(json.dumps(summaries))
     VOLUME.commit()
@@ -63,20 +65,23 @@ def record_remote(name: str, tasks: list[str], profiles: list[str], seeds: str, 
 
 @app.function(image=train_image, gpu=TRAIN_GPUS, cpu=16, memory=65536, timeout=8 * 3600, volumes={"/vol": VOLUME})
 def train_remote(name: str, demos: str, overrides: dict) -> dict:
+    """`demos`: comma-separated demonstration sets under /vol/demos; `overrides["init"]`: a path under /vol/out."""
     from tools.train.act.train import TrainConfig, train
 
     def checkpoint() -> None:
         VOLUME.commit()
 
-    result = train(Path("/vol/demos") / demos, Path("/vol/out") / name, TrainConfig(**overrides),
-                   on_checkpoint=checkpoint)
+    if overrides.get("init"):
+        overrides = {**overrides, "init": str(Path("/vol/out") / overrides["init"])}
+    result = train([Path("/vol/demos") / d for d in demos.split(",")], Path("/vol/out") / name,
+                   TrainConfig(**overrides), on_checkpoint=checkpoint)
     VOLUME.commit()
     return result
 
 
 @app.local_entrypoint()
 def record(name: str = "v1", seeds: str = "1000-1069", profiles: str = "public,eval", tasks: str = "",
-           containers: int = 12, workers: int = 7) -> None:
+           containers: int = 12, workers: int = 7, noise: float = 0.0) -> None:
     from collections import defaultdict
 
     task_list = tasks.split(",") if tasks else None
@@ -84,7 +89,8 @@ def record(name: str = "v1", seeds: str = "1000-1069", profiles: str = "public,e
         from tools.train.act.tasks import EXPERT_TASKS
 
         task_list = list(EXPERT_TASKS)
-    args = [(name, task_list, profiles.split(","), seeds, part, containers, workers) for part in range(containers)]
+    args = [(name, task_list, profiles.split(","), seeds, part, containers, workers, noise)
+            for part in range(containers)]
     table: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
     errors = []
     for summaries in record_remote.starmap(args, order_outputs=False):
@@ -105,9 +111,11 @@ def record(name: str = "v1", seeds: str = "1000-1069", profiles: str = "public,e
 
 @app.local_entrypoint()
 def train(name: str = "v1", demos: str = "v1", steps: int = 60000, batch: int = 64, lr: float = 1e-4,
-          limit: int = 0, chunk: int = 32, workers: int = 14) -> None:
+          limit: int = 0, chunk: int = 32, workers: int = 14, init: str = "", warmup: int = 1000,
+          checkpoint_every: int = 5000) -> None:
     overrides = {"steps": steps, "batch": batch, "lr": lr, "limit": limit or None, "chunk": chunk,
-                 "workers": workers, "device": "cuda"}
+                 "workers": workers, "device": "cuda", "init": init or None, "warmup_steps": warmup,
+                 "checkpoint_every": checkpoint_every}
     result = train_remote.remote(name, demos, overrides)
     print(json.dumps({k: v for k, v in result.items() if k != "history"}, indent=1))
     for row in result.get("history", [])[-12:]:

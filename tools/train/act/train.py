@@ -45,6 +45,7 @@ class TrainConfig:
     seed: int = 0
     resume: bool = True                 # continue from <out>/state.pt when it exists
     imagenet: bool = True               # start the backbone from torchvision's ImageNet weights (a download)
+    init: str | None = None             # warm start: a snapshot folder (act/) of the same network shape
 
 
 def save_snapshot(net: Any, folder: Path, training: dict) -> None:
@@ -93,7 +94,8 @@ def evaluate(net: Any, loader: Any, device: Any, batches: int, autocast: Any) ->
             "val_err_first8_rad": round(float(sums[2]), 5), "val_gripper_acc": round(float(sums[3]), 4)}
 
 
-def train(demos: Path, out: Path, cfg: TrainConfig, on_checkpoint: Callable[[], None] | None = None) -> dict:
+def train(demos: Path | list[Path], out: Path, cfg: TrainConfig,
+          on_checkpoint: Callable[[], None] | None = None) -> dict:
     import torch
     from torch.utils.data import DataLoader
 
@@ -108,10 +110,16 @@ def train(demos: Path, out: Path, cfg: TrainConfig, on_checkpoint: Callable[[], 
           f"{time.perf_counter() - started:.0f} s", flush=True)
     model_cfg = ActConfig(chunk=cfg.chunk, image_width=episodes[0].meta["width"],
                           image_height=episodes[0].meta["height"])
-    stats = statistics(train_eps, cfg.chunk)
-    net = ActNet(model_cfg, imagenet=cfg.imagenet)
-    for name, value in stats.items():
-        getattr(net, name).copy_(torch.from_numpy(value))
+    net = ActNet(model_cfg, imagenet=cfg.imagenet and not cfg.init)
+    if cfg.init:
+        from safetensors.torch import load_file
+
+        # A warm start keeps the snapshot's normalisation: its weights were trained against it.
+        net.load_state_dict(load_file(str(Path(cfg.init) / WEIGHTS_FILE)))
+        print(f"[act] warm start from {cfg.init}", flush=True)
+    else:
+        for name, value in statistics(train_eps, cfg.chunk).items():
+            getattr(net, name).copy_(torch.from_numpy(value))
     net.to(device).train()
 
     loader_args = dict(batch_size=cfg.batch, num_workers=cfg.workers, drop_last=True,
@@ -198,7 +206,7 @@ def train(demos: Path, out: Path, cfg: TrainConfig, on_checkpoint: Callable[[], 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--demos", type=Path, required=True)
+    ap.add_argument("--demos", type=Path, required=True, nargs="+")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--steps", type=int, default=2000)
     ap.add_argument("--batch", type=int, default=16)
@@ -209,11 +217,12 @@ def main() -> int:
     ap.add_argument("--checkpoint-every", type=int, default=500)
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--no-imagenet", action="store_true", help="random backbone (offline smoke runs)")
+    ap.add_argument("--init", default=None, help="warm start from this snapshot folder (…/act)")
     args = ap.parse_args()
     result = train(args.demos, args.out, TrainConfig(
         steps=args.steps, batch=args.batch, lr=args.lr, chunk=args.chunk, limit=args.limit or None,
         workers=args.workers, checkpoint_every=args.checkpoint_every, device=args.device,
-        imagenet=not args.no_imagenet))
+        imagenet=not args.no_imagenet, init=args.init))
     print(json.dumps({k: v for k, v in result.items() if k != "history"}, indent=1))
     return 0
 

@@ -9,6 +9,11 @@ applies; the three goal views are stored once.
     MUJOCO_GL=cgl PYTHONPATH=pack/engine:. python -m tools.train.act.record --out runs/<HHMM>-act/demos \
         --seeds 1000-1063 --profiles public,eval --workers 6
 
+With `--noise` the arm is pushed off the expert's path while it is recorded (a smooth random joint offset that
+fades out near the table, so grasps and releases stay clean). The expert keeps planning along its own path; the
+stored `intended` targets are that path, so the label at a perturbed state is "go back to the path and carry
+on": the recovery behaviour clean demonstrations never show.
+
 Seeds below 1000 are refused (0-9 are the evaluation seeds) and held-out tasks are never loaded.
 """
 from __future__ import annotations
@@ -25,6 +30,7 @@ from typing import Any
 
 import numpy as np
 
+from policy.common.config import MAX_JOINT_STEP_RAD, TABLE_Z_M
 from tools.eval.packs import build_task_packs
 from tools.train.act.tasks import EXPERT_TASKS, MIN_TRAIN_SEED
 
@@ -40,6 +46,12 @@ class RecordConfig:
     jpeg_quality: int = 90      # the engine server's default for policy frames
     frame_every: int = 2        # frames kept at steps 0, frame_every, 2*frame_every, ...
     max_steps: int = 700        # the expert's successes end well before this; longer runs are failures
+    # Perturbation (0 = clean demonstrations): stationary std of the joint offset, rad, at an episode level of 1.
+    noise_rad: float = 0.0
+    noise_tau_steps: float = 40.0       # correlation time of the offset
+    noise_full_height_m: float = 0.27   # TCP height above the table from which the offset is at full strength
+    noise_zero_height_m: float = 0.17   # ... and below which it is zero (grasp and release heights)
+    noise_min_level: float = 0.3        # per-episode level is uniform in [noise_min_level, 1]
 
 
 def _init_worker(packs_dir: str, params_path: str | None) -> None:
@@ -76,10 +88,30 @@ def episode_path(out_dir: Path, task: str, profile: str, seed: int) -> Path:
     return out_dir / f"{task}__{profile}__{seed}.npz"
 
 
+class Perturbation:
+    """A smooth random joint offset (Ornstein-Uhlenbeck), scaled down to zero as the TCP nears the table."""
+
+    def __init__(self, cfg: RecordConfig, seed: int, task: str) -> None:
+        self.cfg = cfg
+        self.rng = np.random.default_rng([seed, *task.encode()])
+        self.level = self.rng.uniform(cfg.noise_min_level, 1.0) if cfg.noise_rad > 0 else 0.0
+        self.z = np.zeros(6)
+
+    def offset(self, intended: np.ndarray) -> np.ndarray:
+        """The offset to add to the expert's intended target at this step."""
+        cfg = self.cfg
+        if self.level == 0.0:
+            return np.zeros(6)
+        sigma = self.level * cfg.noise_rad
+        self.z = self.z * (1 - 1 / cfg.noise_tau_steps) + sigma * np.sqrt(2 / cfg.noise_tau_steps) * self.rng.normal(size=6)
+        height = float(_controller.kin.tcp(intended).position[2]) - TABLE_Z_M
+        span = cfg.noise_full_height_m - cfg.noise_zero_height_m
+        return self.z * float(np.clip((height - cfg.noise_zero_height_m) / span, 0.0, 1.0))
+
+
 def record_episode(env: Any, task: str, profile: str, seed: int, cfg: RecordConfig) -> tuple[dict, dict | None]:
     """Run one repetition. Returns (summary, arrays); arrays is None unless it ended in success without a stop."""
-    from policy.episode import EpisodeState
-    from policy.safety import validate_action
+    from policy.safety import sanitize, validate_action
     from tools.expert.expert import scene_from_engine, task_spec_from_engine
 
     joint_delta = importlib.import_module("rc_engine.schema").JointDelta
@@ -87,29 +119,35 @@ def record_episode(env: Any, task: str, profile: str, seed: int, cfg: RecordConf
     obs = env.reset(seed=seed, options={"profile": profile} if profile != "public" else None)
     goal = {cam: encode_frame(frame, cfg) for cam, frame in env.spec.episode_goal.frames().items()}
     _controller.reset()
-    state = EpisodeState(_controller.kin)
     spec = task_spec_from_engine(env.task)
+    perturb = Perturbation(cfg, seed, task)
     frames: dict[str, list[bytes]] = {cam: [encode_frame(obs.images[cam], cfg)] for cam in CAMERAS}
     frame_steps = [0]
-    rows: dict[str, list] = {k: [] for k in ("joint_pos", "gripper", "target", "prev_gripper", "delta", "action_gripper")}
+    rows: dict[str, list] = {k: [] for k in ("joint_pos", "gripper", "target", "prev_gripper", "delta",
+                                             "intended", "action_gripper")}
+    # `intended` is the expert's own path: it plans from there, as if nothing had pushed the arm off it.
+    intended = np.array(env.target, dtype=np.float64)
     step, result, stop, tracker_error, command = 0, None, None, 0.0, 1.0
     while step < cfg.max_steps and not (result is not None and result.done):
-        state.begin_step("demo", step)
-        tracker_error = max(tracker_error, float(np.max(np.abs(state.target - env.target))))
-        actions = _controller.plan(scene_from_engine(env, step), spec, tuple(state.target), state.gripper,
+        actions = _controller.plan(scene_from_engine(env, step), spec, tuple(intended), command,
                                    observed_gripper=float(obs.gripper))
         action = actions[0] if len(actions) == 1 else {"type": "action_chunk", "actions": actions}
-        for values, gripper in validate_action(state.commit("demo", step, action)):
+        for values, gripper in validate_action(sanitize(action, command)):
             before = np.array(env.target, dtype=np.float64)
+            intended = intended + np.asarray(values)
+            applied = np.clip(intended + perturb.offset(intended) - before, -MAX_JOINT_STEP_RAD, MAX_JOINT_STEP_RAD)
             rows["joint_pos"].append(np.asarray(obs.joint_pos, dtype=np.float32))
             rows["gripper"].append(float(obs.gripper))
             rows["target"].append(before.astype(np.float32))
             rows["prev_gripper"].append(command)
+            rows["intended"].append(intended.astype(np.float32))
             env.render = (step + 1) % cfg.frame_every == 0
-            result = env.step(joint_delta(tuple(values), gripper))
+            result = env.step(joint_delta(tuple(float(v) for v in applied), gripper))
             obs, step, command = result.obs, step + 1, float(gripper)
             rows["delta"].append((np.asarray(env.target, dtype=np.float64) - before).astype(np.float32))
             rows["action_gripper"].append(command)
+            if perturb.level == 0.0:   # clean: the engine's target must be exactly the expert's path
+                tracker_error = max(tracker_error, float(np.max(np.abs(intended - env.target))))
             if obs.images:
                 frame_steps.append(step)
                 for cam in CAMERAS:
@@ -122,7 +160,8 @@ def record_episode(env: Any, task: str, profile: str, seed: int, cfg: RecordConf
                "points": float(result.score) if result else 0.0,
                "quality": float(result.quality or 0.0) if result else 0.0,
                "protective_stop": str(stop.get("limit")) if stop else None,
-               "tracker_error_rad": tracker_error, "instruction": str(env.task.instruction or "")}
+               "tracker_error_rad": tracker_error, "noise_level": round(float(perturb.level), 3),
+               "instruction": str(env.task.instruction or "")}
     if not success:
         return summary, None
     keep = [i for i, s in enumerate(frame_steps) if s < step]   # the frame after the last action has no action
@@ -206,10 +245,11 @@ def main() -> int:
     ap.add_argument("--seeds", default="1000-1007")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--params", default=None, help="ControllerParams JSON")
+    ap.add_argument("--noise", type=float, default=0.0, help="perturbation std in rad (0 = clean; 0.01 is strong)")
     args = ap.parse_args()
     started = time.perf_counter()
     jobs = make_jobs(args.tasks.split(","), args.profiles.split(","), parse_seeds(args.seeds), str(args.out),
-                     RecordConfig())
+                     RecordConfig(noise_rad=args.noise))
     summaries = run_jobs(jobs, args.workers, args.params)
     (args.out / "summary.json").write_text(json.dumps(summaries, indent=1))
     for name, cell in sorted(counts_by_task(summaries).items()):

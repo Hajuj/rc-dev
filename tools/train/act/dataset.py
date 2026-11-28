@@ -28,7 +28,8 @@ class EpisodeData:
     name: str
     meta: dict
     states: np.ndarray          # (T, STATE_DIM)
-    cumulative: np.ndarray      # (T + 1, 6): commanded target minus its value at step 0
+    target: np.ndarray          # (T, 6): commanded target before each step
+    intended: np.ndarray        # (T, 6): where the expert wanted the commanded target after each step
     gripper: np.ndarray         # (T,) gripper command applied at each step
     frame_steps: np.ndarray     # (F,)
     frames: dict[str, tuple[np.ndarray, np.ndarray]]   # view -> (jpeg bytes, offsets)
@@ -41,20 +42,24 @@ class EpisodeData:
 
 def load_episode(path: Path) -> EpisodeData:
     with np.load(path) as raw:
-        steps = len(raw["delta"])
-        states = np.asarray([state_vector(raw["joint_pos"][t], raw["gripper"][t], raw["target"][t],
-                                          raw["prev_gripper"][t]) for t in range(steps)], dtype=np.float32)
-        cumulative = np.concatenate([np.zeros((1, 6)), np.cumsum(raw["delta"].astype(np.float64), axis=0)])
-        return EpisodeData(
-            name=path.stem, meta=json.loads(bytes(raw["meta"])), states=states,
-            cumulative=cumulative.astype(np.float32), gripper=raw["action_gripper"].astype(np.float32),
-            frame_steps=raw["frame_steps"].astype(np.int64),
-            frames={view: (raw[f"img_{view}"].copy(), raw[f"off_{view}"].copy()) for view in VIEWS},
-            goals={view: raw[f"goal_{view}"].copy() for view in VIEWS})
+        data = {key: raw[key] for key in raw.files}     # one read per array: NpzFile re-reads on every access
+    target = data["target"].astype(np.float32)
+    # Clean recordings (no `intended`): the expert's path is the commanded target itself.
+    intended = data["intended"] if "intended" in data else target + data["delta"]
+    states = np.concatenate([data["joint_pos"], data["gripper"][:, None], target, data["prev_gripper"][:, None]],
+                            axis=1).astype(np.float32)
+    assert states.shape[1] == len(state_vector(target[0], 0.0, target[0], 0.0))
+    return EpisodeData(
+        name=path.stem, meta=json.loads(bytes(data["meta"])), states=states, target=target,
+        intended=intended.astype(np.float32), gripper=data["action_gripper"].astype(np.float32),
+        frame_steps=data["frame_steps"].astype(np.int64),
+        frames={view: (data[f"img_{view}"], data[f"off_{view}"]) for view in VIEWS},
+        goals={view: data[f"goal_{view}"] for view in VIEWS})
 
 
-def load_episodes(folder: Path, limit: int | None = None, threads: int = 32) -> list[EpisodeData]:
-    paths = sorted(p for p in Path(folder).glob("*.npz") if ".tmp" not in p.name)
+def load_episodes(folders: Path | list[Path], limit: int | None = None, threads: int = 32) -> list[EpisodeData]:
+    folders = [folders] if isinstance(folders, (str, Path)) else list(folders)
+    paths = [p for folder in folders for p in Path(folder).glob("*.npz") if ".tmp" not in p.name]
     # A stable shuffle, so a limit takes every task and profile rather than the first names.
     paths.sort(key=lambda p: hashlib.sha1(p.name.encode()).hexdigest())
     with ThreadPoolExecutor(threads) as pool:
@@ -70,10 +75,10 @@ def split_episodes(episodes: list[EpisodeData], val_fraction: float) -> tuple[li
 
 
 def chunk_targets(ep: EpisodeData, t: int, chunk: int) -> tuple[np.ndarray, np.ndarray]:
-    """Offsets (chunk, 6) of the commanded target after each of the next `chunk` steps, and their gripper commands."""
-    ahead = np.arange(chunk)
-    offsets = ep.cumulative[np.minimum(t + 1 + ahead, ep.steps)] - ep.cumulative[t]
-    return offsets, ep.gripper[np.minimum(t + ahead, ep.steps - 1)]
+    """Offsets (chunk, 6) from the commanded target at t to the expert's target after each of the next `chunk`
+    steps, and those steps' gripper commands."""
+    ahead = np.minimum(t + np.arange(chunk), ep.steps - 1)
+    return ep.intended[ahead] - ep.target[t], ep.gripper[ahead]
 
 
 def statistics(episodes: list[EpisodeData], chunk: int) -> dict[str, np.ndarray]:

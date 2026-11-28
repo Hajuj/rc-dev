@@ -27,6 +27,7 @@ JPEG_QUALITY = 90
 REACH_XY_M = 0.03           # TCP this close (horizontally) to the part counts as having reached it
 LIFT_M = 0.02               # part raised this much above where it started counts as grasped
 MAX_STEPS = 1200
+TRACE_EVERY = 10
 
 _catalog: Any = None
 _policy: Any = None
@@ -56,7 +57,7 @@ def rollout(job: tuple[str, int, str, int]) -> dict:
         goal = env.task.goals[0]
         slot = env._tray_slots().get(goal.part, (0, 1))  # noqa: SLF001 - diagnostics read the engine's truth
         start_pos = env.part_pose(goal.part)[0].copy()
-        trace = {"reach_xy": [], "lift": [], "goal_dist": [], "close_cmd": []}
+        trace = {"reach_xy": [], "lift": [], "goal_dist": [], "close_cmd": [], "tcp_height": []}
         step, result, stop, act_s = 0, None, None, 0.0
         episode_id = f"{task}-{profile}-{seed}"
         while step < max_steps and not (result is not None and result.done):
@@ -74,6 +75,7 @@ def rollout(job: tuple[str, int, str, int]) -> dict:
                 trace["lift"].append(float(part[2] - start_pos[2]))
                 trace["goal_dist"].append(float(env._goal_distance(goal, *slot)))  # noqa: SLF001
                 trace["close_cmd"].append(gripper < 0.5)
+                trace["tcp_height"].append(float(tcp[2] - part[2]))
                 stop = stop or (result.limits or {}).get("protective_stop")
                 if result.done or step >= max_steps:
                     break
@@ -96,6 +98,10 @@ def rollout(job: tuple[str, int, str, int]) -> dict:
             "part_moved_m": round(float(np.linalg.norm(env.part_pose(goal.part)[0] - start_pos)), 3),
             "tcp_force_peak_n": round(float(peaks.get("tcp_force_n", 0.0)), 0),
             "act_s": round(act_s, 1), "seconds": round(time.perf_counter() - started, 1),
+            # every TRACE_EVERY-th step: (step, TCP-part xy, TCP height above the part, close command, part lift)
+            "trace": [(i + 1, round(trace["reach_xy"][i], 3), round(trace["tcp_height"][i], 3),
+                       int(trace["close_cmd"][i]), round(trace["lift"][i], 3))
+                      for i in range(TRACE_EVERY - 1, len(trace["lift"]), TRACE_EVERY)],
         }
     finally:
         env.close()
@@ -124,6 +130,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--holdout", action="store_true", help="also load tools/eval/tasks_holdout")
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--trace", action="store_true", help="print each repetition's coarse trace")
     args = ap.parse_args()
     lo, _, hi = args.seeds.partition("-")
     jobs = [(task, seed, args.profile, args.max_steps)
@@ -138,6 +145,9 @@ def main() -> int:
               f"({row['reach_xy_at_first_close_m']} m off), max lift {row['max_lift_m']} m, goal dist "
               f"{row['goal_dist_start_m']} -> min {row['goal_dist_min_m']} -> end {row['goal_dist_end_m']} m, "
               f"force peak {row['tcp_force_peak_n']:.0f} N")
+        if args.trace:
+            print("   step:xy/height/close/lift  " + "  ".join(
+                f"{step}:{xy:.2f}/{height:.2f}/{close}/{lift:.2f}" for step, xy, height, close, lift in row["trace"]))
     stages: dict[str, int] = {}
     for row in rows:
         key = stage(row).split(" (")[0]
