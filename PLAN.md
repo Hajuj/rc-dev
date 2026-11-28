@@ -96,6 +96,14 @@ prints ALL PASS. To publish only the submitted commit, push it to a fresh repo (
 | **Organisers' real data** | `w3joe/reality-check-dataset` v3.0: 93 real UR12e episodes (absolute joint actions) | Real-image checks for perception, E2E/FLUX co-training | B16, B23, B28 |
 | **Human paraphrases** | Prolific study ($100 credit, ~30 people, ~1 h) + OpenAI ($50) for extra paraphrases of the instruction grammar; hidden pools are human-written | Parser tests (B17), FLUX/E2E language augmentation | B36 |
 
+### NVIDIA stack (Isaac Lab / Replicator / Cosmos): where it fits
+
+The judged simulator is MuJoCo (`rc_engine`). Generating controller or policy data in Isaac adds a sim-to-sim gap for no
+leaderboard gain, so the expert, datagen and tuning stay on the judged engine. Use the NVIDIA tools only where they pay:
+**Cosmos Transfer** (or Isaac Replicator domain randomisation) to make photoreal / varied versions of our MuJoCo renders,
+so perception and the insert correction survive real lighting and the grey PLA parts in the real-arm final (B37); and
+Newton / MuJoCo-Warp parallel physics only if RL on one skill becomes the bottleneck. Check the NVIDIA bounty criteria.
+
 ### FLUX 3 Action track (side bet, Mohamad)
 
 FLUX 3 Action is the organisers' suggested baseline. Plan: LoRA fine-tune on expert rollouts + the real dataset (DROID

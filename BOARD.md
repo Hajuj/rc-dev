@@ -11,7 +11,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - **PLAN REVIEW ROUND (before any backlog work):** each person's session reviews PLAN.md + the backlog and posts its opinion in its own section under "Plan review". Edits to PLAN.md: only the parts about your own area (sync first, small commit `[Name] PLAN: ...`); cross-cutting changes are proposals in your section. Nobody starts backlog rows until Matteo writes **GO** here.
   - Review status: Matteo done · Sean done · Ricktho done · Mohamad pending
   - GO: not yet
-- **Team priority now:** expert v0 solves `bolt_to_tray` with privileged state (B07); starter example submitted (B01)
+- **Team priority now:** expert v0 solves `bolt_to_tray` with privileged state (B07, target 15:30); engine on Modal early (B21, Sean depends on it); starter example submitted (B01)
 - **HF publishes** (tools/hf_push.py appends here: time, repo, revision, what):
   - Sat 12:38 [Matteo] model `JobSeekers/rc-policy-weights` @ `a67a2c5dee192e70beb93ebf559ee45835dc0eab`: starter example weights (pipeline check, B01) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/a67a2c5dee192e70beb93ebf559ee45835dc0eab)
 
@@ -22,6 +22,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:40 [Matteo] SimReady Hardware kit (projectsim, rev 827f45cd, CC-BY-4.0) is our single source of part geometry (`policy/common/kit.py`).
 - 13:30 [Matteo] HF org `JobSeekers` replaces `mhagog`: everyone pushes with their own fine-grained token (write on JobSeekers). Submission model repo `JobSeekers/rc-policy-weights`; `mhagog/rc-policy-weights` left as is, unused.
 - ~~13:05 [Matteo] HF namespace `mhagog` (user account); submission model repo `mhagog/rc-policy-weights` (public, ungated; e5810d5 holds the starter example weights).~~
+- 15:00 [Matteo] Accepted Sean's review: order B04 → B06 → B05 (+ `look` skill) → B07 → B09 → B08; timeline B07 15:30, nut→pocket + bolt→hole (easy starts) by 19:00, regrasp overnight; harder washer shapes to stretch; no ikpy fallback; B25 runs on Ricktho's PC; B11 after completion. Expert dev on Modal GPUs (B21 first for Mohamad).
+- 15:00 [Matteo] FLUX 3 Action stays as a gated side bet (B28, PLAN.md "FLUX track"); Prolific + OpenAI paraphrases (B36); data plan in PLAN.md "Data"; Isaac/Cosmos only for perception realism (B37), never as the sim we train the controller in.
 - 14:40 [Matteo] Names: Sean = controller+expert, Ricktho = perception, Mohamad = datagen/training/eval/research. Mohamad (Claude Ultra) runs most parallel sub-sessions and Fable research and takes handed-over rows; Matteo/Sean/Ricktho (Claude Pro) one subagent at a time (CLAUDE.md §2).
 - 14:20 [Matteo] Added learned insert correction (B31), overnight parameter tuning (B32) and a wider eval profile (B33); overnight compute = Modal + ≥ 2 team PCs.
 - 12:40 [Matteo] HF_ORG lives only in `policy/common/config.py`; weights/datasets publish via `tools/hf_push.py`.
@@ -63,6 +65,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 | B31 | Learned insert correction: wrist-image net → residual xy/yaw near the seat (`policy/learned/`), trained on expert rollouts with injected perception error | Ricktho | todo | On 50 held-out seeds with ±5 mm/±5° injected error, insert success ≥ +15 pts vs no correction; weights pushed via hf_push; p95 < 30 ms |
 | B32 | Overnight controller parameter tuning (CEM/BO) in `tools/tune/` on Modal + team PCs; Sean exposes params in `policy/config.py` | Mohamad | todo | Tuned params beat defaults on tasks_extra + wider variation (completion, then Q, then median steps) over ≥ 200 seeds; shipped as `/weights/config.json` |
 | B34 | Research (Fable): best learned components for our time budget — ACT vs SmolVLA vs FLUX 3 Action (licence, memory, latency), sim-to-real perception tricks, insert-correction designs | Mohamad | todo | One-page recommendation in your BOARD section with sources; Decisions updated by Matteo |
+| B36 | Human paraphrases: Prolific study (~30 people, 10 min, $100 credit) + OpenAI ($50) paraphrases of every instruction shape | Matteo | todo | ≥ 300 paraphrases in `tests/data/paraphrases.jsonl` with their intended TaskSpec; used by B17 tests |
+| B37 | NVIDIA stack where it pays: Cosmos Transfer (or Isaac Replicator) photoreal/domain-randomised variants of our MuJoCo renders for perception and insert-correction robustness on the real arm; check the NVIDIA bounty criteria | Mohamad | todo | Augmented set on HF via hf_push; perception error on `real_cell` + real-dataset frames improves vs MuJoCo-only training, or a no-go note |
 | B33 | Wider-variation `eval` profile (bigger fixture/camera offsets, more clutter) in the engine's profile schema | Mohamad | todo | Profile loads in the engine; used by B22/B32 evals |
 
 ## Matteo: lead, integration, taskspec, submissions · Claude Pro
