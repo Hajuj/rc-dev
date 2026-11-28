@@ -7,7 +7,8 @@ runs in seconds (about 700 steps/s per core), so it also serves as the objective
     PYTHONPATH=pack/engine python -m tools.eval.expert_suite --seeds 0-4 --profile public
     PYTHONPATH=pack/engine python -m tools.eval.expert_suite --seeds 0-4 --profile eval --out runs/<HHMM>-suite
 
-Tasks: the public ones plus `tools/tasks_extra` (all of them unless --tasks). `--profile eval` uses our wider
+Tasks: `--suite proxy` = the public ones plus `tools/tasks_extra`; `--suite holdout` = `tools/eval/tasks_holdout`
+(shapes tasks_extra lacks; score on it, never tune on it); `--suite all` = both. `--profile eval` uses our wider
 profile (tools/eval/profiles/eval.json). It never scores a real policy: `tools/eval/run_eval.py` does that.
 """
 from __future__ import annotations
@@ -27,6 +28,7 @@ from typing import Any
 from tools.eval.packs import build_task_packs
 
 MAX_STEPS = 1200
+PUBLIC_TASKS = ("bolt_to_tray", "bolt_and_nut_to_fixture")
 _SEAT_KINDS = (("bore_", "hole"), ("hex_", "pocket"), ("tray", "tray"))
 
 _catalog: Any = None       # per-process engine catalog (public tasks + the pack directory)
@@ -112,7 +114,8 @@ def _drive(episode: Episode) -> None:
     state = EpisodeState(_controller.kin)
     spec = task_spec_from_engine(env.task)
     step, result = 0, None
-    while step < MAX_STEPS and not (result is not None and result.done):
+    max_steps = min(MAX_STEPS, int(getattr(env, "max_steps", 0) or MAX_STEPS))
+    while step < max_steps and not (result is not None and result.done):
         state.begin_step("suite", step)
         actions = _controller.plan(scene_from_engine(env, step), spec, tuple(state.target), state.gripper,
                                    observed_gripper=float(obs.gripper))
@@ -122,7 +125,7 @@ def _drive(episode: Episode) -> None:
             obs, step = result.obs, step + 1
             scaled = ((result.limits or {}).get("speed_scaled") or {})
             episode.speed_scaled_steps += int(bool(scaled.get("tcp_speed") or scaled.get("elbow_speed")))
-            if result.done or step >= MAX_STEPS:
+            if result.done or step >= max_steps:
                 break
     episode.steps = step
     episode.notes = list(_controller.state.notes)[:4]
@@ -167,9 +170,9 @@ def report(rows: list[Episode], header: str) -> str:
         by_task[r.task].append(r)
         for shape in sorted(set(r.shapes)) or ["?"]:
             by_shape[shape].append(r)
-    public = {"bolt_to_tray", "bolt_and_nut_to_fixture"}
-    split = {"public tasks": [r for r in rows if r.task in public],
-             "proxy tasks (tasks_extra)": [r for r in rows if r.task not in public], "ALL": rows}
+    split = {"public tasks": [r for r in rows if r.task in PUBLIC_TASKS],
+             "proxy tasks (tasks_extra)": [r for r in rows if r.task.startswith("ex_")],
+             "held-out tasks (tasks_holdout)": [r for r in rows if r.task.startswith("ho_")], "ALL": rows}
     return "\n\n".join([header, table({k: v for k, v in split.items() if v}, "split"),
                         "A task counts under every shape it contains (multi-goal tasks appear in several rows).",
                         table(dict(sorted(by_shape.items())), "shape"), table(dict(sorted(by_task.items())), "task")])
@@ -184,13 +187,12 @@ def parse_seeds(text: str) -> list[int]:
 
 
 def run_suite(tasks: list[str] | None, seeds: list[int], profile: str, room: str | None, params: str | None,
-              workers: int) -> list[Episode]:
+              workers: int, suite: str = "proxy") -> list[Episode]:
     with tempfile.TemporaryDirectory(prefix="rc-packs-") as packs_dir:
-        build_task_packs(packs_dir)
+        build_task_packs(packs_dir, with_tasks=suite != "holdout", with_holdout=suite != "proxy")
         if tasks is None:
-            _init_worker(packs_dir, params)
-            tasks = sorted(t for t in _catalog.factories
-                           if t in ("bolt_to_tray", "bolt_and_nut_to_fixture") or (Path(packs_dir) / f"{t}.json").exists())
+            public = PUBLIC_TASKS if suite != "holdout" else ()
+            tasks = sorted([*public, *(p.stem for p in Path(packs_dir).glob("*.json"))])
         jobs = [(t, s, profile, room) for t in tasks for s in seeds]
         with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker, initargs=(packs_dir, params)) as pool:
             return list(pool.map(_run, jobs, chunksize=1))
@@ -198,7 +200,9 @@ def run_suite(tasks: list[str] | None, seeds: list[int], profile: str, room: str
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--tasks", default=None, help="comma-separated task ids (default: public + all tasks_extra)")
+    ap.add_argument("--tasks", default=None, help="comma-separated task ids (default: every task of --suite)")
+    ap.add_argument("--suite", choices=("proxy", "holdout", "all"), default="proxy",
+                    help="proxy = public + tasks_extra; holdout = tools/eval/tasks_holdout; all = both")
     ap.add_argument("--seeds", default="0-4")
     ap.add_argument("--profile", choices=("public", "eval"), default="public")
     ap.add_argument("--room", default=None, help="e.g. real_cell (not with --profile eval)")
@@ -209,8 +213,8 @@ def main() -> int:
     args = ap.parse_args()
     started = time.perf_counter()
     rows = run_suite(args.tasks.split(",") if args.tasks else None, parse_seeds(args.seeds), args.profile, args.room,
-                     args.params, args.workers)
-    header = (f"{args.label} · profile {args.profile}{' · room ' + args.room if args.room else ''} · "
+                     args.params, args.workers, args.suite)
+    header = (f"{args.label} · suite {args.suite} · profile {args.profile}{' · room ' + args.room if args.room else ''} · "
               f"seeds {args.seeds} · {len(rows)} episodes · {time.perf_counter() - started:.0f} s")
     text = report(rows, header)
     print(text)
