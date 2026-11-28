@@ -138,7 +138,10 @@ def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, setting
     return {"rows": [row for rows, _ in results for row in rows], "errors": [e for _, errs in results for e in errs],
             "policy_logs": {", ".join(f"{t}/{s}" for t, s in work[i]): server.log_tail()
                             for i, server in enumerate(servers)},
-            "weights_sha": sha, "renderer": gl_renderer(gl), "seconds": round(time.perf_counter() - started, 1)}
+            "weights_sha": sha, "renderer": gl_renderer(gl), "mujoco_gl": gl,
+            "seconds": round(time.perf_counter() - started, 1),
+            "steps_per_s": round(sum(int(r.get("steps") or 0) for rows, _ in results for r in rows)
+                                 / max(1e-6, time.perf_counter() - started), 1)}
 
 
 def _gpu_name(renderer: str | None) -> str:
@@ -178,6 +181,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     policy_logs: dict[str, str] = {}
     shas: set[str] = set()
     gpus: set[str] = set()
+    renderers: set[str] = set()
     started = time.perf_counter()
     for out in eval_shard.map(shards, kwargs={"weights_repo": repo, "revision": revision, "settings": settings},
                               order_outputs=False, return_exceptions=True):
@@ -189,8 +193,10 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         policy_logs.update(out["policy_logs"])
         shas.add(out["weights_sha"])
         gpus.add(_gpu_name(out["renderer"]))
+        renderers.add(f"{out['renderer']} (MUJOCO_GL={out.get('mujoco_gl')})")
         print(f"[modal_eval] shard done: {len(out['rows'])} episodes in {out['seconds']} s "
-              f"({out['renderer']}); {len(rows)} so far", flush=True)
+              f"({out['renderer']}, MUJOCO_GL={out.get('mujoco_gl')}, {out.get('steps_per_s')} steps/s); "
+              f"{len(rows)} so far", flush=True)
     if len(shas) > 1:
         errors.append(f"containers pulled different weight revisions: {sorted(shas)} (pass --revision)")
     if not rows:
@@ -204,7 +210,11 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     save_run(rows, config, meta, label, record=record, note=note_text,
              source=f"eval (modal {'+'.join(sorted(gpus))})",
              extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
-                    "weights_sha": sorted(shas), "policy_logs": policy_logs})
+                    "weights_sha": sorted(shas), "policy_logs": policy_logs, "renderers": sorted(renderers)})
+    software = [r for r in renderers if any(s in r.lower() for s in ("llvmpipe", "softpipe", "osmesa", "none"))]
+    if software:
+        print(f"\nWARNING: software GL renderer in some containers: {software} (EGL fell back; numbers are slow)",
+              flush=True)
     noisy = [lane for lane, text in policy_logs.items() if "Traceback" in text or "error" in text.lower()]
     if noisy:
         print(f"\npolicy logged errors in {len(noisy)} lane(s) (episodes.json 'policy_logs'): {noisy[:3]}", flush=True)
