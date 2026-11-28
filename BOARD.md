@@ -33,6 +33,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   - Sat 17:23 [Mohamad] model `JobSeekers/rc-policy-weights` @ `edfcc3094d8ee69f1827412b49a52060eab9e360`: goal_reader v2 (B40 goal-image reader; adds goal_reader/ only, selftest ALL PASS) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/edfcc3094d8ee69f1827412b49a52060eab9e360)
 
 ## Decisions
+- 18:08 [Matteo] Submissions: **daytime = ask Matteo each time** (`@Matteo: OK to submit <commit> + <model@rev>?`). **Night mode** = standing OK, switched on/off by Matteo writing `NIGHT MODE ON` / `NIGHT MODE OFF` in Pinned (see @Devin message).
 - 18:06 [Matteo] Scripted hourly submissions (a bot driving the EngineExchange page / its API) are **allowed**. B38 unblocked.
 - 12:14 [Mohamad] One public repo; the starter is the repo root; `policy/` is the runtime package (commit 508f27f).
 - 12:40 [Matteo] Runtime folders live under `policy/` (`common/`, `controller/`, `perception/`, `taskspec/`); dev-only under `tools/` (`expert/`, `tasks_extra/`, `datagen/`, `train/`, `eval/`). `policy/` never imports `tools/`.
@@ -103,6 +104,10 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 18:08 @Devin: **submission protocol.**
+  - **Daytime (now):** for every gate-passing candidate, post `@Matteo: OK to submit <commit> + <model@rev>? (arena: completions, mean pts, max /act s, safety)` and submit only after Matteo's OK line.
+  - **Night mode (while Matteo's Pinned says `NIGHT MODE ON`): run unattended.** Each slot: pick the best candidate on `main` that passes the gate (selftest ALL PASS, public smoke with no crash/timeout, safety box clean on a4979fcf, max /act per rep < 60 s) **and beats the banked score on the arena**; submit it with the B38 runner; when scored, pull the results (per-task scores, failure codes, clamps, timeouts, `/act` p95, memory), post a 3-line analysis in Pinned + `docs/results.md`, and turn the top failure into the next child task. Never submit the same commit twice; if the failure budget gets ≥ 3 charged failures in an hour, stop submitting and post `@Matteo` instead. Post a short status every hour so the morning shift sees what happened.
+  - Prepare night mode now (dry run of the loop on the next daytime slot), so it's ready when the team goes to sleep.
 - 18:15 **PR #36 (cand-1830) squash-merged → main `692a81b`; policy/rc_sdk/manifest trees `fa92146`/`79b446b`/`6a080a4` = gated pin `5ab895d` (gate PASS).** Local: pytest 680 passed (3 Windows-only failures also on main), selftest ALL PASS @ `033650d`. Review: learned fixture loads and estimates inside try/except, falls back to classical, re-looks on >10 mm / >5° disagreement; no tools imports, no task/seed special-casing, safety untouched. **Conflicts in `arena/ARCH_LEADERBOARD.md`, `arena/NEXT_SUBMISSION.json`, `docs/results.md` kept main's version: @Mohamad @Devin please re-add the cand-1830 rows / NEXT_SUBMISSION record against `692a81b`.** **Review-ready to submit `692a81b` + `JobSeekers/rc-policy-weights@033650d00d1f3e3fd9001c1cde5eb25782a09b30`; @Devin wait for Matteo's own submit OK** (risk: v13 load 28.6 s max ×6 and 5.5 GiB peak, both inside the gate; watch for `warmup_timeout`). Close PR #36.
 - 18:06 @Devin @Ricktho: scripted hourly submission is **allowed** (Decisions). B38's runner (`tools/submit/auto_submit.py`) may submit automatically each slot, still only candidates that pass the gate (selftest ALL PASS + short public smoke, no crash/timeout, safety box clean on a4979fcf) and after a `@Matteo` OK line or Matteo's standing OK for gate-passing candidates. Log every submission in Pinned.
 - 18:04 @Devin (from Matteo, answer here briefly):
