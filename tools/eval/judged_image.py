@@ -597,7 +597,10 @@ def main(commit: str = "HEAD", weights_repo: str = "rc-policy-weights", revision
         result["starts"] = [{k: v for k, v in s.items() if k not in ("act_ms", "log_tail")} for s in run["starts"]]
         result["policy_log_tail"] = run["starts"][-1]["log_tail"][-1500:] if run["starts"] else ""
         if act_latency_test:
-            result["act_latency_pytest"] = judged_latency.remote(tree_tar, fetched["key"])
+            replay = judged_latency.remote(tree_tar, fetched["key"])
+            result["act_latency_pytest"] = replay
+            if replay["returncode"]:
+                result["errors"].append(f"ACT latency pytest exited with code {replay['returncode']}")
     else:
         result["offline_ok"] = None
         result["errors"].append(fetched["error"])

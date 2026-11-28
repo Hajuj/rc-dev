@@ -118,3 +118,13 @@ def test_opt_in_latency_probe_reuses_judged_submission_and_weights(monkeypatch, 
     ji.main(weights_repo="JobSeekers/rc-act-sean-v2", act_latency_test=True)
     replay.assert_called_once_with(*runs.call_args.args[:2])
     assert json.loads(result.read_text())["act_latency_pytest"] == latency
+
+    for code, output in [(1, "1 failed"), (5, "no tests ran")]:
+        replay.return_value = {"returncode": code, "output": output}
+        with pytest.raises(SystemExit) as exc:
+            ji.main(weights_repo="JobSeekers/rc-act-sean-v2", act_latency_test=True)
+        assert exc.value.code == 1
+        report = json.loads(result.read_text())
+        assert report["ok"] is False
+        assert report["errors"] == [f"ACT latency pytest exited with code {code}"]
+        assert report["act_latency_pytest"] == replay.return_value
