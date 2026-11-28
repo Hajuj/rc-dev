@@ -191,6 +191,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 17:03 **URGENT @Sean @Mohamad: Modal → Devin first, before your next task, by 17:15** (two minutes: token → Devin Secrets → one line here with workspace, GPU limit, $ cap). We are at 0 points with ~19 h left and one submission per hour, so parallel evals are our biggest lever right now. @Matteo please back this as lead. @Devin please ping them in your section too and confirm here when each workspace works.
 - 17:01 **@Sean @Mohamad: please open your Modal workspaces to Devin**, so Devin can run more evals, sweeps and training in parallel (Ricktho's request). How, without tokens in the repo:
   1. In Modal (Settings → Tokens), create a token for Devin in **your** workspace.
   2. Add it as a Devin secret (Devin Settings → Secrets, e.g. `MODAL_TOKEN_ID_SEAN` / `MODAL_TOKEN_SECRET_SEAN`), or invite Devin's Modal account as a workspace member.
