@@ -184,6 +184,98 @@ def test_hex_pickup_checks_transit_before_queuing_motion(kin, monkeypatch, on_ed
     monkeypatch.setattr(kin, "solve_ik", original_solve)
 
 
+@pytest.mark.parametrize("on_edge", [False, True])
+@pytest.mark.parametrize("safe_overhead", [False, True])
+def test_hex_pickup_falls_back_to_checked_overhead_approach(kin, monkeypatch, on_edge, safe_overhead) -> None:
+    from types import SimpleNamespace
+
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate
+    from policy.controller.state_machine import Controller, Phase
+
+    start = np.asarray(HOME_Q)
+    goal = start + [0.0, 0.01, 0.0, 0.0, 0.0, 0.0]
+    raised = start + [0.0, -0.01, 0.0, 0.0, 0.0, 0.0]
+    orientation = (2 ** -0.5, 2 ** -0.5, 0.0, 0.0) if on_edge else (1.0, 0.0, 0.0, 0.0)
+    part = PartEstimate("nut", "nut_m30", (0.6, -0.3, -0.16), orientation)
+    scene = SceneEstimate(FixtureEstimate((0.56, 0.01, -0.187), 0.0), (part,))
+    placement = Placement(part.track_id, "hex_m30")
+    controller = Controller(kin)
+    controller._plan_start = start
+    monkeypatch.setattr(kin, "solve_ik", lambda *_, **__: SimpleNamespace(ok=True, q=goal))
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [goal])
+    monkeypatch.setattr(controller, "_overhead_approach", lambda *_: [raised, goal])
+    checked, governed = [], []
+
+    def check(_scene, path, opening):
+        checked.append(path)
+        assert opening == (0.0 if on_edge else 1.0)
+        np.testing.assert_array_equal(path[0], start)
+        np.testing.assert_array_equal(path[-1], goal)
+        if not np.array_equal(path[1], raised) or not safe_overhead:
+            raise PlanningError("unsafe transit")
+        assert len(path) == (6 if on_edge else 3)
+
+    def govern(_kin, _start, path, _limit):
+        governed.extend(path)
+        return path
+
+    monkeypatch.setattr(controller, "_check_bolt_path", check)
+    monkeypatch.setattr("policy.controller.state_machine.limit_flange_speed", govern)
+    pickup = controller._topple if on_edge else controller._pregrasp
+    if safe_overhead:
+        pickup(scene, part, placement, start)
+        assert any(np.array_equal(q, raised) for q in governed)
+        assert controller.state.phase is (Phase.PREGRASP if on_edge else Phase.DESCEND)
+    else:
+        with pytest.raises(PlanningError, match="no reachable"):
+            pickup(scene, part, placement, start)
+        assert not governed
+        assert not controller._queue
+    n_headings = 4 if on_edge else 6
+    assert all(np.array_equal(path[1], goal) for path in checked[:n_headings])
+    assert len(checked) == n_headings + (1 if safe_overhead else n_headings)
+
+
+def test_approach_without_feasible_goals_does_not_plan_overhead(kin, monkeypatch) -> None:
+    from policy.common.types import FixtureEstimate, SceneEstimate
+    from policy.controller.state_machine import Controller
+
+    controller = Controller(kin)
+    scene = SceneEstimate(FixtureEstimate((0.56, 0.01, -0.187), 0.0), ())
+
+    def unexpected(*_):
+        pytest.fail("overhead approach needs a feasible goal")
+
+    monkeypatch.setattr(controller, "_overhead_approach", unexpected)
+    assert controller._choose_approach(scene, np.asarray(HOME_Q), 1.0, iter(())) is None
+
+
+def test_tray_bolt_can_use_overhead_approach(kin, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate
+    from policy.controller.state_machine import Controller, Phase
+
+    start = np.asarray(HOME_Q)
+    goal = start + [0.0, 0.01, 0.0, 0.0, 0.0, 0.0]
+    raised = start + [0.0, -0.01, 0.0, 0.0, 0.0, 0.0]
+    part = PartEstimate("bolt", "bolt_m16x50", (0.6, -0.3, -0.16), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.56, 0.01, -0.187), 0.0), (part,))
+    controller = Controller(kin)
+    controller._plan_start = start
+    monkeypatch.setattr(kin, "solve_ik", lambda *_, **__: SimpleNamespace(ok=True, q=goal))
+    monkeypatch.setattr(controller, "_overhead_approach", lambda *_: [raised, goal])
+
+    def check(_scene, path, _opening):
+        if not np.array_equal(path[1], raised):
+            raise PlanningError("unsafe transit")
+
+    monkeypatch.setattr(controller, "_check_bolt_path", check)
+    controller._pregrasp(scene, part, Placement(part.track_id, "tray"), start)
+    assert controller.state.phase is Phase.DESCEND
+    assert any(np.array_equal(q, raised) for q, _ in controller._queue)
+
+
 @pytest.mark.parametrize("drop_m", [0.105, 0.18])
 def test_tray_release_clears_fixture_with_gripper_and_part(drop_m: float) -> None:
     from policy.common.config import TABLE_Z_M

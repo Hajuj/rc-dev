@@ -14,6 +14,7 @@ ACT_BUDGET_S = 60.0  # EngineExchange dashboard, “Run rules · v7”, per repe
 ACT_BUDGET_RESERVE_S = 15.0
 ACT_CALL_LIMIT_S = 1.5
 ACT_STEP0_LIMIT_S = 1.0
+APPROACH_TRANSIT_LIFT_M = 0.06
 
 
 @dataclass(frozen=True)
