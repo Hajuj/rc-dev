@@ -209,9 +209,36 @@ class Controller:
         except PlanningError as exc:
             st.notes.append(f"{st.phase.value}: {exc}")
             if st.bolt_hole:
-                st.phase = Phase.DONE
+                if not self._skip_failed_bolt(scene, spec, target, gripper):
+                    st.phase = Phase.DONE
             else:
                 self._retry(target)
+
+    def _skip_failed_bolt(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> bool:
+        st, p = self.state, self.params
+        next_index = st.placement_index + 1
+        if st.phase != Phase.PREGRASP or spec.ordered or next_index >= len(spec.placements):
+            return False
+        failed, next_placement = spec.placements[st.placement_index:next_index + 1]
+        if (failed.part_track_id in (next_placement.part_track_id, next_placement.on)
+                or (failed.on and failed.on == next_placement.part_track_id)
+                or (failed.seat and failed.seat == next_placement.seat)):
+            return False
+        tcp = self.kin.tcp(target)
+        transit_z = TABLE_Z_M + FIXTURE_TOP_Z * MM + p.pad_center_below_tcp_m + p.approach_height_m
+        path = []
+        try:
+            if tcp.position[2] < transit_z:
+                path = cartesian_line(self.kin, target, Pose(np.array([*tcp.position[:2], transit_z]), tcp.rotation),
+                                      p.cart_speed_mps, self._joint_step())
+            self._check_bolt_path(scene, [target, *path], gripper, CLEARANCE_MARGIN_M)
+        except PlanningError as exc:
+            st.notes.append(f"bolt retraction: {exc}")
+            return False
+        if path:
+            self._push(path, gripper)
+        self.state = ControllerState(placement_index=next_index, notes=st.notes)
+        return True
 
     @staticmethod
     def _supported(placement: Placement, part: PartEstimate) -> bool:
