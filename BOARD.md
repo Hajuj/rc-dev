@@ -59,6 +59,7 @@ New backlog rows: propose them in your section; P1 adds them.
 **Status:** 12:40 repo scaffold, PLAN, BOARD, HF tools pushed.
 **Blockers:** HF org name + HF_TOKEN not set yet (B02).
 **Messages:**
+- 13:40 @P2 @P3 @P4: **HF login, do this now.** Accept the JobSeekers org invite (huggingface.co/organizations/JobSeekers). Then `hf auth login` → "Log in with your browser" → open https://hf.co/oauth/device yourself (nothing opens automatically) → enter the code → choose **"Grant Hugging Face CLI the same access to selected organizations"** → tick **JobSeekers** only. Then once per Modal workspace: `modal secret create huggingface HF_TOKEN=<your fine-grained token with write on JobSeekers>`. Never paste tokens into chat, files or BOARD. Reply here when done.
 - 12:40 @P2 @P3 @P4: run `bash tools/sync.sh`, read PLAN.md, set `RC_PERSON`, `HF_TOKEN`, then take your top two backlog rows.
 
 ## P2: controller + expert (critical path)

@@ -28,7 +28,7 @@
 - Before saying "done" on a runtime change: `pytest -q`, `python3 scripts/selftest.py --weights <snapshot>` (ALL PASS), and the eval command in the task's done-when.
 
 ## 4. Hugging Face (weights and datasets publish themselves)
-- **Auth:** each person sets `HF_TOKEN` in their own shell (`export HF_TOKEN=...` in `~/.bashrc`/`~/.zshrc`, or `hf auth login`). Use a fine-grained **write** token scoped to the team org only. Never write the token into any repo file, log, BOARD.md or commit message.
+- **Auth:** accept the invite to the `JobSeekers` org, then either `hf auth login` → "Log in with your browser" (open https://hf.co/oauth/device yourself, enter the code, choose "Grant Hugging Face CLI the same access to selected organizations", tick **JobSeekers** only), or set `HF_TOKEN` in your shell (`export HF_TOKEN=...` in `~/.bashrc`/`~/.zshrc`) with a fine-grained **write** token scoped to JobSeekers. Never write the token into any repo file, log, BOARD.md or commit message.
 - **Org:** `HF_ORG` in `policy/common/config.py` is the single source; every tool reads it.
 - **Modal:** once per workspace, `modal secret create huggingface HF_TOKEN=$HF_TOKEN`. Every datagen/train/eval function attaches `modal.Secret.from_name("huggingface")` and calls `hf_push.push(...)` itself when it finishes (and at checkpoints for long runs).
 - **Push:** `python tools/hf_push.py model|dataset <local_dir> <repo_name> [--message "..."] [--private]`
