@@ -285,6 +285,8 @@ def _strip_position(clause: list[str]) -> tuple[list[str], str, bool]:
         if j + 1 < len(clause) and clause[j] in C.KIND_WORDS and clause[j + 1] in ("to", "from"):
             head = [clause[j]]
             j += 1
+        if far and j < len(clause) and clause[j] == "to":
+            continue
         while j < len(clause) and clause[j] in ("to", "from", "the", "of", "a"):
             j += 1
         if j < len(clause) and clause[j] in C.REFERENCE_WORDS:
