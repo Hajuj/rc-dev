@@ -6,8 +6,19 @@ Distances in metres in the robot base frame, heights above the tabletop unless n
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
+
+SAFETY_BOX_BODIES = ("shoulder_link", "upper_arm_link", "forearm_link", "wrist_1_link",
+                     "wrist_2_link", "wrist_3_link", "tool0")
+SAFETY_BOX_PLANES = ((0, -0.50, 1), (0, 0.95, -1), (1, -0.60, 1), (1, 0.45, -1), (2, -0.20, 1))
+SAFETY_BOX_MARGIN_M = 0.02
+SAFETY_J1_RADIUS_RAD = math.radians(87)
+SAFETY_J3_RANGE_RAD = (math.radians(-157), math.radians(-33))
+SAFETY_FLANGE_SPEED_MPS = 0.50
+SAFETY_SPEED_SCALE_MARGIN = 0.98
+SAFETY_SUBSTEPS = 10
 
 
 @dataclass(frozen=True)

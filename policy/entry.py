@@ -22,7 +22,7 @@ from policy.common.types import PartEstimate, SceneEstimate, TaskSpec
 from policy.config import DEFAULT_PARAMS, load_params
 from policy.entry_config import (
     CONFIG_FILE, FIXTURE_LOOK_HEIGHT_M, FIXTURE_LOOK_OFFSETS_M, FIXTURE_RETRY_STEPS,
-    LOOK_ASSOCIATION_M, LOOK_JOINT_STEP_RAD, LOOK_SETTLE_STEPS, PART_LOOK_HEIGHT_M,
+    LOOK_ASSOCIATION_M, LOOK_JOINT_STEP_RAD, LOOK_SETTLE_STEPS, MAX_PART_LOOKS, PART_LOOK_HEIGHT_M,
     EntryConfig, load_entry_config, weights_dir,
 )
 from policy.safety import hold
@@ -55,6 +55,7 @@ class EpisodeContext:
     inspected: set[str] = field(default_factory=set)
     look_actions: collections.deque[Action] = field(default_factory=collections.deque)
     look_part: PartEstimate | None = None
+    part_looks: int = 0
     look_ready_step: int = 0
     fixture_looks: int = 0
     next_fixture_step: int = 0
@@ -107,6 +108,7 @@ class TeamPolicy(Policy):
         self.kin: Any = None
         self.goal_camera: Any = None
         self.controller_cls: Any = None
+        self.governor: Any = None
         self.controller_params = DEFAULT_PARAMS
         self.state: Any = None                 # policy.episode.EpisodeState: commanded target, retries
         self.episode: EpisodeContext | None = None
@@ -123,10 +125,12 @@ class TeamPolicy(Policy):
         from policy.episode import EpisodeState
         from policy.kinematics import Kinematics
         from policy.perception.camera import camera_from_mujoco
+        from policy.safety_governor import SafetyGovernor
         from policy.taskspec.config import GOAL_ARM_Q
 
         self.kin = Kinematics()
         self.state = EpisodeState(self.kin)
+        self.governor = SafetyGovernor(self.kin)
         pose = self.kin.wrist_camera(GOAL_ARM_Q)
         self.goal_camera = camera_from_mujoco(pose.position, pose.rotation)
         self.controller_cls = Controller
@@ -218,7 +222,13 @@ class TeamPolicy(Policy):
             raw = actions[0]
         else:
             raw = {"type": "action_chunk", "actions": actions}
-        return state.commit(ep.episode_id, step, raw)   # sanitized: a malformed plan becomes a hold
+        if actions:
+            try:
+                raw = self.governor.apply(raw, state.target, state.gripper)
+            except Exception as exc:  # noqa: BLE001 - hold if the outgoing motion cannot be validated
+                _log(f"action safety check failed, holding: {exc!r}")
+                raw = hold(state.gripper)
+        return state.commit(ep.episode_id, step, raw)
 
     # ------------------------------------------------------------ perception
 
@@ -246,11 +256,14 @@ class TeamPolicy(Policy):
             part, ep.look_part = ep.look_part, None
             self._classify(ep, obs, part)
         for part in ep.scene.parts:
+            if ep.part_looks >= MAX_PART_LOOKS:
+                break
             if part.kit is not None or part.track_id in ep.inspected:
                 continue
             ep.inspected.add(part.track_id)
             if self._queue_look(ep, part.position[:2], PART_LOOK_HEIGHT_M):
                 ep.look_part = part
+                ep.part_looks += 1
                 return
         self._bind(ep, obs, step)
 

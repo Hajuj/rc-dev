@@ -224,6 +224,24 @@ def test_controller_chunks_are_clamped_and_tracked(policy: TeamPolicy, detected_
     assert policy.state.gripper == 0.5
 
 
+def test_failed_safety_check_returns_cached_hold(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    policy.act(sample_obs(0, "safety-failure"))
+    calls = []
+
+    def fail(*_):
+        calls.append(1)
+        raise ValueError("no kinematics")
+
+    monkeypatch.setattr(policy, "_plan", lambda *_: _ScriptedController.chunk)
+    monkeypatch.setattr(policy.governor, "apply", fail)
+    obs = sample_obs(1, "safety-failure")
+    assert is_hold(policy.act(obs))
+    assert is_hold(policy.act(obs))
+    assert calls == [1]
+
+
 def test_malformed_controller_output_holds(policy: TeamPolicy, detected_fixture: FixtureEstimate) -> None:
     class Bad:
         def plan(self, *args, **kwargs):
@@ -282,6 +300,26 @@ def test_close_looks_rebind_to_classified_track(
     assert viewed == [p.position[:2] for p in coarse]
     assert policy.episode.scene.part("p1").part_id == "bolt_m24x70"
     assert policy.episode.spec.placements[0].part_track_id == "p1"
+
+
+def test_close_look_budget_binds_without_queuing_another_view(
+    policy: TeamPolicy, detected_fixture: FixtureEstimate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy.entry_config import MAX_PART_LOOKS
+
+    part = PartEstimate("p0", "", (0.55, -0.3, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0))
+    monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [part])
+    monkeypatch.setattr(policy, "_queue_look", lambda *_: True)
+    obs = sample_obs(0, "look-budget")
+    policy.act(obs)
+    ep = policy.episode
+    assert ep.spec is None
+    ep.look_part = None
+    ep.part_looks = MAX_PART_LOOKS
+    ep.inspected.clear()
+    policy.act(dict(obs, step=1))
+    assert ep.spec is not None
+    assert ep.part_looks == MAX_PART_LOOKS
 
 
 def test_fixture_recovery_retries_after_wrist_move(

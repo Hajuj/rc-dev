@@ -150,6 +150,10 @@ class Kinematics:
         self._forward(q)
         return Pose(self.data.xpos[self._tool0].copy(), self.data.xmat[self._tool0].reshape(3, 3).copy())
 
+    def body_origins(self, q: Sequence[float], body_ids: np.ndarray, base_id: int) -> np.ndarray:
+        self._forward(q)
+        return self.data.xpos[body_ids] - self.data.xpos[base_id]
+
     def wrist_camera(self, q: Sequence[float]) -> Pose:
         """Wrist camera in MuJoCo's convention: looks along -z, image-up +y."""
         self._forward(q)
