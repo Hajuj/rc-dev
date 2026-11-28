@@ -1,0 +1,113 @@
+"""B18: goal-image seat occupancy and the TaskSpec reconciliation, on synthetic top-down renders."""
+from __future__ import annotations
+
+import math
+
+import cv2
+import numpy as np
+import pytest
+
+from policy.common.kit import SEATS, SeatKind
+from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+from policy.perception.camera import Camera
+from policy.taskspec.goal_diff import fixture_to_base, goal_occupancy, reconcile
+
+TABLE_Z = -0.187
+TOP_Z_LOCAL = 0.115
+BG_BGR = (45, 55, 70)          # dark wood
+CYAN_BGR = (242, 201, 69)      # fixture rgba (0.27, 0.79, 0.95)
+POCKET_BGR = (180, 150, 50)    # shaded cyan pocket floor
+BORE_BGR = (25, 25, 25)        # dark opening
+PART_BGR = (158, 156, 153)     # grey PLA
+IDENTITY = (1.0, 0.0, 0.0, 0.0)
+
+
+def camera_over(fixture: FixtureEstimate, height: float = 0.6) -> Camera:
+    x, y, _ = fixture.position
+    return Camera.from_fovy(61.1, np.eye(3), np.array([x, y, TABLE_Z + TOP_Z_LOCAL + height]))
+
+
+def _poly(fixture: FixtureEstimate, cam: Camera, local_xy: np.ndarray) -> np.ndarray:
+    local = np.column_stack([local_xy, np.full(len(local_xy), TOP_Z_LOCAL)])
+    return np.round(cam.project(fixture_to_base(fixture, local))).astype(np.int32)
+
+
+def _circle(seat_id: str, r_mm: float, n: int = 6) -> np.ndarray:
+    cx, cy = SEATS[seat_id].xy
+    k = np.arange(n) * 2 * math.pi / n
+    return np.column_stack([cx + r_mm * np.cos(k), cy + r_mm * np.sin(k)]) / 1000.0
+
+
+def render(fixture: FixtureEstimate, cam: Camera, filled: set[str]) -> np.ndarray:
+    img = np.zeros((cam.height, cam.width, 3), np.uint8)
+    img[:] = BG_BGR
+    body = np.array([[-130, -125], [120, -125], [120, 125], [-130, 125]], float) / 1000.0
+    cv2.fillPoly(img, [_poly(fixture, cam, body)], CYAN_BGR)
+    for seat_id, seat in SEATS.items():
+        r = seat.size / 2
+        if seat.kind is SeatKind.HOLE:
+            cv2.fillPoly(img, [_poly(fixture, cam, _circle(seat_id, r, 24))], BORE_BGR)
+        else:
+            cv2.fillPoly(img, [_poly(fixture, cam, _circle(seat_id, r / math.cos(math.pi / 6), 6))], POCKET_BGR)
+        if seat_id in filled:
+            cv2.fillPoly(img, [_poly(fixture, cam, _circle(seat_id, r * 0.95, 24))], PART_BGR)
+    return img
+
+
+POSES = [
+    FixtureEstimate((0.594, 0.009, TABLE_Z), math.radians(-90.0)),
+    FixtureEstimate((0.63, -0.03, TABLE_Z), math.radians(-75.0)),
+    FixtureEstimate((0.55, 0.05, TABLE_Z), math.radians(-125.0)),
+]
+
+
+@pytest.mark.parametrize("fixture", POSES)
+@pytest.mark.parametrize("filled", [set(), {"hex_m30", "bore_m16"}, {"bore_m24"}, set(SEATS)])
+def test_occupancy_finds_exactly_the_filled_seats(fixture: FixtureEstimate, filled: set[str]) -> None:
+    cam = camera_over(fixture)
+    diff = goal_occupancy(render(fixture, cam, filled), cam, fixture)
+    assert diff.filled_seats() == filled
+    assert diff.empty_seats() == set(SEATS) - filled
+
+
+def test_seats_outside_the_image_are_undecided() -> None:
+    fixture = POSES[0]
+    cam = camera_over(FixtureEstimate((0.594 + 1.5, 0.009, TABLE_Z), 0.0))
+    diff = goal_occupancy(render(fixture, cam, {"hex_m30"}), cam, fixture)
+    assert diff.filled_seats() == set() and diff.empty_seats() == set()
+
+
+SCENE = SceneEstimate(POSES[0], (
+    PartEstimate("b16", "bolt_m16x50", (0.7, -0.3, -0.18), IDENTITY),
+    PartEstimate("b24", "bolt_m24x70", (0.7, -0.2, -0.18), IDENTITY),
+    PartEstimate("n30", "nut_m30", (0.85, -0.1, -0.18), IDENTITY),
+))
+
+
+def _diff(filled: set[str]):
+    cam = camera_over(POSES[0])
+    return goal_occupancy(render(POSES[0], cam, filled), cam, POSES[0])
+
+
+def test_agreeing_goal_raises_confidence_and_keeps_the_spec() -> None:
+    spec = TaskSpec((Placement("b16", "bore_m16", SeatKind.HOLE), Placement("n30", "hex_m30", SeatKind.HEX_POCKET)),
+                    confidence=0.6)
+    out = reconcile(spec, _diff({"bore_m16", "hex_m30"}), SCENE)
+    assert out.placements == spec.placements and out.confidence > spec.confidence
+
+
+def test_wrong_pocket_moves_to_the_filled_one() -> None:
+    spec = TaskSpec((Placement("n30", "hex_m36", SeatKind.HEX_POCKET),), confidence=0.4)
+    out = reconcile(spec, _diff({"hex_m30"}), SCENE)
+    assert [(p.part_track_id, p.seat) for p in out.placements] == [("n30", "hex_m30")]
+
+
+def test_missing_placement_is_added_from_the_goal() -> None:
+    spec = TaskSpec((Placement("b16", "bore_m16", SeatKind.HOLE),), confidence=0.4)
+    out = reconcile(spec, _diff({"bore_m16", "hex_m30"}), SCENE)
+    assert sorted((p.part_track_id, p.seat) for p in out.placements) == [("b16", "bore_m16"), ("n30", "hex_m30")]
+
+
+def test_tray_placements_are_untouched() -> None:
+    spec = TaskSpec((Placement("b24", "tray", SeatKind.TRAY),))
+    assert reconcile(spec, _diff(set()), SCENE).placements == spec.placements
