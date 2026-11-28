@@ -23,15 +23,19 @@ def washer_grasp(part: PartEstimate, fixture: FixtureEstimate, params: Controlle
     return GraspCandidate(np.array([*part.position[:2], bottom_z + drop]), free_yaws(fixture.yaw), drop)
 
 
+def bore_centre(fixture: FixtureEstimate, placement: Placement) -> np.ndarray:
+    x, y = (mm * MM for mm in SEATS[placement.seat].xy)
+    c, s = math.cos(fixture.yaw), math.sin(fixture.yaw)
+    fx, fy, fz = fixture.position
+    return np.array([fx + c * x - s * y, fy + s * x + c * y, fz + FIXTURE_TOP_Z * MM])
+
+
 def washer_release(fixture: FixtureEstimate, placement: Placement, grasp_yaw: float, drop: float,
                    params: ControllerParams) -> GraspCandidate:
     if placement.seat == "tray":
         centre, _ = tray_center(fixture)
         clearance = params.washer_tray_clearance_m
     else:
-        x, y = (mm * MM for mm in SEATS[placement.seat].xy)
-        c, s = math.cos(fixture.yaw), math.sin(fixture.yaw)
-        fx, fy, fz = fixture.position
-        centre = np.array([fx + c * x - s * y, fy + s * x + c * y, fz + FIXTURE_TOP_Z * MM])
+        centre = bore_centre(fixture, placement)
         clearance = params.washer_bore_clearance_m
     return GraspCandidate(centre + [0.0, 0.0, drop + clearance], (grasp_yaw,), drop)

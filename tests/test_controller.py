@@ -10,8 +10,11 @@ import pytest
 pytest.importorskip("mujoco")
 
 from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD  # noqa: E402
+from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec  # noqa: E402
 from policy.config import DEFAULT_PARAMS, load_params  # noqa: E402
 from policy.controller.motion import cartesian_line, joint_move  # noqa: E402
+from policy.controller.state_machine import Controller, Phase  # noqa: E402
+from policy.controller.washer_place import bore_centre  # noqa: E402
 from policy.kinematics import Kinematics, Pose, down_rotation  # noqa: E402
 from policy.safety import validate_action  # noqa: E402
 
@@ -48,6 +51,32 @@ def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
     params = load_params(path)
     assert params.carry_height_m == 0.3 and params.grasp_wait_steps == 12
     assert load_params(tmp_path / "missing.json") == DEFAULT_PARAMS
+
+
+@pytest.mark.parametrize(("fresh", "off_centre", "exhausted", "retry"), [
+    (True, True, False, True),
+    (True, True, True, False),
+    (True, False, False, False),
+    (False, True, False, False),
+])
+def test_washer_bore_verify_retries_only_fresh_off_centre_pose(
+    kin: Kinematics, fresh: bool, off_centre: bool, exhausted: bool, retry: bool,
+) -> None:
+    controller = Controller(kin)
+    st, p = controller.state, controller.params
+    st.phase = Phase.VERIFY
+    st.retreat_scene_step = 10
+    st.bore_retries = p.washer_bore_max_retries if exhausted else 0
+    placement = Placement("washer", "bore_m30")
+    fixture = FixtureEstimate((0.55, -0.04, -0.187), yaw=0.7)
+    position = bore_centre(fixture, placement)
+    position[0] += p.washer_bore_position_tol_m * (1.5 if off_centre else 0.5)
+    washer = PartEstimate("washer", "washer_m33", tuple(position), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (washer,), step=11 if fresh else 10)
+    controller._advance(scene, TaskSpec((placement,)), np.array(HOME_Q), gripper=1.0, observed_gripper=None)
+    assert st.phase == Phase.PREGRASP
+    assert st.placement_index == (0 if retry else 1)
+    assert st.bore_retries == int(retry)
 
 
 @pytest.fixture(scope="module")
