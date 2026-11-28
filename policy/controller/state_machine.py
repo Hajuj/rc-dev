@@ -87,6 +87,7 @@ class ControllerState:
     bolt_laid_xy: tuple[float, float] | None = None
     nut_toppled_xy: tuple[float, float] | None = None
     drop_xy: tuple[float, float] | None = None   # where a held part was lost (visual recovery)
+    empty_bolt_grasps: int = 0                   # bolt grasps of this placement that closed on nothing
     slow_retry: bool = False                     # moves after an empty closure go at the bolt speed
 
 
@@ -398,8 +399,18 @@ class Controller:
                 self._retry(target)
 
     def _missed_grasp(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
-        if not self.state.bolt_hole:
+        st, p = self.state, self.params
+        if not st.bolt_hole:
             self._retry(target)
+        elif (self.visual_recovery and st.phase in (Phase.LAY_DOWN, Phase.OVER_SEAT)
+              and st.empty_bolt_grasps < p.max_empty_bolt_grasps):
+            # Closed on nothing right after the lift: the bolt is still on the table (where it stood, or knocked
+            # over). Pick it again from a fresh pose instead of giving the bolt up at once: the leaning-start
+            # bolt of the public assembly task lost half its episodes here, with and without ground truth.
+            st.empty_bolt_grasps += 1
+            st.retries += 1
+            self._push(hold_for(target, p.release_wait_steps), OPEN)
+            st.phase = Phase.PREGRASP
         elif not self._skip_failed_bolt(scene, spec, target, gripper, empty=True):
             self.state.notes.append("no safe independent placement after empty bolt grasp")
             self.state.phase = Phase.DONE
@@ -650,9 +661,13 @@ class Controller:
         st, p = self.state, self.params
         opening = self._pregrasp_opening()
         raises = (0.0, p.bolt_pick_raise_m) if st.bolt_lay else (0.0,)
+        tilts = (0.0, p.bolt_pick_tilt_rad, -p.bolt_pick_tilt_rad)
+        if st.empty_bolt_grasps:               # the first choice closed on nothing: start from the next ones
+            shift = st.empty_bolt_grasps % len(tilts)
+            tilts, raises = tilts[shift:] + tilts[:shift], raises[::-1]
         rotations = [
             np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
-            for a in (0.0, p.bolt_pick_tilt_rad, -p.bolt_pick_tilt_rad)
+            for a in tilts
         ]
         small_shank = part.kit.shank_diameter * MM <= p.bolt_tip_max_shank_m
         finger_clearance = p.bolt_pick_transit_finger_clearance_m if small_shank and st.retries else None
@@ -987,6 +1002,7 @@ class Controller:
         st.stack_laid_down = False
         st.nut_toppled_xy = None
         st.drop_xy = None
+        st.empty_bolt_grasps = 0
         st.phase = Phase.PREGRASP
 
     def _push(self, path: list[np.ndarray], grip: float) -> None:
