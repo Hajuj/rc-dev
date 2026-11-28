@@ -690,7 +690,9 @@ class Controller:
                          grasp: GraspCandidate) -> None:
         st, p = self.state, self.params
         opening = self._pregrasp_opening()
-        raises = (0.0, p.bolt_pick_raise_m) if st.bolt_lay else (0.0,)
+        step = p.bolt_grip_raise_step_m
+        raises = (0.0, p.bolt_pick_raise_m) if st.bolt_lay else (0.0, step, 2 * step)
+        shank = part.kit.shank_diameter * MM
         tilts = (0.0, p.bolt_pick_tilt_rad, -p.bolt_pick_tilt_rad)
         if st.empty_bolt_grasps:               # the first choice closed on nothing: start from the next ones
             shift = st.empty_bolt_grasps % len(tilts)
@@ -702,13 +704,13 @@ class Controller:
         small_shank = part.kit.shank_diameter * MM <= p.bolt_tip_max_shank_m
         finger_clearance = p.bolt_pick_transit_finger_clearance_m if small_shank and st.retries else None
         if self._try_bolt_grasp(scene, target, grasp, opening, raises, rotations,
-                                finger_clearance=finger_clearance):
+                                finger_clearance=finger_clearance, grip_gap_m=shank):
             return
         if not st.bolt_lay and p.bolt_narrow_pregrasp_margin_m > 0.0:
             # Beside the fixture the open fingers (140 mm) do not fit: come down with them just wide of the shank.
-            narrow = opening_for_gap(part.kit.shank_diameter * MM + 2 * p.bolt_narrow_pregrasp_margin_m, p)
+            narrow = opening_for_gap(shank + 2 * p.bolt_narrow_pregrasp_margin_m, p)
             if narrow < opening and self._try_bolt_grasp(scene, target, grasp, narrow, raises, rotations,
-                                                         finger_clearance=finger_clearance):
+                                                         finger_clearance=finger_clearance, grip_gap_m=shank):
                 return
         if st.bolt_lay:
             tip_grasp = bolt_tip_grasp(part, part.kit, grasp.yaws[0], p)
@@ -723,7 +725,8 @@ class Controller:
 
     def _try_bolt_grasp(self, scene: SceneEstimate, target: np.ndarray, grasp: GraspCandidate,
                         opening: float, raises: tuple[float, ...], rotations: list[np.ndarray],
-                        reach: float | None = None, finger_clearance: float | None = None) -> bool:
+                        reach: float | None = None, finger_clearance: float | None = None,
+                        grip_gap_m: float | None = None) -> bool:
         st, p = self.state, self.params
         reach = p.pad_center_below_tcp_m if reach is None else reach
         for raise_m in raises:
@@ -745,6 +748,9 @@ class Controller:
                         self._check_bolt_path(scene, descent, opening)
                         self._check_bolt_path(scene, [descent[-1]], opening / 2)
                         self._check_bolt_path(scene, [descent[-1]], CLOSED)
+                        if grip_gap_m is not None:      # fingertips closed on the shank, against the table
+                            self._check_bolt_path(scene, [descent[-1]], opening_for_gap(grip_gap_m, p),
+                                                  -p.bolt_grip_table_interference_m)
                         st.grasp = GraspCandidate(position, (yaw,), position[2] - TABLE_Z_M)
                         up = np.array([*position[:2], self._carry_z()])
                         lift = cartesian_line(self.kin, descent[-1], Pose(up, r), p.cart_speed_mps,

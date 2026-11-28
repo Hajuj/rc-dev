@@ -91,6 +91,11 @@ class ControllerParams:
     # A lying bolt whose pick with the fingers wide open has no clear descent (it lies close to the fixture) is
     # tried again with the fingers this far off the shank on either side. 0 = no such second try.
     bolt_narrow_pregrasp_margin_m: float = 0.02
+    # Closed on the shank the fingertips reach deepest; a tilted grasp puts one of them several millimetres into
+    # the table and the arm presses on it (measured 84-144 N). A grasp whose fingertips would end deeper than
+    # this is not taken; the same grasp is tried this much higher, twice.
+    bolt_grip_table_interference_m: float = 0.0015
+    bolt_grip_raise_step_m: float = 0.004
     bolt_short_grasp_fraction: float = 0.34
     bolt_max_insert_depth_m: float = 0.014
     bolt_fixture_wall_m: float = 0.004
