@@ -57,6 +57,8 @@ class _TracingCatalog:
 
 
 def _row(env: Any, action: Any, result: Any, controller: Any) -> dict:
+    import math
+
     import numpy as np
 
     model, data = env.model, env.data
@@ -82,6 +84,7 @@ def _row(env: Any, action: Any, result: Any, controller: Any) -> dict:
         goal = goals[name]
         parts[name] = {
             "pos": [round(float(v), 5) for v in pos], "up_z": round(float(rot[2, 2]), 4),
+            "rot": [round(float(v), 5) for v in rot.flatten()],
             "up_tcp": [round(float(v), 4) for v in tcp_rot.T @ rot[:, 2]],
             "speed": round(float(np.linalg.norm(data.cvel[env.part_body[name]][3:])), 4),
             "touch": sorted(touching.get(name, ())),
@@ -96,6 +99,10 @@ def _row(env: Any, action: Any, result: Any, controller: Any) -> dict:
         "pad_lean": lean,
         "pad_gap": round(float(np.linalg.norm(data.geom_xpos[pads[0]] - data.geom_xpos[pads[1]])), 5),
         "lag": round(float(np.max(np.abs(np.asarray(env.target) - data.qpos[:len(env.target)]))), 4),
+        "q": [round(float(v), 6) for v in env.target],
+        "fixture": [round(float(v), 5) for v in (*data.xpos[model.body("fixture").id][:2],
+                                                 math.atan2(data.xmat[model.body("fixture").id][3],
+                                                            data.xmat[model.body("fixture").id][0]))],
         "hold": int(env.hold), "parts": parts}
 
 

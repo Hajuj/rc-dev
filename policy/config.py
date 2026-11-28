@@ -72,6 +72,11 @@ class ControllerParams:
     bolt_lay_drop_m: float = 0.075
     bolt_lay_hover_m: float = 0.12
     bolt_lay_retreat_m: float = 0.06
+    # When no heading works at the usual lay-down spot (beside the fixture on the bolt's side), spots round the
+    # fixture are tried, this far apart and up to this many to either side, one per planning call.
+    bolt_lay_spot_step_rad: float = 0.5236
+    bolt_lay_spot_turns: int = 3
+    bolt_lay_part_gap_m: float = 0.10         # such a spot keeps this far from every other part
     bolt_settle_laid_steps: int = 20
     bolt_heading_samples: int = 16
     bolt_insert_min_depth_m: float = 0.006
@@ -83,6 +88,9 @@ class ControllerParams:
     bolt_align_tip_tolerance_m: float = 0.002
     bolt_max_grip_shift_m: float = 0.025
     bolt_center_grasp_fraction: float = 0.43
+    # A lying bolt whose pick with the fingers wide open has no clear descent (it lies close to the fixture) is
+    # tried again with the fingers this far off the shank on either side. 0 = no such second try.
+    bolt_narrow_pregrasp_margin_m: float = 0.02
     bolt_short_grasp_fraction: float = 0.34
     bolt_max_insert_depth_m: float = 0.014
     bolt_fixture_wall_m: float = 0.004

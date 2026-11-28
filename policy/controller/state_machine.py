@@ -24,6 +24,7 @@ from policy.controller.grasp import (
     tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
+from policy.controller.pads import opening_for_gap
 from policy.controller.standing_tray import standing_bolt_grasp, standing_in_tray, standing_tray_release
 from policy.controller.washer_place import (
     bore_centre, supports_bore, washer_closure, washer_grasp, washer_hold, washer_opening, washer_release)
@@ -91,6 +92,7 @@ class ControllerState:
     empty_bolt_grasps: int = 0                   # bolt grasps of this placement that closed on nothing
     slow_retry: bool = False                     # moves after an empty closure go at the bolt speed
     hold_grip: float = CLOSED                    # gripper command while the part is held (a thin washer: not shut)
+    lay_spot: int = 0                            # which lay-down spot the next planning call tries
 
 
 class Controller:
@@ -557,6 +559,7 @@ class Controller:
         st, p = self.state, self.params
         st.nut_yaw_offset = None
         st.bolt_lay = False
+        st.lay_spot = 0
         st.bolt_pick_opening = OPEN
         st.bolt_reorient_retries = 0
         if grasp_override is not None:
@@ -701,6 +704,12 @@ class Controller:
         if self._try_bolt_grasp(scene, target, grasp, opening, raises, rotations,
                                 finger_clearance=finger_clearance):
             return
+        if not st.bolt_lay and p.bolt_narrow_pregrasp_margin_m > 0.0:
+            # Beside the fixture the open fingers (140 mm) do not fit: come down with them just wide of the shank.
+            narrow = opening_for_gap(part.kit.shank_diameter * MM + 2 * p.bolt_narrow_pregrasp_margin_m, p)
+            if narrow < opening and self._try_bolt_grasp(scene, target, grasp, narrow, raises, rotations,
+                                                         finger_clearance=finger_clearance):
+                return
         if st.bolt_lay:
             tip_grasp = bolt_tip_grasp(part, part.kit, grasp.yaws[0], p)
             if tip_grasp is not None:
@@ -759,12 +768,10 @@ class Controller:
         local_axis = tcp.rotation.T @ axis
         local_hint = np.eye(3)[int(abs(local_axis[0]) > 0.9)]
         offset = tcp.rotation.T @ (position - tcp.position)
-        fixture_xy = np.asarray(scene.fixture.position[:2])
-        relative = np.asarray(part.position[:2]) - fixture_xy
-        outward = relative / max(np.linalg.norm(relative), p.bolt_lay_drop_m)
-        xy = fixture_xy + outward * p.bolt_lay_clearance_m
+        st = self.state
+        spots = self._lay_spots(scene, part)
+        xy = spots[min(st.lay_spot, len(spots) - 1)]
         radius = max(part.kit.shank_diameter, part.kit.across_flats) * MM / 2
-        st, p = self.state, self.params
         center = np.array([*xy, TABLE_Z_M + radius + p.bolt_lay_drop_m])
         bearing = np.arctan2(center[1], center[0])
         for k in range(2 * p.bolt_heading_samples):
@@ -794,7 +801,32 @@ class Controller:
             st.bolt_laid_xy = (float(xy[0]), float(xy[1]))
             st.phase = Phase.LAY_RELEASE
             return
+        if st.lay_spot + 1 < len(spots):
+            # One spot per call keeps the planning time of a call where it was; the bolt is held meanwhile.
+            st.lay_spot += 1
+            self._push(hold_for(target, 1), CLOSED)
+            return
         raise PlanningError(f"no reachable lay-down pose for {part.track_id}")
+
+    def _lay_spots(self, scene: SceneEstimate, part: PartEstimate) -> list[np.ndarray]:
+        """Where a standing bolt may be laid down, first choice first: beside the fixture on the bolt's own side,
+        then round the fixture to either side of that. With a long bolt and the fixture turned, the first spot
+        can leave no heading that clears the fixture, the table and the safety box at once. Spots on another
+        part are left out."""
+        p = self.params
+        fixture_xy = np.asarray(scene.fixture.position[:2])
+        relative = np.asarray(part.position[:2]) - fixture_xy
+        outward = relative / max(np.linalg.norm(relative), p.bolt_lay_drop_m)
+        spots = [fixture_xy + outward * p.bolt_lay_clearance_m]
+        bearing = np.arctan2(outward[1], outward[0])
+        others = [np.asarray(o.position[:2]) for o in scene.parts if o.track_id != part.track_id]
+        for turn in range(1, p.bolt_lay_spot_turns + 1):
+            for side in (1.0, -1.0):
+                angle = bearing + side * turn * p.bolt_lay_spot_step_rad
+                xy = fixture_xy + p.bolt_lay_clearance_m * np.array([np.cos(angle), np.sin(angle)])
+                if all(np.linalg.norm(xy - other) >= p.bolt_lay_part_gap_m for other in others):
+                    spots.append(xy)
+        return spots
 
     def _in_hand_offset(self, part: PartEstimate | None, target: np.ndarray) -> tuple[np.ndarray, float | None]:
         """Where the held part sits relative to the TCP now: xy offset in the TCP's heading frame, and for a nut

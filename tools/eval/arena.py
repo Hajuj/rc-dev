@@ -67,6 +67,9 @@ SUITE: dict[str, Any] = {
     "seeds": [0, 1, 2],
     # EE #114: proxy hidden 7.96 (v2) vs official hidden 0.00. True until a version reproduces that (v3).
     "hidden_proxy_uncalibrated": True,
+    # Runs before this (London) used an eval image without torchvision: anything importing it (learned fixture,
+    # scene/goal readers) silently ran its fallback. Cached runs older than this are never reused (b1ec584).
+    "runs_after": "2026-11-28 21:27",
     "profiles": ["public", "eval"],
 }
 SPLITS = ("public", "proxy", "wider")
@@ -457,6 +460,9 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) ->
     todo = []
     for profile in SUITE["profiles"]:
         hit = cached_run(arm, tasks, seeds, profile, pack) or same_tree_run(sha, cand, tasks, seeds, profile, pack)
+        if hit is not None and not fresh_enough(hit):
+            print(f"[arena] {cand.name}/{profile}: ignoring {hit.name} (before the eval-image fix)", flush=True)
+            hit = None
         if hit is not None and _same_weights_repo(hit, cand):
             sources[profile] = hit
             print(f"[arena] {cand.name}/{profile}: reusing {hit.relative_to(REPO_ROOT)}", flush=True)
@@ -529,6 +535,14 @@ def same_tree_run(sha: str, cand: Candidate, tasks: list[str], seeds: list[int],
         if other and matches(payload, replace(Arm(cand.name, other, cand.revision)), tasks, seeds, profile, pack):
             return path.parent
     return None
+
+
+def fresh_enough(run: Path) -> bool:
+    """Only runs made with the fixed eval image count (SUITE["runs_after"])."""
+    import datetime as dt
+
+    cutoff = dt.datetime.strptime(SUITE["runs_after"], "%Y-%m-%d %H:%M").timestamp()
+    return (run / "episodes.json").stat().st_mtime >= cutoff
 
 
 def _same_weights_repo(run: Path, cand: Candidate) -> bool:
