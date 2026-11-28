@@ -13,7 +13,7 @@ pytest.importorskip("mujoco")
 
 from policy.common.kit import SIMREADY_ATTRIBUTION, SIMREADY_REVISION
 from tools.datagen.lerobot_export import export_episode
-from tools.datagen.metadata import dataset_card, index_catalog, perception_card
+from tools.datagen.metadata import dataset_card, index_catalog, perception_card, protective_stop_counts
 from tools.datagen.rollout import ROOMS, archive_episode, perception_sweep, sweep
 from tools.datagen.verify_schema import verify
 from tools.train.perception.record_gt import CAMERAS
@@ -137,3 +137,9 @@ def test_simready_metadata_uses_exact_source_geometry_and_canonical_credit():
                                     "rooms": ["office"], "profiles": ["eval"]}, "pack")
     assert SIMREADY_ATTRIBUTION in card and SIMREADY_REVISION in card
     assert "scripted scan" in card and "episode_results.jsonl" in card
+
+
+def test_protective_stop_counts_preserve_engine_limits():
+    episodes = [{"protective_stop": {"limit": limit, "step": 2, "value": 0.7} if limit else None}
+                for limit in ("speed:tcp", None, "joint:J1", "plane:front", "speed:tcp")]
+    assert protective_stop_counts(episodes) == {"joint:J1": 1, "plane:front": 1, "speed:tcp": 2}

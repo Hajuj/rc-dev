@@ -8,7 +8,7 @@ and `tools/tasks_extra` tabletop tasks are available. Public jitter supports
 four forced rooms; the wider B33 eval profile uses seed-selected rooms
 (`--profile eval --rooms seed`).
 
-From the repo root with the verified venue pack installed and Modal's
+From the repo root with venue pack `a4979fcf` installed and Modal's
 `huggingface` secret available:
 
 ```sh
@@ -24,6 +24,8 @@ unsuccessful rollouts retained. The app prints its `rc-out:/b20-...` staging
 path; the B35 archives are committed there before CPU export. It publishes
 only through `tools.hf_push.push("dataset", ..., board=False)` and prints the
 HF URL, revision, counts and elapsed times without touching BOARD.md.
+Each episode records the full pack revision and the engine's protective stop
+detail, if any. The published summary counts stops by the engine's limit name.
 
 ## Smoke cost estimate before launch
 
@@ -71,7 +73,7 @@ The command prints the staging path under `rc-out` and publishes to the
 specified JobSeekers dataset via `hf_push`.
 The app selects seeds using the engine's room draw and checks the actual
 room after reset. Up to 64 containers process 16 episodes per batch.
-The B35 scripted wrist-view sweep records 16 steps and samples frames every
+The B35 scripted wrist-view sweep defaults to 16 steps near HOME and samples frames every
 four steps, with separate goal images. No training demo or LeRobot export
 is produced; success is recorded but is not a selection criterion.
 

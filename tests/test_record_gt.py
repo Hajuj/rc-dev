@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import tarfile
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -165,10 +166,15 @@ def test_modal_capture_sends_correct_reset_options(tmp_path, transcript, monkeyp
     monkeypatch.setattr(record_gt, "load_tasks", lambda _: {task["task_id"]: task})
     catalog = {kit: {} for kit, _ in responses[0]["render_pose"]["parts"].values()}
 
-    result = modal_app._capture("run", 0, [(task["task_id"], 3, "office", "public")], 0, catalog, scan=scan)
+    result = modal_app._capture("run", 0, [(task["task_id"], 3, "office", "public")],
+                                0, catalog, "a4979fcf", scan=scan)
 
     assert result["episodes"] == 1
     assert calls[0][1]["options"] == ({"profile": "public"} if scan else {"profile": "public", "room": "office"})
+    with tarfile.open(tmp_path / "run/b35/000000.tar") as archive:
+        with archive.extractfile("example_s3_office_public/meta.json") as stream:
+            meta = json.load(stream)
+    assert meta["pack_revision"] == "a4979fcf" and meta["protective_stop"] is None
 
 
 @pytest.mark.parametrize("room", ["..", "office/workshop", "office\\workshop"])
