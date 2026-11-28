@@ -93,3 +93,25 @@ def sanitize(raw: Any, last_gripper: float) -> dict[str, Any]:
         return chunk(validate_action(raw))
     except (ValueError, TypeError, OverflowError):
         return hold(last_gripper)
+
+
+# ---------------------------------------------------------------- safety box (pack a4979fcf, always on)
+# A violation is a protective stop: the repetition ends unsuccessfully (pack contestants/SAFETY.md).
+import math as _math  # noqa: E402
+
+from policy.common.config import HOME_Q  # noqa: E402
+
+# Joint origins from the shoulder through tool0 (not the gripper) must stay inside this box (base frame).
+SAFETY_BOX_MIN: tuple[float, float, float] = (-0.50, -0.60, -0.20)
+SAFETY_BOX_MAX: tuple[float, float, float] = (0.95, 0.45, _math.inf)
+SAFETY_BOX_BODIES: tuple[str, ...] = (
+    "shoulder_link", "upper_arm_link", "forearm_link", "wrist_1_link", "wrist_2_link", "wrist_3_link", "flange", "tool0")
+# J1 within HOME ± 90°, J3 (elbow) within [-160°, -30°].
+J1_RANGE: tuple[float, float] = (HOME_Q[0] - _math.pi / 2, HOME_Q[0] + _math.pi / 2)
+J3_RANGE: tuple[float, float] = (_math.radians(-160.0), _math.radians(-30.0))
+# Instantaneous flange speed limit (a stop, not a scaling) and the speed we plan to.
+FLANGE_SPEED_LIMIT_MPS = 0.6
+FLANGE_SPEED_PLAN_MPS = 0.45
+# Margins we keep inside the box and the joint ranges.
+SAFETY_BOX_MARGIN_M = 0.02
+SAFETY_JOINT_MARGIN_RAD = math.radians(2.0)
