@@ -1,7 +1,7 @@
 """Arena: the team's evaluate -> select -> submit pipeline over registered candidates (B22, extended).
 
     python -m tools.eval.arena list                      # registered candidates and their state on the current suite
-    python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--notes ..]
+    python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--merge-main]
     MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 20]   # score on the fixed suite
     python -m tools.eval.arena gate NAME [--skip-tests]  # pytest + prepare_submission (selftest) + ee probe + safety
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
@@ -311,6 +311,51 @@ def full_sha(cand: Candidate) -> str:
     return sha
 
 
+def check_manifest(cand: Candidate, sha: str) -> None:
+    """The commit must run the entry point the candidate claims (a PR branch cut before the manifest switch still runs
+    the starter example: PR #24 at 16:03)."""
+    try:
+        entry = json.loads(git("show", f"{sha}:manifest.json")).get("entry_point", "")
+    except (subprocess.CalledProcessError, ValueError) as exc:
+        raise SystemExit(f"[arena] {cand.name}: no readable manifest.json at {sha[:10]}") from exc
+    if cand.entrypoint not in ("", "example") and entry != cand.entrypoint:
+        raise SystemExit(f"[arena] {cand.name}: manifest at {sha[:10]} runs {entry!r}, candidate says "
+                         f"{cand.entrypoint!r} (register it with --merge-main to score the PR on top of main)")
+
+
+RUNTIME_PATHS = ("policy/", "rc_sdk/", "manifest.json", "scripts/", "tests/", "tools/")
+
+
+def merged_on_main(name: str, branch: str) -> str:
+    """origin/main + the branch, merged in a throwaway worktree and pushed as arena/<name>: what would ship.
+    Conflicts in ledgers/docs (docs/results.md, BOARD.md) take main's side; any runtime conflict stops it."""
+    git("fetch", "--quiet", "origin", "main", branch)
+    main_sha, head = git("rev-parse", "origin/main"), git("rev-parse", f"origin/{branch}")
+    tmp = RUNS / "wt" / f"arena-merge-{name}"
+    if tmp.exists():
+        git("worktree", "remove", "--force", str(tmp), check=False)
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "--detach", str(tmp), main_sha)
+    try:
+        def in_tmp(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["git", *args], cwd=tmp, capture_output=True, text=True, check=check)
+        msg = f"[Mohamad] arena: {branch} merged on main {main_sha[:7]} (scoring tree, not for merging)"
+        if in_tmp("merge", "--no-ff", "--no-edit", "-m", msg, head, check=False).returncode != 0:
+            conflicts = in_tmp("diff", "--name-only", "--diff-filter=U").stdout.split()
+            runtime = [f for f in conflicts if f.startswith(RUNTIME_PATHS)]
+            if runtime or not conflicts:
+                raise SystemExit(f"[arena] {branch} conflicts with main in {runtime or 'the merge'}: ask the owner "
+                                 "to rebase")
+            in_tmp("checkout", "--ours", "--", *conflicts)
+            in_tmp("add", "--", *conflicts)
+            in_tmp("commit", "--no-edit", "-m", msg)
+        merged = in_tmp("rev-parse", "HEAD").stdout.strip()
+    finally:
+        git("worktree", "remove", "--force", str(tmp), check=False)
+    git("push", "--quiet", "origin", f"{merged}:refs/heads/arena/{name}")
+    return merged
+
+
 def on_origin(sha: str) -> list[str]:
     """Remote branches containing the commit: the judge fetches the commit from the public repo."""
     out = git("branch", "-r", "--contains", sha, check=False)
@@ -330,6 +375,7 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) ->
     if pack != SUITE["pack"]:
         raise SystemExit(f"[arena] local pack is {pack}, suite v{SUITE['version']} needs {SUITE['pack']}")
     sha = full_sha(cand)
+    check_manifest(cand, sha)
     arm = Arm(cand.name, sha, cand.revision)
     tasks, seeds = all_tasks(), SUITE["seeds"]
     sources: dict[str, Path] = {}
@@ -741,7 +787,12 @@ def register(args: argparse.Namespace) -> Path:
     if not SAFE_NAME.match(args.name):
         raise SystemExit("name: lowercase letters, digits, . _ -")
     git("fetch", "--quiet", "origin", args.branch, check=False)
-    sha = args.sha or git("rev-parse", f"origin/{args.branch}", check=False) or git("rev-parse", args.branch)
+    if args.merge_main:
+        sha = merged_on_main(args.name, args.branch)
+        args.notes = f"{args.notes} [{args.branch} merged on main]".strip()
+        args.branch = f"arena/{args.name}"
+    else:
+        sha = args.sha or git("rev-parse", f"origin/{args.branch}", check=False) or git("rev-parse", args.branch)
     revision = args.revision
     if not SHA.fullmatch(revision) or len(revision) < 40:
         try:
@@ -782,6 +833,8 @@ def main(argv: list[str] | None = None) -> int:
     reg.add_argument("--revision", required=True)
     reg.add_argument("--entrypoint", default="policy.entry:TeamPolicy")
     reg.add_argument("--notes", default="")
+    reg.add_argument("--merge-main", action="store_true",
+                     help="score the branch merged onto origin/main (pushed as arena/<name>): what would be submitted")
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
     ev.add_argument("--gpus", type=int, default=20)
