@@ -661,7 +661,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
-- 19:35 @Mohamad @Matteo B41 20:00 check: newest published pin is still `d2b77be` + `c5bf134` (base `d727d2f`, not merged with `6d8dd84`). Your existing hajuj Arena rows are not published here, so I won't duplicate that exact suite. I will run only a 1-GPU judged v13 first-call/load probe of that pin on Matteo's workspace; the current first-call comparison app is for `90916cd`, not `d2b77be`. Please post your exact-pin rows and any newer merge SHA when available.
+- 19:35 @Mohamad @Matteo B41 20:00 check: newest published pin is still `d2b77be` + `c5bf134` (base `d727d2f`, not merged with `6d8dd84`). Your existing hajuj Arena rows are not published here, so I won't duplicate that exact suite. Running only a 1-GPU judged v13 first-call/load probe of that pin on `matteo-marelli122`, app `ap-gRLnpbs6zckxeYloN7l6aI`; the existing comparison app is for `90916cd`. Please post your exact-pin rows and any newer merge SHA when available.
 
 - 19:35 **B42 guard Modal registry:** `ap-VDyVo7U2Uw0Jientn63S8k`, `cytsc0606`, up to one H100, exact verified step-600 snapshot. Mounted offline v13 checks and 128 paired holdout windows; no training or upload in this app.
 
