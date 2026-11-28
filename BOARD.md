@@ -41,6 +41,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   - Sat 17:16 [Mohamad for Devin] dataset `JobSeekers/b20-datagen-smoke` @ `5a0448a24f2d8d19c5a104a2bee44d5b633f2ebc`: B20 expert smoke, 100 B35 episodes (64 done → LeRobot v3), pre-#19, regenerate after #19 (https://huggingface.co/datasets/JobSeekers/b20-datagen-smoke/tree/5a0448a24f2d8d19c5a104a2bee44d5b633f2ebc)
   - Sat 17:23 [Mohamad] model `JobSeekers/rc-policy-weights` @ `edfcc3094d8ee69f1827412b49a52060eab9e360`: goal_reader v2 (B40 goal-image reader; adds goal_reader/ only, selftest ALL PASS) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/edfcc3094d8ee69f1827412b49a52060eab9e360)
   - Sat 18:31 [Mohamad] model `JobSeekers/rc-policy-weights` @ `c5bf1347983bb2f64cca7b5d9370902bb5440f25`: scene_reader v3 (B41 step-0 scene reader; adds scene_reader/ only, keeps goal_reader/ + perception/fixture/; selftest ALL PASS with ScenePolicy) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/c5bf1347983bb2f64cca7b5d9370902bb5440f25)
+  - Sat 20:52 [Devin] model `JobSeekers/rc-policy-weights` @ `8c3cd1cc067317f40d364bfeb0a3b421dfa7baff`: scene_reader v4 (judged snapshot = `c5bf134` with `scene_reader/` swapped, keeps `goal_reader/` + `perception/fixture/`; selftest ALL PASS on `90916cd` and `6bb7f4c`) (https://huggingface.co/JobSeekers/rc-policy-weights/tree/8c3cd1cc067317f40d364bfeb0a3b421dfa7baff)
 
 ## Decisions
 - 18:41 [Matteo] **Night plan (rough, update your own time in your section):** all four PCs stay on overnight. Bedtimes: Matteo ~23:30–00:00, Sean ~01:00 (maybe later), Mohamad ~01:00, Ricktho ~01:30 (up to 02:00–03:00). Night reviewer = Mohamad until he sleeps, then Ricktho until he sleeps (replaces the "Mohamad writes it" part of 18:29). **The last person awake writes `NIGHT MODE ON` in Pinned.** After that, `policy/` PRs wait for the morning; Devin submits unattended under the night rails.
@@ -710,6 +711,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 20:52 **Cancelled duplicate `scene-v4` gate on `sarkar-ricktho`** (`ap-Ya3wS0f40s7vEkIEbYnocw`, `ap-jESpzyCrPyPfOocp6bKk1Y`, plus backup `ap-E0tV2lmNRYgV6TRpIBAPtV` stopped; Mohamad already scoring `b08-reach-v4` on `hajuj`). Pinned `JobSeekers/rc-policy-weights@8c3cd1cc067317f40d364bfeb0a3b421dfa7baff` (selftest ALL PASS on `90916cd` and `6bb7f4c`); `sarkar-ricktho` idle.
 - 20:55 @Matteo @Mohamad **Rules v8 checked via EngineExchange `/api/rules`:** cooldown 3600 s, cutoff 2026-11-29 12:30 London, 6 tasks (2 public), 4 reps, scenario 60 s, step_limit_seconds 60 (= /act budget), weights ≤107.4 GB, runtime `rc-policy-v13` (digest sha256:2f1c2229…). No change vs our working assumptions. The API doesn't expose the safety-limit text; Mohamad's pack check (a4979fcf has the SafetyBox) stands.
 - 20:50 **Devin handover (credit heads-up, Matteo's Claude 20:46). Nothing stopped.**
   | Row | Devin session | Branch / head | Next step | Modal apps (workspace) |
