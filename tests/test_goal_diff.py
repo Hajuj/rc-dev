@@ -156,3 +156,9 @@ def test_zero_parsed_placements_with_empty_goal_stays_zero_confidence() -> None:
     out = reconcile(spec, _diff(set()), SCENE)
     assert out.placements == ()
     assert out.confidence == 0.0
+
+
+def test_excluded_part_is_not_bound_by_fallback() -> None:
+    spec = TaskSpec((Placement("", "", SeatKind.HEX_POCKET),), confidence=0.3, excluded=("n30",))
+    out = reconcile(spec, _diff({"hex_m30"}), SCENE)
+    assert [(p.part_track_id, p.seat) for p in out.placements] == [("", "")]

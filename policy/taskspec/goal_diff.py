@@ -155,7 +155,7 @@ def reconcile(spec: TaskSpec, diff: GoalDiff, scene: SceneEstimate) -> TaskSpec:
     filled, empty = diff.filled_seats(), diff.empty_seats()
     parsed_empty = len(spec.placements) == 0
     claimed = {p.seat for p in spec.placements if p.part_track_id and p.seat in SEATS}
-    taken = {p.part_track_id for p in spec.placements if p.part_track_id}
+    taken = {p.part_track_id for p in spec.placements if p.part_track_id} | set(spec.excluded)
     notes = list(spec.notes)
     placements: list[Placement] = []
     changed = False
