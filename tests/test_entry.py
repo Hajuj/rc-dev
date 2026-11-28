@@ -635,6 +635,48 @@ def test_survey_path_respects_motion_limits_and_eases_to_rest(policy: TeamPolicy
     assert 0 < steps[-1] < steps[-2] < max(steps)
 
 
+@pytest.mark.parametrize("changed_target", [False, True])
+def test_survey_resumes_deadline_interrupted_look(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, changed_target: bool,
+) -> None:
+    from policy.entry import EpisodeContext, _ActBudgetExceeded
+    from policy.entry_config import FIXTURE_LOOK_HEIGHT_M
+
+    ep = EpisodeContext("deferred-look")
+    policy.state.begin_step(ep.episode_id, 0)
+    xy = (0.58, 0.04)
+    height = FIXTURE_LOOK_HEIGHT_M
+    solve = policy.kin.look_pose
+    solves = []
+
+    def slow_solve(xy, height, start):
+        solves.append(tuple(start))
+        result = solve(xy, height, start)
+        policy._act_deadline = 0
+        return result
+
+    with monkeypatch.context() as budget:
+        budget.setattr(policy, "_act_deadline", math.inf)
+        budget.setattr(policy.kin, "look_pose", slow_solve)
+        with pytest.raises(_ActBudgetExceeded):
+            policy._queue_look(ep, xy, height)
+        assert not ep.look_actions
+        policy._act_deadline = math.inf
+        if changed_target:
+            policy.state.tracker.apply([0.01, 0, 0, 0, 0, 0])
+            with pytest.raises(_ActBudgetExceeded):
+                policy._queue_look(ep, xy, height)
+            assert not ep.look_actions
+            policy._act_deadline = math.inf
+        assert policy._queue_look(ep, xy, height)
+        assert len(solves) == 1 + changed_target
+        assert ep.deferred_look is None
+
+    uninterrupted = EpisodeContext(ep.episode_id)
+    assert policy._queue_look(uninterrupted, xy, height)
+    assert ep.look_actions == uninterrupted.look_actions
+
+
 @pytest.mark.parametrize("limit", ["joint", "box"])
 def test_survey_rejects_unsafe_path_without_queueing(
     policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, limit: str,
