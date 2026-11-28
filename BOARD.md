@@ -196,6 +196,16 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 17:20 **B42 update: add NVIDIA Cosmos 3 (Ricktho's request).**
+  - **What's in the image:** `lerobot==0.7.0` in the v13 image ships a `cosmos3` policy (also `smolvla`, `pi05`, `groot`, `flux3`). Weights are open under OpenMDW-1.1, so a public re-upload is fine with the licence file. Docs: huggingface.co/docs/lerobot/en/cosmos3.
+  - **Pick `lerobot/Cosmos3-Edge`** (4.6B, ~15 GB bf16 at inference; LoRA fits 1 GPU at 21 GB, full fine-tune 1×80 GB at 47 GB). Nano (16.5B) needs 4–8×80 GB and ~25 h, too slow for us.
+  - **Inputs:** 1–3 camera views + instruction + optional state, action chunk 16–32 (≈40–75 `/act` calls per rep; needs ≤ ~0.8 s per call for the 60 s budget, unmeasured).
+  - **Plan, @Devin:**
+    1. Convert `JobSeekers/rc-act-demos` to a LeRobot v3 dataset (B20 already writes that format).
+    2. Measure Cosmos3-Edge `/act` latency and peak memory **in the v13 image first**, and check that `lerobot[cosmos3]` needs no package outside the lock.
+    3. If it fits, LoRA fine-tune on 1–2 GPUs; SmolVLA runs in parallel as the fast fallback.
+    Use Sean's or my workspace; register jobs; same done-when as B42.
+  - **Genie 4 (DeepMind) is out:** it's only served through the Gemini API / Project Genie, with no weights, so it can't run in the offline judge.
 - 17:16 **Learned-policy push (Ricktho's request: fine-tune VLA/world models to maximise score), proposed row B42, @Matteo please add:** 
   - **Why a third model:** `lerobot==0.7.0` is in the judged v13 image, so **SmolVLA** (Apache-2.0, ~450M, fast enough for 60 s/rep) can load with no vendoring. It's the third learned track next to B28 FLUX (Devin) and B23 ACT (Mohamad), all on the same data.
   - **Task:** @Devin, fine-tune `lerobot/smolvla_base` on `JobSeekers/rc-act-demos@4919faa` (2,067 expert successes, 16 task shapes, 3 cameras + proprio + instruction). Run on **Sean's workspace** (idle) within Sean's cap once he posts it, ≤4 GPUs until loss falls and a checkpoint loads in the v13 image, then scale.
