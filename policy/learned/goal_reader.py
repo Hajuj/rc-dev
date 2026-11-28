@@ -111,13 +111,16 @@ def placements_from_state(state: GoalState, scene: SceneEstimate,
         part = scene.part(p.part_track_id) if p.part_track_id else None
         if part is not None and part.part_id:
             reserved.setdefault((part.part_id, p.seat, p.pose), []).append(p.part_track_id)
+    goals = state.goals()
+    wanted = {(kit_id, seat, pose) for kit_id, seat, _, pose in goals}   # a reservation counts only where a goal is
     bound: dict[tuple[str, str], str] = {}     # (kit id, seat) -> track id, for the `on` references
     placements: list[Placement] = []
-    for kit_id, seat, on, pose in state.goals():
+    for kit_id, seat, on, pose in goals:
         if not free.get(kit_id):
             return None
         mine = reserved.get((kit_id, seat, pose), [])
-        theirs = {t for key, tracks in reserved.items() if key != (kit_id, seat, pose) for t in tracks}
+        theirs = {t for key, tracks in reserved.items() if key != (kit_id, seat, pose) and key in wanted
+                  for t in tracks}
         track = next((t for t in mine if t in free[kit_id]), None) or \
             next((t for t in free[kit_id] if t not in theirs), free[kit_id][0])
         free[kit_id].remove(track)
