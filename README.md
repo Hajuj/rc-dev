@@ -1,57 +1,187 @@
-# Reality Check policy starter
+# JobSeekers: Reality Check policy
 
-Copy this folder into a new public GitHub repository; it becomes your policy
-project. Rules and limits are in [`contestants/RULES.md`](../contestants/RULES.md),
-the full submission guide in [`contestants/SUBMIT.md`](../contestants/SUBMIT.md)
-and the HTTP contract in [`docs/api.md`](../docs/api.md).
+A UR12e policy that reads a toolbox instruction and a goal image, finds the parts with learned readers, and
+places them with an engineered controller built on the simulator's exact kinematics.
 
-## The path
+**Best official score: 50.22** (EngineExchange #156, scored Sat 28 Nov 2026, 21:47 London).
+Details and history in [Results](#results).
 
-1. **Edit `policy/example.py`.** `load()` reads your model from `/weights`
-   (your Hugging Face snapshot, mounted read-only); `act(obs)` returns one
-   action per control step. `manifest.json` names the class:
-   `"entry_point": "policy.example:ExamplePolicy"`.
-2. **Upload your weights** to your own public, ungated Hugging Face model repo (safetensors
-   recommended; no archives). Gated repos cannot be submitted. Upload pretrained weights even when unchanged.
-   Everything `load()` reads goes in that one repo; the
-   repo root is `/weights` and several models go in subfolders (`/weights/<subfolder>`,
-   [your model](../contestants/SUBMIT.md#your-model)). Every judged run downloads the
-   pinned commit again, so keep the repo public and the commit intact until results
-   are final. To try the
-   flow before you have a model, `python3 scripts/make_example_weights.py OUT_DIR`
-   writes a checkpoint the example loads (standard library only; no torch needed);
-   practice runs it with `--weights-dir OUT_DIR` and no `--model`.
-3. **Test locally.** `python3 scripts/selftest.py --weights DIR` (your model snapshot) must end with
-   `ALL PASS`: it runs your `load()` and `act()` on a real step-0 observation. `CONTRACT ONLY: …`
-   means they did not run here, and says why and what to do; `FAILED: …` names the first failed check.
-   Optional: run your real model on the public tasks with the practice tool
-   ([PRACTICE.md](../contestants/PRACTICE.md)).
-4. **Push and submit.** Push to public GitHub, then submit the repository URL,
-   a branch, tag or commit, and the model link in the dashboard
-   ([SUBMIT.md, Steps](../contestants/SUBMIT.md#steps)).
+What makes it different:
+- **Learned where it must generalise, engineered where the physics is known.** Small learned networks read the
+  scene and the goal image; a scripted controller with exact MuJoCo kinematics moves the arm.
+- **Nothing ships without evidence.** Every candidate runs the same proxy suite of hidden-like tasks plus a safety
+  gate before it can take the hourly submission slot.
+- **Safety is a gate, not a bonus.** Flange speed, workspace box, joint ranges and contact force are enforced in the
+  planner and checked on every evaluated episode, because the best sim policy runs unchanged on a real arm.
 
-Never commit weights; `.gitignore` already excludes common checkpoint files.
+## The challenge
 
-## What is in here
+- A simulated UR12e must put kit fasteners (bolts, nuts, washers) into a fixture or a tray.
+- Each task comes as a text instruction plus goal images of the finished scene.
+- Six tasks are judged, two public and four hidden. The hidden tasks are 75% of the score.
+- The top teams' best sim policy runs unchanged on a real arm, so it must be safe as well as accurate.
 
-| Path | What it is |
+## Our approach
+
+```mermaid
+flowchart LR
+    A["Task text<br/>+ goal images"] --> B["Task understanding<br/>parser + goal-image reader"]
+    C["Live cameras<br/>wrist + 2 side views"] --> D["Perception<br/>scene reader: fixture + parts"]
+    B --> E["Planner<br/>which part, which seat, what order"]
+    D --> E
+    E --> F["Engineered controller<br/>exact MuJoCo kinematics,<br/>force and speed limits"]
+    F --> G["Actions<br/>joint deltas, chunks of up to 16"]
+```
+
+**Task understanding (parser engineered, goal reader learned).** A closed-grammar parser turns the instruction
+into parts, seats and order ("the smaller bolt", "then", "nearer the tray"). A small network reads the goal images
+and reports which part ends in each hole, pocket and tray. It overrides the parser only when it is confident, so a
+paraphrase we never saw cannot send the arm to the wrong seat. Why: wording is open-ended, but the picture of the
+finished scene is not. Parser plus reader match the true task on 98.2% and 97.8% of two unseen-phrasing sets, and
+on 260/260 held-out episodes.
+
+**Perception (learned).** A scene reader finds the fixture and every part from the wrist camera, first at the home
+pose and then from one survey look above the spawn area. It reports each part's kit id, size, pose and start state
+(lying, standing, leaning). Why learned: lighting, colour and clutter vary, and our hand-tuned colour detector lost
+most parts in dark rooms. On our 44-task suite it finds 600/600 goal parts on both variation profiles, with a median
+position error of 0.5-0.6 mm.
+
+**Planner (engineered).** Combines the task and the scene into an ordered list of placements. It re-plans when the
+scene changes (a nut tipped over, a grasp came up empty). When a placement fails it moves on to the next independent
+one, because a placed part still earns points.
+
+**Engineered controller.** One state machine per placement: pre-grasp, grasp by start state, lift, reorient, carry,
+insert, release, retreat, with verify steps after grasp and insert. Inverse kinematics runs on the engine's own
+MuJoCo model (mink), so planned and simulated poses match. Every move respects the safety limits below. Why
+engineered: the geometry, the kit dimensions and the limits are known exactly; a learned arm controller would have
+to rediscover them and could not guarantee them.
+
+**Actions.** Joint deltas of at most 0.05 rad per step, in chunks of up to 16, planned against the commanded joint
+target (never the measured pose). `act()` never raises; on any internal error it holds still.
+
+**What we tried and dropped.** End-to-end policies (ACT, FLUX 3 Action) completed nothing the hybrid could not, and
+produced unsafe contact forces in our tests. They are not in the submission.
+
+## How we decide what ships
+
+Every candidate goes through the **arena** ([`arena/README.md`](arena/README.md), code in `tools/eval/arena.py`):
+
+1. **Proxy hidden-task suite.** 31 tasks (the 2 public ones plus 29 of our own in `tools/tasks_extra/`, covering
+   every part-to-seat shape) x 3 seeds x 2 variation profiles = 186 episodes on Modal GPUs, in judged mode.
+2. **Wider variation.** Our `eval` profile pushes fixture pose, cameras and clutter to the engine's limits.
+3. **Safety gate.** No more protective stops or contacts at or above 150 N than the banked best; max `/act` per
+   repetition under the 60 s budget; `pytest`, the selftest, a check that actions ignore `ee_pos`/`ee_quat`, and a
+   load test in the judged image.
+4. **One submission per hour, only on measured gains.** A candidate is submitted only if its gain over the banked
+   best is measured (paired bootstrap 95% CI above 0) and it does not lose on a 10-seed run of the public tasks.
+
+<!-- RESULTS:START -->
+## Results
+
+Official EngineExchange scores. Times are London, Sat 28 Nov 2026.
+
+| # | Scored | Score | What changed |
+|---|---|---:|---|
+| B01 | 13:59 | 0.00 | Starter example, to prove the submission pipeline |
+| 93 | 16:40 | 0.00 | Memory probe (0 by design); peak 64.2 GiB, no memory failure |
+| 114 | 17:39 | 12.13 | First real policy: classical perception, parser, scripted controller; `bolt_to_tray` 4/4 |
+| 134 | 19:11 | 10.62 | Contact-force fixes and the goal-image reader; one tray rep missed, not a new best |
+| 145 | 20:46 | 30.30 | Learned scene reader (ScenePolicy) and guarded recovery; hidden task 3: 87.29 |
+| 156 | 21:47 | **50.22** | Upright reach for bolt-into-bore; public assembly 42.65; hidden task 4: 79.34 |
+| 173 | TODO | TODO | Skip a failed bolt, drop recovery, washer grasp fix (arena 10-seed public 83.31) |
+
+**Best: #156, 50.22** = `Hajuj/rc-dev@7f2acfc` (tag `sub-2141`) + `JobSeekers/rc-policy-weights@c5bf134`.
+`bolt_to_tray` 100.2 (4/4); `bolt_and_nut_to_fixture` 42.65; hidden tasks 5.95 / 0 / 87.29 / 79.34.
+Load 7.0 s, peak memory 4.5 GiB, `/act` p50/p95 2.4/6.5 ms. Full ledger: [`docs/results.md`](docs/results.md).
+<!-- RESULTS:END -->
+
+## Real-arm safety
+
+Limits from the contestant pack's safety box, enforced when the motion is planned (not only clamped afterwards):
+
+| Limit | Where |
 |---|---|
-| `policy/example.py` | The policy you edit: a tiny linear model loaded from `/weights/model.safetensors` |
-| `manifest.json` | `contract`, `schema_version` and `entry_point`. The model link you submit in the dashboard selects the model |
-| `scripts/selftest.py` | Checks the manifest, your entry point and the HTTP contract; never downloads a model |
-| `scripts/make_example_weights.py` | Writes the example checkpoint |
-| `scripts/sample_obs/` | The six step-0 current and goal JPEGs the self-test sends to your `act()` |
-| `rc_sdk/` | Serves `/healthz`, `/readyz` and `/act` around your `Policy` class. Keep it; judging uses the image's own copy |
-| `examples/` | Optional alternatives, below |
+| Flange speed <= 0.6 m/s (moves are subdivided, not scaled) | `policy/controller/motion.py`, `policy/safety.py` |
+| Shoulder-to-flange joints inside the base-frame box; J1 within HOME +/- 90 deg; J3 in [-160, -30] deg | `policy/kinematics.py` |
+| Joint step <= 0.05 rad, elbow limit, finite and well-formed actions | `policy/safety.py` |
+| IK branch keeps the wrist clear of the table | `policy/kinematics.py` |
+| Contacts below 150 N (gate rule; slow insert and release speeds) | `policy/config.py`, arena gate |
 
-## Optional
+How we test them: `tests/test_safety_box.py` replays the expert and checks the box, joint ranges and flange speed,
+both on the commanded target and on the engine's actual joints at every step. The arena records protective stops and
+peak force for every episode; #156's commit had 0 protective stops on its 10-seed public run.
 
-- **Serve HTTP yourself.** Set `entry_point` to a program (`"serve.py"`) that
-  listens on `0.0.0.0:$RC_POLICY_PORT` and implements the contract. Copy both
-  files of `examples/server_fastapi/` or `examples/server_stdlib/` to the
-  repository root. The self-test starts both examples and checks them.
-- **LeRobot SmolVLA.** `examples/smolvla/smolvla.py` wraps `lerobot/smolvla_base`.
-  Copy it to `policy/` and set `entry_point` to
-  `policy.smolvla:ExamplePolicy`.
+## Repo map
 
-The examples show the contract; they are not score baselines.
+```
+manifest.json          entry point the judge loads                                   [runtime]
+policy/                everything the judge runs; never imports tools/              [runtime]
+  learned/             scene reader, goal-image reader, ScenePolicy (submitted entry point)
+  taskspec/            instruction parser and goal-image cross-check -> TaskSpec
+  perception/          camera models, fixture finder, classical part detection
+  controller/          state machine and skills: grasp, reorient, insert, washers
+  kinematics.py        MuJoCo model + mink IK, FK, safety-box checks
+  safety.py            action validation, limits, hold on error
+  common/              shared types, kit dimensions (SimReady Hardware), config
+  entry.py             TeamPolicy, the earlier entry point (#114, #134)
+rc_sdk/ scripts/       HTTP server and selftest from the starter                     [runtime]
+tools/                 expert, data generation, training, eval, submission tools     [tooling]
+tests/                 pytest: contract, kinematics, safety, parser, latency         [tooling]
+arena/                 candidates, results and leaderboard behind each submission   [tooling]
+docs/                  results ledger, decisions, pitch                              [docs]
+```
+
+TODO: ScenePolicy (`policy/learned/scene_policy.py`) and its readers are in the submitted commits (tags `sub-2039`
+onward) but not yet on `main`, whose `manifest.json` still names `policy.entry:TeamPolicy` until the merge.
+
+## Quickstart
+
+Pull the submitted weights and run the starter's selftest on the submitted commit (`uv` supplies Python 3.12 and
+the packages; it should end with `ALL PASS`):
+
+```bash
+git checkout sub-2141
+```
+
+```bash
+python3 tools/hf_pull.py JobSeekers/rc-policy-weights --revision c5bf1347983bb2f64cca7b5d9370902bb5440f25
+```
+
+```bash
+uv run --no-project --python 3.12 --with huggingface_hub --with numpy --with safetensors --with opencv-python-headless --with scipy --with mujoco==4.0.1 --with pillow==13.0.0 --with mink --with daqp --with qpsolvers --with torch --with torchvision --with httpx==0.28.1 python scripts/selftest.py --weights weights/JobSeekers__rc-policy-weights@c5bf1347983b
+```
+
+One evaluation of that commit on the two public tasks, on Modal GPUs in the judged image (needs the contestant pack
+unzipped in `pack/` and a Modal account):
+
+```bash
+RC_EVAL_COMMIT=7f2acfce9f85d4d88eff0464bcc708db090416d3 RC_EVAL_IMAGE=v13-learned modal run -m tools.eval.modal_eval --revision c5bf1347983bb2f64cca7b5d9370902bb5440f25 --tasks public --seeds 0 --pairs 1
+```
+
+It prints a table per task (completion, points, Q, steps, limiting measurement, `/act` p95) and saves it under
+`runs/`. Our check run: both episodes completed, 101.21 and 78.47 points.
+
+## Team
+
+| Who | Role |
+|---|---|
+| Matteo | Lead: integration, task parser, submissions |
+| Sean | Controller and expert (critical path): grasping, IK, safety limits |
+| Ricktho | Perception: fixture and part detection |
+| Mohamad | Data, training and evaluation (the arena), learned readers |
+
+Devin sessions ran evaluations, gates and submissions in parallel; people made the decisions.
+
+## Known limits and next steps
+
+- **Hidden tasks are uneven:** #156 scored 87.29 and 79.34 on two hidden tasks, but 5.95 and 0 on the other two.
+- **The proxy over-predicts.** Arena gains on hidden-like tasks have not always transferred (#134: arena 23.11,
+  official 10.62), so a candidate must also not lose on the public tasks.
+- **Hard starts remain:** a leaning bolt before insertion, and a nut standing on its edge after the bolt, still fail
+  sometimes. The controller fails there even with ground-truth state, so these are skill limits, not perception.
+- **Real arm not yet cleared:** current sim submissions grip the M16 bolt 11 mm below its head, so the pads partly
+  touch the head. A fix is in a later candidate. No candidate has run on real hardware yet.
+- **Next:** standing bolts in the tray and washers on standing bolts (skipped today, scored 0), then precision and
+  speed.
+
+Part geometry: "SimReady Hardware" by projectsim, CC BY 4.0.
