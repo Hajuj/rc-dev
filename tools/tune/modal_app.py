@@ -1,6 +1,7 @@
 """Run B32 using bounded render-off CPU batches on Modal."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from time import perf_counter
 
@@ -16,7 +17,8 @@ except ImportError:
         return {}
 
     def max_gpus(default: int) -> int:
-        return default
+        raw = os.environ.get("RC_MODAL_MAX_GPUS", "").strip()
+        return int(raw) if raw else default
 
     def record_run(*args, **kwargs) -> None:
         pass
