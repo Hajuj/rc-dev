@@ -2,38 +2,36 @@
 
 We compete in AI Engine's Reality Check hackathon (London, 28–29 Nov 2026). The output of this repo is a **public GitHub repo with Python source** (a copy of the contestant pack's `starter/`) plus one **public, ungated Hugging Face model repo** holding everything the policy loads. Judging runs it offline in the image `ghcr.io/lucasucal/rc-policy:v13` on an RTX PRO 6000 (amd64). Submissions close **Sunday 12:30 London**; one accepted submission per hour.
 
-**Read first:** the contestant pack's own `AGENTS.md`, `docs/api.md`, `contestants/RULES.md`, `contestants/SUBMIT.md` and `contestants/KNOWN-ISSUES.md` (`github.com/lucasucal/reality-check-contestants`, checked out at `../reality-check-contestants`), then `docs/BRIEF.md`. If anything here conflicts with the pack, the pack wins; flag it in your report.
+**Read first:** the contestant pack's own `AGENTS.md`, `docs/api.md`, `contestants/RULES.md`, `contestants/SUBMIT.md` and `contestants/KNOWN-ISSUES.md` (`github.com/lucasucal/reality-check-contestants`, checked out at `../reality-check-contestants`), then `docs/BRIEF.md` if present (the team brief; it may live only in the Claude project). If anything here conflicts with the pack, the pack wins; flag it in your report.
 
 ## What matters (scoring)
 1. **Completion on hidden tasks** (75% of the total; completed = 70+ points, not completed < 15). Never special-case public part IDs, spawn regions, seeds, phrasings or the fixture's nominal pose.
 2. **Precision** (mm tolerances; Q multiplies the speed bonus), then **speed** (+10 points per halving of steps).
 3. **Real-arm safety:** the best sim submission runs on the real arm unchanged.
 
-## Repo layout (private dev repo; only `submission/` is ever published)
+## Repo layout (one public repo; its root is what the judge mounts at `/submission`)
 ```
-AGENTS.md  CLAUDE.md
-submission/             RUNTIME. Becomes the root of the public submission repo. Clean, typed, tested.
-  manifest.json           {"contract": "v0", "schema_version": 3, "entry_point": "policy.entry:TeamPolicy"} (starts as the example)
-  policy/                 one purpose per module
-    entry.py                rc_sdk Policy subclass: load() and act() only; delegates
-    episode.py              per-episode state; commanded-target tracking from HOME_Q; reset on new episode_id
-    kinematics.py           the simulator's MuJoCo model (from engine/rc_engine/embodiment.py; drop visual meshes, ~15 MB otherwise, or load the model files from /weights) + mink IK, FK from joint_pos, collision primitives, speed limits
-    safety.py               clamp, finite check, joint and elbow limits, chunk validation
-    perception/             detection, triangulation with cell.json cameras, per-episode extrinsic refinement, part kind/size/start state
-    grounding/              instruction parser (closed grammar), goal-image diff, reconciliation → program [(part, seat, pose, order)]
-    skills/                 pick (by start state), reorient, insert, seat_nut, washer_place, tray_drop, retreat; each with a verify step
-    learned/                FLUX 3 Action (or other model) wrapper: loads from /weights, outputs joint deltas through safety.py
-    config.py               every tunable in one place (optimised skill parameters load from /weights/config.json)
-  rc_sdk/  scripts/       from the starter (selftest.py, sample_obs). Keep them
-tools/                  NOT published: expert, data generation, proxy_pack/, eval/, train/, Modal jobs, snapshot_submission.sh
+manifest.json           {"contract": "v0", "schema_version": 3, "entry_point": "policy.entry:TeamPolicy"} (starts as the example)
+policy/                 RUNTIME. Clean, typed, tested. One purpose per module.
+  entry.py                rc_sdk Policy subclass: load() and act() only; delegates
+  episode.py              per-episode state; commanded-target tracking from HOME_Q; reset on new episode_id
+  kinematics.py           the simulator's MuJoCo model (from engine/rc_engine/embodiment.py; drop visual meshes, ~15 MB otherwise, or load the model files from /weights) + mink IK, FK from joint_pos, collision primitives, speed limits
+  safety.py               clamp, finite check, joint and elbow limits, chunk validation
+  perception/             detection, triangulation with cell.json cameras, per-episode extrinsic refinement, part kind/size/start state
+  grounding/              instruction parser (closed grammar), goal-image diff, reconciliation → program [(part, seat, pose, order)]
+  skills/                 pick (by start state), reorient, insert, seat_nut, washer_place, tray_drop, retreat; each with a verify step
+  learned/                FLUX 3 Action (or other model) wrapper: loads from /weights, outputs joint deltas through safety.py
+  config.py               every tunable in one place (optimised skill parameters load from /weights/config.json)
+rc_sdk/  scripts/  examples/   from the starter (selftest.py, sample_obs). Keep them
+tools/                  dev only (expert, data generation, proxy_pack/, eval/, train/, Modal jobs). Never imported by policy/
 tests/                  pytest; fast
-docs/                   BRIEF.md, ARCHITECTURE.md, results.md (append-only ledger), decisions.md (one line per decision)
-runs/                   logs and artefacts (git-ignored)
+docs/                   API.md, ARCHITECTURE.md, results.md (append-only ledger), decisions.md (one line per decision)
+runs/  data/  weights/  git-ignored
 ```
-The official contestant pack is checked out next to this repo at `../reality-check-contestants`. Code in `tools/` may be quick and scrappy. Code in `submission/` must be clean, because it runs on the real arm. Never put weights, datasets or tokens in `submission/`.
+The repo is **public**, and the whole repo is what gets submitted and checked (200 MB, 2,000 files, 20 MB per file; no native binaries, archives or symlinks anywhere). So never commit weights, datasets, logs, tokens or `.env` files. `tools/` may be quick and scrappy, but must never break those limits. The official contestant pack is checked out next to this repo at `../reality-check-contestants`. Code in `policy/` must be clean, because it runs on the real arm.
 
-## Hard runtime rules (`submission/`)
-- Python only, using the image's packages (`runtime/locks/requirements.amd64.txt`). Nothing is installed; vendor pure-Python code under `submission/policy/`. No `.so`, archives, symlinks or flash-attn (use SDPA).
+## Hard runtime rules (`policy/`)
+- Python only, using the image's packages (`runtime/locks/requirements.amd64.txt`). Nothing is installed; vendor pure-Python code under `policy/`. No `.so`, archives, symlinks or flash-attn (use SDPA).
 - Offline: load everything by path from `RC_WEIGHTS_DIR` (`/weights`), including nested hub ids in configs. Write only to `/scratch`.
 - `act()` never raises. It always returns a well-formed `joint_delta` (6 finite values, `type`/`values`/`gripper` only) or an `action_chunk` of 1–16 (`type`/`actions`/optional `chunk_len` only). On any internal error, log it with `flush=True` and return a hold (zeros, last gripper target).
 - Track the commanded target exactly: start at `HOME_Q = [-0.2055, -1.1091, 1.6007, -1.9708, -1.5708, 1.5708]`; add each applied increment after the same clamps the runner applies (±0.05 rad per step, ±2π, elbow ±2.792526803190927). Plan deltas against this target, never against `joint_pos`. Keep TCP and elbow speed under 1.5 m/s so the sum stays exact.
