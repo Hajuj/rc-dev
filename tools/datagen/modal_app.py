@@ -6,7 +6,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import modal
+try:
+    import modal
+except ImportError as exc:  # dev-only: Modal is not in the judged image, which scans every .py (KSI-019)
+    raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
 
 from tools.modal_common import HF_SECRET, OUT_VOLUME, base_image
 

@@ -8,7 +8,10 @@ Once per workspace: modal secret create huggingface HF_TOKEN=$HF_TOKEN
 """
 from __future__ import annotations
 
-import modal
+try:
+    import modal
+except ImportError as exc:  # dev-only: Modal is not in the judged image, which scans every .py (KSI-019)
+    raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
 
 HF_SECRET = modal.Secret.from_name("huggingface")
 OUT_VOLUME = modal.Volume.from_name("rc-out", create_if_missing=True)
