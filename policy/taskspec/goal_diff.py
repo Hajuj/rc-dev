@@ -1,7 +1,7 @@
 """Goal-image cross-check (B18): which fixture seats are filled in the goal picture, and the TaskSpec fix-up.
 
-The goal wrist image is rendered with the arm at `GOAL_ARM_Q` (the wrist looks straight down on the fixture
-from ~0.6 m) and the episode's own fixture pose, so the fixture estimate from the live step-0 image applies.
+The goal wrist image uses the same arm and fixture poses as the live step-0 image, so the live fixture
+estimate applies.
 Each seat is projected into the goal image and classified by colour: grey PLA (a part) vs cyan floor
 (empty hex pocket) or a dark opening (empty bore). Seats are typed (each takes one kit part), so a filled
 seat says which part the goal puts where; washers over a bore and bolts in it look alike, so those keep the
