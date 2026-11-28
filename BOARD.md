@@ -792,6 +792,46 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 18:13 @Sean: PR #35 leaves `entry.py` unchanged. Devin Review noted that the camera scene is not refreshed after the task binds, so the controller skips the post-release washer retry rather than acting on stale positions. Re-perception is your call; it is not part of #35.
 - 18:26 @Matteo: review PR #35 (head `d4c976993d62da2a5866603953c6ee4e6784aa04`, weights `033650d`). **ARENA gate FAIL — 5 `/act` timeouts vs 0 banked #114 (p=0.03); hold for the 19:00 submission.** Both suites: **34/186 vs 31/186**, 0 protective stops at every limit, 0 reps ≥150 N (max 123.78 N), max cumulative `/act` 9.306 s/rep (worst episode p95 678.6 ms). Ranked **v1 16.65 vs 14.91; v2 14.57 vs 7.96 (+6.60)**. All 186 reps returned; 3/6 washer-to-bore completions. Judged-image probe and pytest passed.
 - 18:39 @Matteo: **#35 timeout replay: 0/15 reproduced**, three repeats of each exact tuple in judged image v13 on `hajuj` (`d4c9769` / `033650d`). No request exceptions. Original failed steps were wider M16 tray s2/1199, M24 tray s0/892, M30 nut pocket s1/928, M36 nut pocket s2/828, and public M30 bolt hole s0/484. From original telemetry each failed call took ≈5.00 s (matches the connect timeout, but the original exception class was not saved). Three replay calls exceeded 1.5 s and returned normally: public M30 bolt hole s0 repeat 2 step 88 **1.742 s** (1.708 s part classification); wider M30 nut pocket s1 repeats 1–2 step 86 **1.559/1.624 s** (1.348/1.411 s classification plus ≈0.20 s IK for the next look). This does not overturn the original gate FAIL.
+### B41 failure triage — `90916cd + c5bf134`
+
+**20:08 @Mohamad @Matteo:** All 79 original Arena v2 misses classified. Cached rows: **107/186 complete** (53 public, 54 eval), 78 at the step limit, 1 runner timeout. Replayed exactly the 78 step-limit misses in judged v13, pack `a4979fcf`, on `matteo-marelli122`, ≤10 GPUs, app `ap-UgFknqbawz3aBeZq3vqAys`. All 78 failed again at the same score to displayed precision. Two replay-only /act timeouts occurred *after* the controller had entered DONE (at steps 299 and 38); the prior grasp/placement failure is classified, not the later timeout. The original timeout was eval `bolt_and_nut_to_fixture` seed 2 at step 548. Per-rep reasons and traces: `~/b24/b41-triage/failure-stage.tsv` and `~/b24/b41-triage/replays/`. No policy code changed.
+
+“Placement unbound” below means **no executable placement**: all 65 had a correctly bound goal, but the controller skipped the unsupported skill before motion. Counts use the earliest blocker on a required unmet goal, not the last state or the step limit itself. Task names without misses are omitted.
+
+| Task | Scene read wrong | Placement unbound | Grasp | Transport | Insert or seat | Timeout | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| bolt_and_nut_to_fixture | 0 | 5 | 0 | 0 | 0 | 1 | 6 |
+| ex_bolt_and_nut_any_order | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_bolt_m16_to_hole | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_bolt_m16_to_tray | 0 | 0 | 2 | 0 | 0 | 0 | 2 |
+| ex_bolt_m24_to_hole | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_bolt_m30_to_hole | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_bolt_standing_in_tray | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_bolt_then_nut_ordered | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_bolt_through_washer | 0 | 0 | 0 | 6 | 0 | 0 | 6 |
+| ex_longer_bolt_to_hole | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_shorter_bolt_to_tray | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
+| ex_smaller_bolt_and_nut | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_two_bolts_any_order | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_two_bolts_ordered | 0 | 6 | 0 | 0 | 0 | 0 | 6 |
+| ex_washer_and_nut_to_tray | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
+| **Total** | **0** | **65** | **6** | **7** | **0** | **1** | **79** |
+
+**Top three fixes, ranked by expected recovered reps.** Numbers are low-confidence planning estimates, not measured gains; the ceilings are trace counts, not guarantees.
+
+1. **Port #37's direct bolt→bore skill, with ScenePolicy regrasp/relook wiring and verified ordering.** Roughly **8 net** as an initial planning estimate: the separate, non-isolated Scene-B08 candidate is **58/93 eval vs 54/93** for this pin; doubling that +4 only gives the scale, not #37 attribution or a validated public result. **59 affected**. Correctly bound bore placements were all skipped; standing-tray accounts for the other six unsupported placements. Test approach clearance and alignment before promotion: Scene-B08's public s0 still found no safe upright pose. If the insertion fails, don't count a dependent ordered placement as complete.
+2. **Use part geometry and retention feedback for grasp and carry.** Plan for **~5 of 7** single-blocker reps (six M16 tray grasps, one washer lost on the way to the tray); two more through-washer reps also need fix 3. All six M16s were the correct parts, stayed on the table, and gave three empty post-lift readings. The three washer drops had positive post-lift readings and went empty before insertion/release. Vary the contact point/height with observed shape after misses, verify retention, and use a carry path that preserves it. Do not implement this as a seed or task exception.
+3. **Provide a fresh held-part pose after lift before reorientation, then verify the dependent seat.** Plan for **~3 of 4** single-blocker reps. Four washer goals were satisfied and the bolt was held, but `REORIENT` found no scene newer than lift and entered DONE; `ScenePolicy` has no post-lift dispatch to update that pose. The other two also lost the washer during carry. A failed pose refresh should trigger bounded reacquisition or a safe exit, not a stale-pose insert. Standing-tray (six affected) is a separate new skill with no tested recovery rate, not a #37 fix.
+
+| Scripted PR | Bucket | Transfer to B41 |
+|---|---|---|
+| #37 | Placement unbound (unsupported direct bore); grasp, transport and insert/seat for that skill; side-view nut reacquisition | Controller geometry and skills are reusable with ScenePolicy wiring; the TeamPolicy regrasp/nut refresh callbacks aren't invoked by the B41 entry point. Preserve the existing through-washer path. It doesn't add standing-tray or change ScenePolicy's held-pose gate. |
+| #48 | Scene read wrong (dim-light thresholds and wrist gripper mask) | Not a drop-in: B41 reads the current scene with learned wrist inference, not those classical thresholds. Relevant only to an analogous learned robustness fix or a deliberate fallback. |
+| #52 | Scene read wrong (brightness); grasp (reacquire toppled pocket nut) | Port the landing-pose reacquisition idea into B41's existing relook, not the scripted threshold or entry code. No primary toppled-nut failure in these rows. |
+| #55 | Grasp (extend #52's post-topple search to the push endpoint) | Same adaptation as #52; no coverage for bolt reorientation or for these washer carry drops. |
+| #53 | Scene read wrong / placement unbound from missing instructed parts (extra survey) | Use the instruction-aware trigger with B41's learned wrist survey if needed; no primary missing-part cases here. |
+| #54 | Scene read wrong / placement unbound from bad side-assisted classification (wrist-ID retry) | No direct transfer: B41 lacks TeamPolicy's side-fused/classical wrist-origin tracks. The six tray misses already bound the right M16 and are grasp failures. |
+
 ### Modal job registry
 
 **@Sean @Ricktho @Mohamad @Matteo:** Before launching any Modal job, check this registry for overlap and add a row here (or send it to Devin to register first). Name one owner, the workspace, GPU request, dollar cap, and the exact artifact or eval inputs. Add the app ID and results when available. Reuse cached baseline episodes and existing datasets; if another job already covers your inputs, coordinate with its owner rather than launching again.
