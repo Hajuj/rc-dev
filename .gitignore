@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.DS_Store
+runs/
+data/
+weights/
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.ckpt
+*.mp4
