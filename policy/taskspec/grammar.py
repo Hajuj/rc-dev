@@ -61,7 +61,7 @@ class Program:
 
 # ---------------------------------------------------------------------------------------------- text
 
-_TOKEN = re.compile(r"m\d+(?:x\d+)?|\d+(?:\.\d+)?mm|\d+(?:\.\d+)?|[a-z]+(?:-[a-z]+)*|[;,.]")
+_TOKEN = re.compile(r"m\d+(?:x\d+)?|\d+(?:\.\d+)?mm|\d+(?:\.\d+)?|[a-z]+(?:-[a-z]+)*|[;,.:]")
 _METRIC = re.compile(r"^m(\d+)(?:x(\d+))?$")
 _MM = re.compile(r"^(\d+(?:\.\d+)?)mm$")
 _NUMBER_WORDS = {"two": 2, "three": 3}
@@ -72,6 +72,8 @@ def normalise(text: str) -> str:
     t = re.sub(r"\bm\s*(\d+)\s*(?:x|by)\s*(\d+)\b", r"m\1x\2", t)
     t = re.sub(r"\bm\s+(\d+)\b", r"m\1", t)
     t = re.sub(r"(\d+(?:\.\d+)?)\s*(?:mm|millimet(?:re|er)s?)\b", r"\1mm", t)
+    # "the bolt's hole" = its matching hole; "the bolt's shank" = the bolt.
+    t = re.sub(r"\b(?:bolt|screw|nut|washer)'s\s+(?=(?:matching\s+|own\s+)?(?:hex\s+)?(?:hole|bore|pocket|seat|socket))", "its ", t)
     t = re.sub(r"\b(\w+)'s\b", r"\1", t)
     t = t.replace("'", "")
     return t
@@ -83,7 +85,7 @@ def tokenise(text: str) -> list[str]:
 
 # ------------------------------------------------------------------------------------------- clauses
 
-_CLAUSE_SPLIT = frozenset({";", ".", ",", "and", "before", "after", "once", "first", "plus", "also", "while"})
+_CLAUSE_SPLIT = frozenset({";", ".", ",", ":", "and", "before", "after", "once", "first", "plus", "also", "while"})
 
 
 def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool]:
@@ -277,6 +279,9 @@ def _parse_clause(clause: list[str]) -> Step | None:
         if marker and m.noun in C.PRONOUNS and subject_kind is PartKind.WASHER:
             on_ref = PartRef(kind=PartKind.BOLT)    # "... then put the washer onto it"
             break
+        if m.noun in C.PRONOUNS and subject_kind is PartKind.BOLT and marker in C.ON_MARKERS_BOLT_THROUGH:
+            on_ref = PartRef(kind=PartKind.WASHER)  # "... then put the bolt through it"
+            break
     seat = SeatRef()
     if seats:
         s = seats[0]
@@ -285,13 +290,16 @@ def _parse_clause(clause: list[str]) -> Step | None:
         seat = SeatRef(kind=kind, match=(kind != SEAT_TRAY and (s.mods.match or not explicit)),
                        size=s.mods.size, metric=s.mods.metric, size_mm=s.mods.length_mm)
     pose = ""
-    if standing and subject_kind is PartKind.BOLT and on_ref is None:
-        pose = POSE_STANDING
-        if not seat.kind:
+    bolt_like = subject_kind is PartKind.BOLT or subject.noun in C.PRONOUNS
+    if standing and bolt_like and on_ref is None and seat.kind in ("", SEAT_TRAY):
+        pose = POSE_STANDING                     # standing is a tray pose; "stand it in its hole" is an insert
+        if not seat.kind and not seat.match:
             seat = SeatRef(kind=SEAT_TRAY)
     verb = clause[0] if clause else ""
     if not seat.kind and on_ref is None and verb.startswith(_SEATING_VERBS):
         seat = SeatRef(kind="", match=True)
+    if not seat.kind and subject_kind is PartKind.BOLT and on_ref is not None:
+        seat = SeatRef(kind=SEAT_HOLE, match=True)   # a bolt through a washer always ends in a hole
     return Step(part=_part_ref(subject, near, far), seat=seat, on=on_ref, pose=pose)
 
 
@@ -312,12 +320,48 @@ def parse_text(instruction: str) -> Program:
         return Program(steps=(), ordered=False, text=instruction)
 
 
+def _is_negative(clause: list[str]) -> bool:
+    """"not the washer", "leave the other nut alone", "ignore the bolt": parts to leave where they are."""
+    if any(t in C.NEGATION_WORDS for t in clause):
+        return True
+    return bool(clause) and clause[0] in C.LEAVE_VERBS and not any(
+        t in C.TRAY_WORDS or t in C.HOLE_WORDS or t in C.POCKET_WORDS for t in clause)
+
+
+def _is_size_word(tok: str) -> bool:
+    return (tok in C.MIN_WORDS or tok in C.MAX_WORDS or tok in C.MID_WORDS
+            or _METRIC.match(tok) is not None or _MM.match(tok) is not None)
+
+
+def _complete_ellipsis(clauses: list[list[str]]) -> list[list[str]]:
+    """"the shorter and the longer bolt": give a noun-less sized clause the next clause's part noun."""
+    out = [list(c) for c in clauses]
+    for i, clause in enumerate(out):
+        if _mentions_part(clause) or not any(_is_size_word(t) for t in clause):
+            continue
+        nxt = next((t for c in out[i + 1:] for t in c if t in C.KIND_WORDS), None)
+        if nxt is not None:
+            clause.append(nxt)
+    return out
+
+
+def _same_part(a: PartRef, b: PartRef) -> bool:
+    return a == b and a.kind is not None and not a.plural and not a.other
+
+
+def _merge_seat(first: Step, second: Step) -> Step:
+    """One part named twice ("find the hole that fits the bolt and insert the bolt")."""
+    seat = first.seat if first.seat.kind else second.seat if second.seat.kind else first.seat if first.seat.match else second.seat
+    return Step(part=first.part, seat=seat, on=first.on or second.on, pose=first.pose or second.pose)
+
+
 def _parse_text(instruction: str) -> Program:
     tokens = tokenise(instruction)
     text = " ".join(tokens)
     clauses, ordered = _split_clauses(tokens)
     if any(p in text for p in C.ANY_ORDER_PHRASES):
         ordered = False
+    clauses = _complete_ellipsis([c for c in clauses if not _is_negative(c)])
     merged: list[list[str]] = []
     for clause in clauses:
         if merged and not _mentions_part(clause):
@@ -329,17 +373,31 @@ def _parse_text(instruction: str) -> Program:
         step = _parse_clause(clause)
         if step is None:
             continue
-        if step.part.kind is None and not step.part.pronoun and steps:
+        if steps and step.part == PartRef():
+            continue                           # "...: its matching one" restates the seat, not a new part
+        if step.part.kind is None and not step.part.pronoun and not step.part.plural and steps:
             step = replace(step, part=replace(step.part, kind=steps[-1].part.kind))   # "the smaller one"
         if step.part.pronoun and steps:
             prev = steps[-1]
             if not _has_seat(prev):            # "pick up the bolt and place it in the tray"
                 steps[-1] = replace(step, part=prev.part)
-                continue
+            elif step.pose and prev.seat.kind in ("", SEAT_TRAY):   # "... into the tray and stand it on its head"
+                steps[-1] = replace(prev, pose=step.pose, seat=SeatRef(kind=SEAT_TRAY))
+            continue                           # "... and let go of it there", "centred on it"
+        if steps and _same_part(steps[-1].part, step.part):
+            steps[-1] = _merge_seat(steps[-1], step)
+            continue
         steps.append(step)
-    # "Put the bolt and the nut in the tray": a seatless step takes the next step's seat.
+    # "Both parts go on the fixture: the bolt in ..., the nut in ...": a kindless group is only a heading.
+    if any(s.part.kind is not None for s in steps):
+        steps = [s for s in steps if s.part.kind is not None]
+    # "Put the bolt and the nut in the tray": a seatless step takes the next step's seat ...
     for i in range(len(steps) - 2, -1, -1):
         if not _has_seat(steps[i]) and _has_seat(steps[i + 1]):
             nxt = steps[i + 1]
             steps[i] = replace(steps[i], seat=nxt.seat, pose=nxt.pose if steps[i].part.kind is PartKind.BOLT else "")
+    # ... or, at the end ("put the nut in the tray, and the washer too"), the previous step's seat.
+    for i in range(1, len(steps)):
+        if not _has_seat(steps[i]) and _has_seat(steps[i - 1]):
+            steps[i] = replace(steps[i], seat=steps[i - 1].seat)
     return Program(steps=tuple(steps), ordered=ordered and len(steps) > 1, text=instruction)

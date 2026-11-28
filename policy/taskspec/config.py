@@ -49,6 +49,10 @@ ON_MARKERS_BOLT_THROUGH = frozenset({"through", "thru", "via"})          # bolt 
 ON_MARKERS_WASHER_ON = frozenset({"onto", "on", "around", "over", "down"})  # washer onto a bolt
 ON_MARKERS_WITH = frozenset({"with", "under", "beneath", "below"})        # bolt with the washer under its head
 
+# Clauses that name a part to leave alone.
+NEGATION_WORDS = frozenset({"not", "dont", "never", "alone", "untouched", "except", "without", "nor"})
+LEAVE_VERBS = frozenset({"leave", "ignore", "skip", "keep"})
+
 # Clause separators and order markers.
 ORDER_WORDS = frozenset({"then", "afterwards", "afterward", "next", "finally", "later", "subsequently", "lastly"})
 ANY_ORDER_PHRASES = ("any order", "either order", "whichever order", "order does not matter",

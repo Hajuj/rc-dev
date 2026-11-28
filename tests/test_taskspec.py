@@ -239,3 +239,33 @@ def test_parse_never_raises_on_garbage() -> None:
 def test_kit_ids_in_tests_exist() -> None:
     for kit_id in (B16, B24, B30, N24, N30, N36, W33):
         assert kit_id in KIT
+
+
+# ---------------------------------------------------------------------- held-out: tools/tasks_extra
+
+EXTRA_DIR = Path(__file__).resolve().parents[1] / "tools" / "tasks_extra"
+
+
+def _extra_cases() -> list[tuple[str, SceneEstimate, list[tuple[str, str, str, str]]]]:
+    cases = []
+    for path in sorted(EXTRA_DIR.glob("*.json")):
+        task = json.loads(path.read_text(encoding="utf-8"))
+        for variant in task.get("variants") or [task]:
+            parts = {p["id"]: (p["part"], tuple(p["spawn"]["xy"])) for p in variant["parts"]}
+            for i, c in enumerate(task.get("clutter", [])):
+                parts[f"clutter{i}"] = (c["part"], CLUTTER_XY[i % len(CLUTTER_XY)])
+            scene = scene_of(parts)
+            goals = [(g["part"], g.get("seat", ""), g.get("on", ""), g.get("pose", "")) for g in variant["goals"]]
+            for inst in variant.get("instructions") or task.get("instructions", []):
+                if isinstance(inst, str):          # `when` phrasings depend on the spawn draw
+                    cases.append((inst, scene, goals))
+    return cases
+
+
+def test_tasks_extra_phrasings_resolve_to_their_goals() -> None:
+    cases = _extra_cases()
+    if not cases:
+        pytest.skip("no tools/tasks_extra tasks")
+    wrong = [text for text, scene, goals in cases if sorted(placements(parse(text, scene))) != sorted(goals)]
+    assert not wrong, wrong
+    assert len(cases) >= 200
