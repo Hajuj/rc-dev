@@ -113,6 +113,26 @@ def test_snapshot_mismatch_does_not_publish_episode(tmp_path, transcript):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("room", ["..", "office/workshop", "office\\workshop"])
+def test_rejects_unsafe_engine_room(tmp_path, transcript, room):
+    task, _, _, responses, _ = transcript
+    responses[0]["render_pose"]["room"] = room
+    with pytest.raises(ValueError, match="invalid episode room"):
+        record_gt.record_episode("http://engine", tmp_path, task, 3, "public", None, 3, 1, None)
+    assert not list(tmp_path.iterdir())
+
+
+def test_rejects_destination_resolving_outside_output(tmp_path, transcript):
+    task, _, _, _, _ = transcript
+    out = tmp_path / "out"
+    out.mkdir()
+    outside = tmp_path / "outside"
+    (out / "example_s3_office_public").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="outside the output directory"):
+        record_gt.record_episode("http://engine", out, task, 3, "public", None, 3, 1, None)
+    assert not outside.exists()
+
+
 def test_task_pack_only_indexes_public_tabletop_tasks(tmp_path):
     public = {"task_id": "extra", "kind": "tabletop", "visibility": "public", "goals": []}
     (tmp_path / "tasks.json").write_text(json.dumps({"tasks": [

@@ -6,6 +6,7 @@ import base64
 import itertools
 import json
 import math
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -170,9 +171,16 @@ def record_episode(engine: str, out: Path, task: dict, seed: int, profile: str, 
     meta = episode_metadata(task, seed, result, frame_every)
     if meta["profile"] != profile or (room is not None and meta["room"] != room):
         raise ValueError("engine did not apply the requested room/profile")
+    for field in ("task", "room", "profile"):
+        value = meta[field]
+        if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]+", value) is None:
+            raise ValueError(f"invalid episode {field}: {value!r}")
     name = f"{meta['task']}_s{seed}_{meta['room']}_{profile}"
+    out = out.resolve()
     destination = out / name
-    if destination.exists():
+    if destination.resolve().parent != out:
+        raise ValueError("episode destination is outside the output directory")
+    if destination.exists() or destination.is_symlink():
         raise FileExistsError(destination)
     tracker.reset()
     max_error = 0.0
