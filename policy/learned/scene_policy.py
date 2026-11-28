@@ -240,7 +240,7 @@ class ScenePolicy(Policy):
         if (controller is None or self.scene_reader is None or grip is None
                 or grip <= controller.params.empty_grip_reading or controller.lift_observation is None):
             return
-        from policy.learned.held_pose import observe_held_bolt
+        from policy.learned.held_pose import observe_held_bolt, reframe_held_part
 
         _, part = self._current(ep)
         q = _joint_pos(obs)
@@ -251,9 +251,10 @@ class ScenePolicy(Policy):
         reading = self.scene_reader.read(image, camera)
         if reading is None:
             return
-        held = observe_held_bolt(part, controller.lift_observation, self.kin.tcp(q), camera, reading.parts)
+        measured = self.kin.tcp(q)
+        held = observe_held_bolt(part, controller.lift_observation, measured, camera, reading.parts)
         if held is not None:
-            controller.observe_held_part(held)
+            controller.observe_held_part(reframe_held_part(held, measured, self.kin.tcp(self.state.target)))
 
     # ------------------------------------------------------------ perception
 

@@ -18,6 +18,13 @@ MAX_CENTER_SHIFT_M = 0.025
 MAX_HEADING_SHIFT_RAD = math.radians(35)
 
 
+def reframe_held_part(part: PartEstimate, measured: Pose, commanded: Pose) -> PartEstimate:
+    rotation = commanded.rotation @ measured.rotation.T
+    position = commanded.position + rotation @ (np.asarray(part.position) - measured.position)
+    return replace(part, position=tuple(float(v) for v in position),
+                   orientation=_matrix_quat(rotation @ quat_to_matrix(part.orientation)))
+
+
 def observe_held_bolt(
     part: PartEstimate, pickup: Pose, lifted: Pose, camera: Camera, detections: Sequence[PartDetection],
 ) -> PartEstimate | None:
