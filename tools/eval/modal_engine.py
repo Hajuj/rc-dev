@@ -1,0 +1,206 @@
+"""B21: the public rc_engine on Modal GPUs (EGL rendering), as a reusable image plus functions.
+
+    modal run -m tools.eval.modal_engine::bench                   # 1,200-step reps, prints steps/s and the GL backend
+    modal run -m tools.eval.modal_engine::bench --engines 4       # 4 engine processes in one container, in parallel
+    modal run -m tools.eval.modal_engine::serve --hours 3         # engine(s) behind tunnel URLs for a remote driver
+
+Run from the repo root with your own Modal profile (`MODAL_PROFILE=<workspace>` if it is not the active one).
+The engine source comes from the local contestant pack (`pack/engine`, git-ignored; `bash tools/get_pack.sh <zip>`),
+or from `$RC_PACK_DIR/engine`.
+
+Other Modal apps (eval, datagen, expert rollouts) reuse `engine_image` and `EngineProcesses`: the engine server runs
+one episode at a time, so parallel rollouts use one engine process per port inside one GPU container.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from types import TracebackType
+
+try:
+    import modal
+except ImportError as exc:  # dev-only: Modal is not in the judged image, which scans every .py (KSI-019)
+    raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ENGINE_SRC = Path(os.environ.get("RC_PACK_DIR", REPO_ROOT / "pack")) / "engine" / "rc_engine"
+ENGINE_DIR = "/opt/engine"  # holds the rc_engine package inside the container
+BASE_PORT = 8090
+# `RC_ENGINE_GPU=none` runs everything on CPU (OSMesa, ~3 steps/s): a plumbing check, not a speed number.
+GPU: str | None = None if os.environ.get("RC_ENGINE_GPU", "L4") == "none" else os.environ.get("RC_ENGINE_GPU", "L4")
+REP_STEPS = 1200
+HEALTH_TIMEOUT_S = 300.0
+HOLD = {"type": "joint_delta", "values": [0.0] * 6, "gripper": 1.0}
+
+engine_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("libegl1", "libgl1", "libglx-mesa0", "libgl1-mesa-dri", "libosmesa6")
+    .pip_install("mujoco==4.0.1", "numpy==2.4.6", "pillow==13.0.0")
+    .env({
+        "NVIDIA_DRIVER_CAPABILITIES": "all",
+        "PYTHONUNBUFFERED": "1",
+        "RC_EMBODIMENT": "ur12e_robotiq_2f140",
+    })
+    .add_local_dir(ENGINE_SRC, f"{ENGINE_DIR}/rc_engine", ignore=["**/__pycache__"])
+    .add_local_python_source("tools")
+)
+
+app = modal.App("rc-engine")
+
+
+_RENDERER_PROBE = (
+    "import mujoco; from OpenGL import GL; ctx = mujoco.GLContext(64, 48); ctx.make_current(); "
+    "print(GL.glGetString(GL.GL_RENDERER).decode()); ctx.free()"
+)
+
+
+def gl_renderer(backend: str) -> str | None:
+    """The OpenGL renderer string under MUJOCO_GL=backend, or None if no context can be made.
+    Mesa's EGL also works without a GPU ("llvmpipe"), so check this to know rendering is on the GPU."""
+    env = {**os.environ, "MUJOCO_GL": backend, "PYOPENGL_PLATFORM": backend}
+    out = subprocess.run(["python", "-c", _RENDERER_PROBE], env=env, capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        print(f"[modal_engine] {backend} probe failed: {out.stderr.strip()[-400:]}", flush=True)
+        return None
+    return out.stdout.strip().splitlines()[-1]
+
+
+def gl_backend() -> str:
+    """EGL when an offscreen context works here (GPU, or Mesa software without one), else OSMesa."""
+    renderer = gl_renderer("egl")
+    print(f"[modal_engine] EGL renderer: {renderer}", flush=True)
+    return "egl" if renderer else "osmesa"
+
+
+def _get_json(url: str, timeout: float = 5.0) -> dict:
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
+        return json.loads(resp.read())
+
+
+def post_json(url: str, body: dict, timeout: float = 60.0) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:  # re-raise as a plain error: HTTPError does not pickle back through Modal
+        raise RuntimeError(f"{url} -> HTTP {exc.code}: {exc.read()[:500]!r}") from None
+
+
+class EngineProcesses:
+    """Start `count` engine servers on consecutive ports and stop them on exit."""
+
+    def __init__(self, count: int = 1, host: str = "127.0.0.1", base_port: int = BASE_PORT,
+                 gl: str | None = None, extra_args: tuple[str, ...] = ()) -> None:
+        self.count, self.host, self.base_port = count, host, base_port
+        self.gl = gl or gl_backend()
+        self.extra_args = extra_args
+        self.procs: list[subprocess.Popen[bytes]] = []
+
+    @property
+    def urls(self) -> list[str]:
+        return [f"http://127.0.0.1:{self.base_port + i}" for i in range(self.count)]
+
+    def __enter__(self) -> EngineProcesses:
+        env = {**os.environ, "MUJOCO_GL": self.gl}
+        for i in range(self.count):
+            cmd = ["python", "-m", "rc_engine", "--host", self.host, "--port", str(self.base_port + i), *self.extra_args]
+            self.procs.append(subprocess.Popen(cmd, cwd=ENGINE_DIR, env=env))
+        deadline = time.monotonic() + HEALTH_TIMEOUT_S
+        for url, proc in zip(self.urls, self.procs):
+            while True:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"engine on {url} exited with {proc.returncode}")
+                try:
+                    ready = _get_json(f"{url}/readyz")
+                except (urllib.error.URLError, ConnectionError, TimeoutError):
+                    ready = {}
+                if ready.get("error"):
+                    raise RuntimeError(f"engine on {url} failed to load: {ready['error']}")
+                if ready.get("ready"):
+                    break
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"engine on {url} not ready after {HEALTH_TIMEOUT_S:.0f} s")
+                time.sleep(0.5)
+        print(f"[modal_engine] {self.count} engine(s) up, MUJOCO_GL={self.gl}: {', '.join(self.urls)}", flush=True)
+        return self
+
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None,
+                 tb: TracebackType | None) -> None:
+        for proc in self.procs:
+            proc.terminate()
+        for proc in self.procs:
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+@dataclass
+class RepTiming:
+    url: str
+    task: str
+    seed: int
+    steps: int
+    seconds: float
+    steps_per_s: float
+    done: bool
+    score: float
+
+
+def hold_rep(url: str, task: str, seed: int, steps: int = REP_STEPS) -> RepTiming:
+    """One repetition of held actions, one action per /step like the judged runner."""
+    reset = post_json(f"{url}/reset", {"task_id": task, "seed": seed, "max_steps": steps})
+    episode, step, done, score = reset["episode_id"], 0, False, 0.0
+    start = time.perf_counter()
+    while not done and step < steps:
+        out = post_json(f"{url}/step", {"episode_id": episode, "step": step, "action": HOLD})
+        step, done, score = out["step"], out["done"], out.get("score", 0.0)
+    seconds = time.perf_counter() - start
+    return RepTiming(url, task, seed, step, round(seconds, 2), round(step / seconds, 1), done, round(score, 2))
+
+
+def _nvidia_name() -> str:
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=20)
+        return out.stdout.strip() or out.stderr.strip()
+    except FileNotFoundError:
+        return "no nvidia-smi"
+
+
+@app.function(image=engine_image, gpu=GPU, timeout=3600, cpu=8)
+def bench_remote(engines: int = 1, task: str = "bolt_to_tray", steps: int = REP_STEPS) -> dict:
+    with EngineProcesses(engines) as eng:
+        with ThreadPoolExecutor(max_workers=engines) as pool:
+            reps = list(pool.map(lambda iu: hold_rep(iu[1], task, iu[0], steps), enumerate(eng.urls)))
+        gl = eng.gl
+    total = sum(r.steps for r in reps) / max(r.seconds for r in reps)
+    return {"gpu": _nvidia_name(), "gl": gl, "renderer": gl_renderer(gl), "engines": engines,
+            "aggregate_steps_per_s": round(total, 1), "reps": [asdict(r) for r in reps]}
+
+
+@app.function(image=engine_image, gpu=GPU, timeout=24 * 3600, cpu=8)
+def serve_remote(hours: float = 3.0, engines: int = 1) -> None:
+    with EngineProcesses(engines, host="0.0.0.0") as eng, ExitStack() as stack:
+        for i in range(engines):
+            tunnel = stack.enter_context(modal.forward(BASE_PORT + i))
+            print(f"[modal_engine] engine {i} (MUJOCO_GL={eng.gl}): {tunnel.url}", flush=True)
+        time.sleep(hours * 3600)
+
+
+@app.local_entrypoint()
+def bench(engines: int = 1, task: str = "bolt_to_tray", steps: int = REP_STEPS) -> None:
+    print(json.dumps(bench_remote.remote(engines, task, steps), indent=2))
+
+
+@app.local_entrypoint()
+def serve(hours: float = 3.0, engines: int = 1) -> None:
+    serve_remote.remote(hours, engines)
