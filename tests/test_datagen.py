@@ -33,17 +33,18 @@ def test_smoke_grid():
         sweep("bolt_to_tray", "0", "all", "public", 5)
 
 
-def test_perception_grid_balances_both_profiles_and_every_room():
+@pytest.mark.parametrize(("episodes", "counts"), [(2000, {7, 8}), (8000, {31, 32})])
+def test_perception_grid_balances_both_profiles_and_every_room(episodes, counts):
     tasks = [f"task_{i}" for i in range(32)]
 
     def room_at(seed, profile):
         return ROOMS[(seed + (profile == "eval")) % len(ROOMS)]
 
-    jobs = perception_sweep(tasks, 2000, room_at)
-    assert len(jobs) == len(set(jobs)) == 2000
+    jobs = perception_sweep(tasks, episodes, room_at)
+    assert len(jobs) == len(set(jobs)) == episodes
     cells = Counter((task, room, profile) for task, seed, room, profile in jobs)
     assert len(cells) == 32 * 4 * 2
-    assert set(cells.values()) == {7, 8}
+    assert set(cells.values()) == counts
     assert all(room == room_at(seed, profile) for _, seed, room, profile in jobs)
     with pytest.raises(ValueError, match="one episode per task/profile/room"):
         perception_sweep(tasks, 255, room_at)

@@ -12,7 +12,7 @@ From the repo root with the verified venue pack installed and Modal's
 `huggingface` secret available:
 
 ```sh
-modal run -m tools.datagen.modal_app --task bolt_to_tray,ex_bolt_m16_to_tray \
+modal run -m tools.datagen.modal_app::main --task bolt_to_tray,ex_bolt_m16_to_tray \
   --seeds 0-12 --rooms all --episodes 100 --steps 240 --workers 4 \
   --repo-name b20-datagen-smoke
 ```
@@ -48,26 +48,30 @@ modal run -m tools.datagen.modal_app::perception --benchmark --backend cpu
 modal run -m tools.datagen.modal_app::perception --benchmark --backend l4
 ```
 
-Multiply each pilot's reported worker-seconds per episode by 2,000 and by
+Multiply each pilot's reported worker-seconds per episode by the episode target and by
 its worker rate (4 CPUs + 8 GiB, plus L4 on GPU). Choose the cheaper backend,
 allow for CPU publication and volume storage, then run:
 
 ```sh
-modal run -m tools.datagen.modal_app::perception --backend <cpu-or-l4> \
-  --episodes 2000 --repo-name b20-perception-labels
+modal run --detach -m tools.datagen.modal_app::perception --backend <cpu-or-l4> \
+  --episodes 8000 --repo-name b20-perception-labels --background
 ```
 
-Each task, room and profile gets 8–9 episodes for the current 31-task pack.
+At 8,000 episodes, each of the 31 tasks × four rooms × two profiles gets
+32–33 seeds. These are all the rooms, profiles, and public tabletop tasks
+available with the venue pack and task extensions.
 The app selects seeds using the engine's room draw and checks the actual
-room after reset. Up to 32 containers process 16 episodes per batch.
+room after reset. Up to 64 containers process 16 episodes per batch.
 The B35 scripted wrist-view sweep records 16 steps and samples frames every
 four steps, with separate goal images. No training demo or LeRobot export
 is produced; success is recorded but is not a selection criterion.
 
-At the smoke estimate's rates, the 125 batch timeouts of 15 minutes each
-bound requested L4 capture compute to about $33; two hours of CPU publication
-adds about $0.25, excluding startup, storage and any retry. Check the pilot
-estimate before the full launch against the $60 approval.
+At the smoke estimate's rates, the 500 batch timeouts of 15 minutes each
+bound requested L4 capture compute to about $132; two hours of CPU publication
+and three hours of orchestration add under $0.45, excluding startup, storage
+and any retry. The detached Modal workflow handles publication after capture;
+record its function call ID to retrieve the final result. Check the pilot
+estimate before the full launch against the $150 approval.
 
 ## Dataset layout
 

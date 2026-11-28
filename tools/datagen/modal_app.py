@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -25,19 +26,19 @@ from tools.datagen.metadata import dataset_card, load_catalog, perception_card
 from tools.eval.modal_engine import ENGINE_DIR, ENGINE_SRC, GPU, REPO_ROOT, EngineProcesses, engine_image
 from tools.modal_common import HF_SECRET, OUT_VOLUME
 
-app = modal.App("rc-datagen", tags={"project": "b20-datagen"})
+app = modal.App("rc-datagen", tags={"project": "b20-datagen", "run": os.environ.get("B20_BILLING_RUN", "datagen")})
 CAPTURE_CPUS = 4
 CAPTURE_MEMORY_MIB = 8192
 EXPORT_CPUS = 4
 EXPORT_MEMORY_MIB = 8192
 PACK_REVISION = ENGINE_SRC.parents[1] / "PUBLISHED_FROM"
-PERCEPTION_WORKERS = 32
+PERCEPTION_WORKERS = 64
 PERCEPTION_BATCH = 16
+PERCEPTION_MAX_EPISODES = 8000
 SCAN_STEPS = 16
 SCAN_FRAME_EVERY = 4
 capture_image = (
-    engine_image.env({"PYTHONPATH": ENGINE_DIR, "OPENBLAS_NUM_THREADS": "1"})
-    .add_local_python_source("policy")
+    engine_image.add_local_python_source("policy")
     .add_local_file(REPO_ROOT / "policy/kinematics_model.xml", "/root/policy/kinematics_model.xml")
     .add_local_dir(REPO_ROOT / "tools/tasks_extra", "/root/tools/tasks_extra", ignore=["**/__pycache__"])
     .add_local_file(REPO_ROOT / "tools/eval/profiles/eval.json", "/root/tools/eval/profiles/eval.json")
@@ -61,6 +62,7 @@ def capture(run: str, start: int, jobs: list[tuple[str, int, str | None]], profi
 def _capture(run: str, start: int, jobs: list[tuple[str, int, str | None, str]], steps: int,
              part_catalog: dict[str, dict], scan: bool = False) -> dict:
     started = time.perf_counter()
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "opencv-python-headless==4.13.0.92"],
                    check=True)
     from policy.controller import Controller
@@ -238,13 +240,15 @@ def main(task: str = "bolt_to_tray", seeds: str = "0-9", rooms: str = "all", pro
 
 @app.local_entrypoint()
 def perception(benchmark: bool = False, backend: str = "l4", episodes: int = 2000,
-               repo_name: str = "b20-perception-labels") -> None:
+               repo_name: str = "b20-perception-labels", background: bool = False) -> None:
     from tools.datagen.rollout import perception_sweep
     from tools.eval.packs import EVAL_PROFILE, TASKS_EXTRA
     from tools.train.perception.record_gt import load_tasks
 
     if backend not in ("cpu", "l4") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", repo_name):
         raise ValueError("expected cpu or l4 and a bare HF dataset name")
+    if not 1 <= episodes <= PERCEPTION_MAX_EPISODES:
+        raise ValueError(f"expected 1–{PERCEPTION_MAX_EPISODES} episodes")
     pack = PACK_REVISION.read_text().strip()
     if not pack.startswith("f864e36a"):
         raise ValueError("perception capture requires the f864e36a venue pack")
@@ -261,9 +265,20 @@ def perception(benchmark: bool = False, backend: str = "l4", episodes: int = 200
     profiles = {profile: variation.profile_named(profile) for profile in ("public", "eval")}
     jobs = perception_sweep(tasks, episodes, lambda seed, profile: variation.draw_room(seed, profiles[profile]))
     part_catalog = load_catalog(ENGINE_SRC / "assets/fasteners/manifest.json")
-    worker = scan_cpu if backend == "cpu" else scan_l4
     run = f"b20-perception-{uuid4().hex}"
     print(f"Recording {len(jobs)} scans on {backend} into rc-out:/{run} from pack {pack}", flush=True)
+    if benchmark:
+        _scan_batches(run, jobs, part_catalog, backend)
+    elif background:
+        call = perception_pipeline.spawn(run, jobs, part_catalog, backend, repo_name, pack)
+        print(f"Detached perception call: {call.object_id}", flush=True)
+    else:
+        print(json.dumps(perception_pipeline.remote(run, jobs, part_catalog, backend, repo_name, pack)), flush=True)
+
+
+def _scan_batches(run: str, jobs: list[tuple[str, int, str, str]], part_catalog: dict[str, dict],
+                  backend: str) -> list[dict]:
+    worker = scan_cpu if backend == "cpu" else scan_l4
     started = time.perf_counter()
     captures = list(worker.starmap((run, i, jobs[i:i + PERCEPTION_BATCH], part_catalog)
                                    for i in range(0, len(jobs), PERCEPTION_BATCH)))
@@ -272,6 +287,15 @@ def perception(benchmark: bool = False, backend: str = "l4", episodes: int = 200
                       "worker_seconds": sum(batch["seconds"] for batch in captures),
                       "bytes": sum(e["bytes"] for e in results),
                       "capture_wall_seconds": round(time.perf_counter() - started, 2)}), flush=True)
-    if not benchmark:
-        result = publish_perception.remote(run, results, repo_name, pack)
-        print(json.dumps({**result, "wall_seconds": round(time.perf_counter() - started, 2)}), flush=True)
+    return results
+
+
+@app.function(image=export_image, cpu=1, memory=1024, timeout=10800)
+def perception_pipeline(run: str, jobs: list[tuple[str, int, str, str]], part_catalog: dict[str, dict],
+                        backend: str, repo_name: str, pack: str) -> dict:
+    started = time.perf_counter()
+    results = _scan_batches(run, jobs, part_catalog, backend)
+    result = publish_perception.remote(run, results, repo_name, pack)
+    summary = {**result, "wall_seconds": round(time.perf_counter() - started, 2)}
+    print(json.dumps(summary), flush=True)
+    return summary
