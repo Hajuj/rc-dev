@@ -79,6 +79,7 @@ MEMORY_MARGIN = 0.85
 FAILURE_P = 0.05  # policy-failure excess over banked must be this significant to fail the gate
 ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
+MIN_GAIN = 1.0  # ranked points: identical completions with slightly better Q/steps give a tight CI but no real gain
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
 # Rep-ending failures on the policy's side (the judge shows them per hidden task: EE #38/#93 had policy_timeout).
@@ -854,7 +855,7 @@ def select() -> dict[str, Any]:
             decision.update(action="keep", reason=f"best gated candidate {cand.name} is the banked best")
         else:
             ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
-            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0)
+            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0 and ci["delta"] >= MIN_GAIN)
             # Until the suite is calibrated against official hidden scores, hidden-proxy gains alone never promote:
             # the public split (which matched official to 0.2 pts on #114) must not get worse either.
             public_ok = (not banked or not SUITE.get("hidden_proxy_uncalibrated")
@@ -868,8 +869,9 @@ def select() -> dict[str, Any]:
                                 f"{res['metrics']['public']['mean_points']:.1f} < banked "
                                 f"{banked['metrics']['public']['mean_points']:.1f} (proxy uncalibrated: #114 hidden 0.00)")
             elif not better:
-                decision.update(action="keep", reason=f"{cand.name} not better than banked beyond seed noise "
-                                                       f"(Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, {ci['hi']:+.2f}])")
+                decision.update(action="keep", reason=f"{cand.name} not better than banked by ≥ {MIN_GAIN:g} pt beyond "
+                                                       f"seed noise (Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, "
+                                                       f"{ci['hi']:+.2f}])")
             elif not decision["on_origin"]:
                 decision.update(action="blocked", reason=f"{cand.name} commit is on no origin branch")
             else:
