@@ -1,0 +1,8 @@
+name: scene-v3-bolt-5
+owner: Mohamad
+branch: arch/scene-cand
+sha: a61d3af2a2b8ced7a249151b972292750e9a838b
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: bolt-4 + washer lane (two-stage washer closure, finger clearance on washer grasps, 0.25 m/s carry + 3 mm slow release) + B45 bolt drop recovery + empty-bolt-grasp retry. Lane suite camera 196/220 public, 194/220 eval, 0 stops, 0 reps >=150 N (max 125 N)
