@@ -54,6 +54,7 @@ RELOOK_RADIUS_M = 0.15          # how far a pushed or dropped part may have move
 BLOCK_LOOK_HEIGHT_M = 0.50      # camera height above the table when looking at the block's top face
 MAX_RELOOKS = 8                 # per episode, block looks included
 PART_LOOK, BLOCK_LOOK, VERIFY_LOOK = "part", "block", "verify"
+DROP_LOOK = "drop"
 SLOW_CALL_S = 0.5
 
 Action = dict[str, Any]
@@ -171,7 +172,7 @@ class ScenePolicy(Policy):
         controller = None
         if self.controller_cls is not None:
             try:
-                controller = self.controller_cls(self.kin, self.controller_params)
+                controller = self.controller_cls(self.kin, self.controller_params, visual_recovery=True)
             except Exception as exc:  # noqa: BLE001
                 _log(f"controller init failed ({exc!r}); holding")
         self.episode = Episode(episode_id, controller)
@@ -221,6 +222,10 @@ class ScenePolicy(Policy):
         if ep.look_purpose:
             if self._after_look(ep, obs) or self._queue_return(ep):
                 return self._pop_look(ep, step)
+        elif ep.controller is not None and ep.spec is not None and ep.controller.drop_recovery_xy is not None:
+            if self._queue_drop_look(ep):
+                return self._pop_look(ep, step)
+            ep.controller.resolve_drop_recovery(False, ep.spec.ordered)
         elif (self._needs_verify(ep) and self._queue_block_look(ep, VERIFY_LOOK)) or \
                 (self._needs_relook(ep) and self._queue_relook(ep)):
             return self._pop_look(ep, step)
@@ -435,6 +440,18 @@ class ScenePolicy(Policy):
         ep.relooks += 1
         return True
 
+    def _queue_drop_look(self, ep: Episode) -> bool:
+        _, part = self._current(ep)
+        if part is None or ep.relooks >= MAX_RELOOKS:
+            return False
+        goal_q = self._look_joints(ep.controller.drop_recovery_xy, RELOOK_HEIGHT_M,
+                                   ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
+        if not self._queue_look(ep, goal_q):
+            return False
+        ep.look_purpose, ep.relook_track = DROP_LOOK, part.track_id
+        ep.relooks += 1
+        return True
+
     def _needs_verify(self, ep: Episode) -> bool:
         """True once per release of a washer over a bore: the controller is about to check where it lies."""
         from policy.controller.state_machine import Phase
@@ -474,6 +491,13 @@ class ScenePolicy(Policy):
         if ep.scene is None:
             return False
         camera, image = self._camera(obs), self._rgb(obs, "images", "wrist")
+        if purpose == DROP_LOOK:
+            xy = ep.controller.drop_recovery_xy
+            found = xy is not None and camera is not None and image is not None and self._refresh_part(
+                ep, track, image, camera, drop_xy=xy)
+            ep.controller.resolve_drop_recovery(found, ep.spec.ordered)
+            ep.pick_key = self._pick_key(ep.controller)
+            return False
         if camera is None or image is None:
             return False
         if purpose == PART_LOOK:
@@ -483,11 +507,12 @@ class ScenePolicy(Policy):
         self._refresh_on_block(ep, track, image, camera, verify=purpose == VERIFY_LOOK)
         return False
 
-    def _refresh_part(self, ep: Episode, track: str, image: Any, camera: Any) -> bool:
+    def _refresh_part(self, ep: Episode, track: str, image: Any, camera: Any,
+                      *, drop_xy: tuple[float, float] | None = None) -> bool:
         from policy.learned.scene_reader import refreshed
 
         reading = self.scene_reader.read(image, camera) if self.scene_reader is not None else None
-        update = None if reading is None else refreshed(ep.scene, track, reading.parts, RELOOK_RADIUS_M)
+        update = None if reading is None else refreshed(ep.scene, track, reading.parts, RELOOK_RADIUS_M, drop_xy=drop_xy)
         if update is None:
             _log(f"{ep.episode_id}: relook did not find {track}; keeping the last estimate")
             return False
@@ -523,4 +548,3 @@ class ScenePolicy(Policy):
             return []
         return ep.controller.plan(ep.scene, ep.spec, tuple(float(v) for v in self.state.target),
                                   self.state.gripper, observed_gripper=observed_gripper)[:MAX_CHUNK]
-

@@ -9,9 +9,10 @@ import pytest
 
 pytest.importorskip("mujoco")
 
-from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD  # noqa: E402
+from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD, TABLE_Z_M  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec  # noqa: E402
 from policy.config import DEFAULT_PARAMS, load_params  # noqa: E402
+from policy.controller.grasp import grasp_candidate, retry_grasp  # noqa: E402
 from policy.controller.motion import PlanningError, cartesian_line, joint_move  # noqa: E402
 from policy.controller.state_machine import Controller, Phase  # noqa: E402
 from policy.controller.washer_place import bore_centre  # noqa: E402
@@ -32,6 +33,38 @@ def test_joint_move_respects_step_limit() -> None:
     steps = np.diff(np.vstack([HOME_Q, *path]), axis=0)
     assert np.max(np.abs(steps)) <= 0.045 + 1e-12
     np.testing.assert_allclose(path[-1], np.array(HOME_Q) + [1.0, -0.5, 0.3, 0.0, 2.0, -1.0])
+
+
+def test_retry_grasp_changes_contact_along_shank_without_lowering_pads() -> None:
+    bolt = PartEstimate("b", "bolt_m16x50", (0.52, -0.2, TABLE_Z_M + 0.01), (1, 0, 0, 0))
+    initial = grasp_candidate(bolt, bolt.kit, DEFAULT_PARAMS)
+    lifted = retry_grasp(bolt, initial, 1, DEFAULT_PARAMS)
+    shifted = retry_grasp(bolt, initial, 2, DEFAULT_PARAMS)
+    assert lifted.position[2] == pytest.approx(TABLE_Z_M + DEFAULT_PARAMS.fingertip_clear_tcp_m)
+    np.testing.assert_allclose(lifted.position[:2], bolt.position[:2])
+    assert shifted.position[0] < lifted.position[0]
+    assert shifted.position[1] == lifted.position[1]
+    assert shifted.yaws == initial.yaws
+    assert initial.position[2] < lifted.position[2]
+
+
+def test_visual_carry_loss_discards_remaining_loaded_path(kin, monkeypatch) -> None:
+    controller = Controller(kin, visual_recovery=True)
+    q = np.asarray(HOME_Q)
+    monkeypatch.setattr(kin, "tcp", lambda _q: Pose(np.array([0.5, -0.2, TABLE_Z_M + 0.6]), np.eye(3)))
+    controller.state.phase = Phase.INSERT
+    controller._queue.append((q + 0.01, 0.0))
+    part = PartEstimate("b", "bolt_m16x50", (0.52, -0.2, TABLE_Z_M + 0.01), (1, 0, 0, 0))
+    scene = SceneEstimate(FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0), (part,))
+    spec = TaskSpec((Placement("b", "tray"),))
+    assert controller.plan(scene, spec, tuple(q), 0.0, observed_gripper=0.3)[0]["values"] != [0.0] * 6
+    controller._queue.append((q + 0.01, 0.0))
+    actions = controller.plan(scene, spec, tuple(q), 0.0, observed_gripper=0.07)
+    assert all(a["values"] == [0.0] * 6 and a["gripper"] == 1.0 for a in actions)
+    assert controller.state.retries == 1
+    assert controller.drop_recovery_xy == (0.5, -0.2)
+    controller.resolve_drop_recovery(True, ordered=False)
+    assert controller.state.phase is Phase.PREGRASP and controller.state.placement_index == 0
 
 
 def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
