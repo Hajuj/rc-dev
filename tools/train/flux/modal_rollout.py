@@ -386,8 +386,9 @@ if modal is not None:
     rollout_policy = Path(os.environ.get("RC_FLUX_ROLLOUT_POLICY_DIR", ROOT / "policy"))
     scene_weights = os.environ.get("RC_FLUX_SCENE_WEIGHTS_DIR")
     app = modal.App("rc-b28-flux-rollout", tags=app_tags("rc-b28-flux-rollout"))
+    base_image = flux_image.env({"RC_WEIGHTS_DIR": "/weights"}) if scene_weights else flux_image
     image = (
-        flux_image
+        base_image
         .env({"NVIDIA_DRIVER_CAPABILITIES": "all", "RC_EMBODIMENT": "ur12e_robotiq_2f140",
               "RC_PACK_DIR": "/opt/pack", "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1",
               "TRANSFORMERS_OFFLINE": "1", "HF_HOME": "/scratch/hf", "PYTHONPATH": "/root:/opt/engine",
@@ -402,7 +403,7 @@ if modal is not None:
         .add_local_dir(PACK / "checks" / "rc_checks", "/opt/pack/checks/rc_checks")
     )
     if scene_weights:
-        image = image.add_local_dir(scene_weights, "/weights", ignore=[".cache/**"]).env({"RC_WEIGHTS_DIR": "/weights"})
+        image = image.add_local_dir(scene_weights, "/weights", ignore=[".cache/**"])
 
     @app.function(image=image, gpu="RTX-PRO-6000", cpu=8, memory=65536, timeout=1200,
                   volumes={"/cache": cache.with_mount_options(read_only=True),
