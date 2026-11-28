@@ -298,6 +298,15 @@ training provenance. The 73.3 MiB artifact requires the pinned upstream DROID
 base and encoders and is not a standalone submission. Optimizer state is only
 on the private checkpoint volume.
 
+**Mixed B23 pilot.** The one-window B23 cache smoke passed (62.44 GiB
+sampled combined peak). The 32-window cache (24 B23 and eight organiser windows)
+took 106.34 s after encoder setup and peaked at 63.25 GiB. The one-B200
+25-update mixed pilot completed with first-/last-five mean loss
+**1.50998 → 1.15171** (−23.7%), **1.176 s** median steady update,
+**3.401 windows/s**, and **28.61 GiB** combined sampled peak. This is a
+training-cache result, not held-out evaluation. The step-25 adapter was
+[published](https://huggingface.co/JobSeekers/flux-droid-ur12e-lora/tree/052f2424b8d75f220fb5d13677908f9dc1f4ddbe).
+
 **Full-run estimate from this pilot.** On one B200 at $7.14/h, 512 cached
 windows at ~2.57 s/window (384 B23, 128 organiser) plus encoder setup would take
 ~23–25 min / ~$2.75–$3.00; 400 updates at the pilot's 1.36 s steady mean plus
