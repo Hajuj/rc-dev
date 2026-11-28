@@ -7,6 +7,7 @@ import statistics
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -179,6 +180,67 @@ def detected_fixture(monkeypatch: pytest.MonkeyPatch) -> FixtureEstimate:
     monkeypatch.setattr("policy.perception.fixture.estimate_fixture", lambda *_: fixture)
     monkeypatch.setattr("policy.perception.parts.detect_parts", lambda *_: [])
     return fixture
+
+
+def test_primary_fixture_estimate_is_used(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, detected_fixture: FixtureEstimate,
+) -> None:
+    learned = FixtureEstimate((0.585, 0.04, TABLE_Z_M), -1.32)
+    monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=lambda *_: learned))
+    assert_well_formed(policy.act(sample_obs(0, "learned-primary")))
+    assert policy.episode.scene.fixture == learned
+
+
+def test_missing_learned_fixture_weights_use_classical(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, detected_fixture: FixtureEstimate, tmp_path: Path,
+) -> None:
+    from policy.entry import _load_learned_fixture
+
+    (tmp_path / "model.safetensors").touch()
+    estimator = _load_learned_fixture(tmp_path)
+    assert estimator is None
+    monkeypatch.setattr(policy, "fixture_estimator", estimator)
+    assert_well_formed(policy.act(sample_obs(0, "learned-missing")))
+    assert policy.episode.scene.fixture == detected_fixture
+
+
+def test_learned_fixture_error_uses_classical(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, detected_fixture: FixtureEstimate,
+) -> None:
+    def estimate(*_):
+        raise RuntimeError("fixture inference failed")
+
+    monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=estimate))
+    assert_well_formed(policy.act(sample_obs(0, "learned-error")))
+    assert policy.episode.scene.fixture == detected_fixture
+
+
+@pytest.mark.parametrize(("dx", "yaw_offset"), [(0.011, 0.0), (0.0, math.radians(5.1))])
+def test_fixture_disagreement_waits_for_safe_relook(
+    policy: TeamPolicy, monkeypatch: pytest.MonkeyPatch, detected_fixture: FixtureEstimate,
+    dx: float, yaw_offset: float,
+) -> None:
+    from policy.entry_config import FIXTURE_RETRY_STEPS, LOOK_SETTLE_STEPS
+    from policy.safety import joint_delta
+
+    disagreement = FixtureEstimate((0.58 + dx, 0.04, TABLE_Z_M), -1.3 + yaw_offset)
+    learned = FixtureEstimate((0.585, 0.04, TABLE_Z_M), -1.31)
+    estimates = iter((disagreement, learned))
+    monkeypatch.setattr(policy, "fixture_estimator", SimpleNamespace(estimate=lambda *_: next(estimates)))
+    monkeypatch.setattr("policy.perception.fixture.bright_top_face", lambda wrist: wrist[..., 0])
+
+    def look(ep, xy, height):
+        ep.look_actions.append(joint_delta([0.01, 0, 0, 0, 0, 0], 1.0))
+        return True
+
+    monkeypatch.setattr(policy, "_queue_look", look)
+    obs = sample_obs(0, f"learned-disagree-{dx}-{yaw_offset}")
+    assert not is_hold(policy.act(obs))
+    assert policy.episode.fixture_looks == 1
+    assert policy.episode.scene is None and policy.episode.spec is None
+    assert is_hold(policy.act(dict(obs, step=1)))
+    assert_well_formed(policy.act(dict(obs, step=max(FIXTURE_RETRY_STEPS, 1 + LOOK_SETTLE_STEPS))))
+    assert policy.episode.scene.fixture == learned
 
 
 def test_real_controller_plans_from_grounded_scene(
