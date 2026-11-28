@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -35,7 +36,7 @@ except ImportError as exc:  # dev-only: Modal is not in the judged image, which 
     raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
 
 from tools.eval.modal_engine import GPU, EngineProcesses, gl_renderer
-from tools.run_meta import app_tags, max_gpus
+from tools.run_meta import app_tags, max_gpus, record_run
 from tools.eval.shards import (Job, by_task, judged_pins, lanes, parse_seeds, planned_cost_usd, resolve_tasks,
                                shard_jobs)
 
@@ -44,6 +45,8 @@ PACK_DIR = Path(os.environ.get("RC_PACK_DIR", REPO_ROOT / "pack"))
 LOCK = PACK_DIR / "runtime" / "locks" / "requirements.amd64.txt"
 REMOTE_PACK = "/opt/pack"  # rc_runner + rc_checks inside the container (run_eval reads RC_PACK_DIR)
 REMOTE_ENGINE = "/opt/engine"  # modal_engine.ENGINE_DIR: the engine processes run from here
+EXTRA_TASKS = os.environ.get("RC_EVAL_TASK_PACK_DIR")
+REMOTE_EXTRA_TASKS = Path("/opt/extra-eval-tasks")
 POLICY_BASE_PORT = 8080
 WARMUP_ACTS = 3
 ENGINE_READY_S = 90.0  # engines are ready in seconds, but ~1 start in 4 hangs in warm-up: restart it in place
@@ -51,6 +54,9 @@ ENGINE_RESTARTS = 2
 SHARD_RETRIES = 2  # infra errors only: a shard that raises (engine never ready, container lost) runs again
 # RC_EVAL_MAX_CONTAINERS (set per arm by gate/arena) wins; else the workspace-wide RC_MODAL_MAX_GPUS; else 10.
 MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS") or max_gpus(10))
+EVAL_IMAGE = os.environ.get("RC_EVAL_IMAGE", "scripted")
+V13_IMAGE = "ghcr.io/lucasucal/rc-policy@sha256:35798e9e7beb1bad67e375b3b8b6ad4173672dd4bd72c33e182bfba9ea3850f4"
+LEARNED = EVAL_IMAGE == "v13-learned"
 # GPU fallbacks in order: L4s alone queued 10-13 min, and any NVIDIA GPU renders through EGL. RC_ENGINE_GPU=none: CPU.
 GPUS: list[str] | None = None if GPU is None else [
     g.strip() for g in os.environ.get("RC_EVAL_GPUS", f"{GPU},A10G,L40S").split(",") if g.strip()]
@@ -79,10 +85,16 @@ def policy_source() -> Path:
 
 SOURCE = policy_source()
 
+base_image = (modal.Image.from_registry(V13_IMAGE, add_python=None).entrypoint([]).dockerfile_commands("USER root")
+              if LEARNED else modal.Image.debian_slim(python_version="3.12"))
+base_image = base_image.apt_install("libegl1", "libgl1", "libglx-mesa0", "libgl1-mesa-dri", "libosmesa6")
+if LEARNED:
+    base_image = base_image.env({"HF_HUB_OFFLINE": "0", "HF_DATASETS_OFFLINE": "0", "TRANSFORMERS_OFFLINE": "0"})
+else:
+    base_image = base_image.pip_install(*(judged_pins(LOCK, POLICY_PACKAGES) if modal.is_local() else []))
+
 eval_image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .apt_install("libegl1", "libgl1", "libglx-mesa0", "libgl1-mesa-dri", "libosmesa6")
-    .pip_install(*(judged_pins(LOCK, POLICY_PACKAGES) if modal.is_local() else []))
+    base_image
     .env({
         "NVIDIA_DRIVER_CAPABILITIES": "all",
         "PYTHONUNBUFFERED": "1",
@@ -98,6 +110,8 @@ eval_image = (
     .add_local_file(SOURCE / "manifest.json", "/root/manifest.json")
     .add_local_dir(REPO_ROOT / "tools", "/root/tools", ignore=SKIP)  # the harness itself: always this checkout
 )
+if EXTRA_TASKS:
+    eval_image = eval_image.add_local_dir(EXTRA_TASKS, str(REMOTE_EXTRA_TASKS), ignore=["_matrix/**"])
 
 app = modal.App("rc-eval", tags=app_tags("rc-eval"))
 
@@ -129,6 +143,12 @@ def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, setting
     started = time.perf_counter()
     weights, sha = pull(weights_repo, revision or None, out_dir="/tmp/weights")
     packs = build_task_packs("/tmp/rc-packs")
+    if settings.get("extra_task_pack"):
+        for task_file in REMOTE_EXTRA_TASKS.glob("*.json"):
+            target = packs / task_file.name
+            if target.exists():
+                raise ValueError(f"extra eval task shadows a built-in extra: {task_file.name}")
+            shutil.copy2(task_file, target)
     work = lanes([tuple(job) for job in jobs], settings["pairs"])
     with EngineProcesses(len(work), extra_args=("--task-packs", str(packs)), log_dir=Path("/tmp"),
                          health_timeout_s=ENGINE_READY_S, restarts=ENGINE_RESTARTS) as engines, ExitStack() as stack:
@@ -171,6 +191,10 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit("the engine refuses options.room with the eval profile")
     if profile not in ("public", "eval"):
         raise SystemExit(f"--profile must be public or eval, got {profile!r}")
+    if EVAL_IMAGE not in ("scripted", "v13-learned"):
+        raise SystemExit(f"unknown RC_EVAL_IMAGE: {EVAL_IMAGE!r}")
+    if LEARNED and (pairs != 1 or not GPUS):
+        raise SystemExit("v13-learned requires one policy per GPU (--pairs 1) and a CUDA GPU")
     repo = resolve_repo_id(weights_repo)
     config = EvalConfig(resolve_tasks(tasks), parse_seeds(seeds), profile, room or None, act_budget, max_steps or None)
     shards = shard_jobs(config.tasks, config.seeds, shard_size)
@@ -180,7 +204,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit(f"planned ${planned:.2f} for {episodes} episodes is over --budget-usd {budget_usd:.2f}; "
                          "cut tasks/seeds or raise the budget (and register it on BOARD)")
     settings = {"profile": config.profile, "room": config.room, "act_budget_s": config.act_budget_s,
-                "max_steps": config.max_steps, "pairs": pairs}
+                "max_steps": config.max_steps, "pairs": pairs, "extra_task_pack": bool(EXTRA_TASKS)}
     print(f"[modal_eval] {len(config.tasks)} tasks x {len(config.seeds)} seeds = "
           f"{episodes} episodes (planned <= ${planned:.2f}) in {len(shards)} containers ({pairs} pairs each, "
           f"GPU {' > '.join(GPUS) if GPUS else 'none'})", flush=True)
@@ -206,6 +230,10 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         print(f"[modal_eval] shard done: {len(out['rows'])} episodes in {out['seconds']} s "
               f"({out['renderer']}, MUJOCO_GL={out.get('mujoco_gl')}, {out.get('steps_per_s')} steps/s); "
               f"{len(rows)} so far", flush=True)
+    if EXTRA_TASKS:
+        record_run(label, app.app_id, gpus=min(MAX_CONTAINERS, len(shards)) if GPUS else 0,
+                   wall_s=time.perf_counter() - started, est_usd=planned,
+                   extra={"estimate": "planning", "profile": profile, "image": EVAL_IMAGE})
     if len(shas) > 1:
         errors.append(f"containers pulled different weight revisions: {sorted(shas)} (pass --revision)")
     if not rows:
@@ -219,6 +247,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     save_run(rows, config, meta, label, record=record, note=note_text,
              source=f"eval (modal {'+'.join(sorted(gpus))})",
              extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
+                    "modal_app_id": app.app_id, "eval_image": EVAL_IMAGE,
                     "weights_sha": sorted(shas), "policy_logs": policy_logs, "renderers": sorted(renderers)})
     software = [r for r in renderers if any(s in r.lower() for s in ("llvmpipe", "softpipe", "osmesa", "none"))]
     if software:

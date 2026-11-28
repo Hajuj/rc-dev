@@ -17,6 +17,39 @@ Coverage target (B19), every row at least one task, each with a paraphrased inst
 | size-only ("the larger nut") and position ("nearer the tray") phrasing | pairs of one kind |
 | clutter (M12-M20) and decoys | all |
 
+## Held-out skill matrix
+
+The matrix is separate from the hand-written tasks below and from Arena. Keep its generated JSON out of Git and
+do not train or tune on it. With pack `a4979fcf` and the engine dependencies installed:
+
+```sh
+PYTHONPATH=pack/engine python -m tools.tasks_extra.skill_matrix "$HOME/skill-matrix-tasks" --seed 62001
+```
+
+This produces 182 tasks: two randomized layouts for each engine-supported placement cell plus 18 two- or
+three-placement compositions. `_matrix/manifest.json` records the seed, pack revision, cell labels and unsupported
+categories. The engine can score washer/bolt stacks, but not nut-on-bolt goals or upside-down starts; these are
+recorded as unsupported, not failed. Task files use `visibility: public` for practice-engine access, not because
+they belong to the organizer's public suite.
+
+For a comparable camera-only rollout use `RC_EVAL_TASK_PACK_DIR=$HOME/skill-matrix-tasks`, the eval profile,
+rollout seed `31001` and a pinned policy commit and weight revision. For example, after registering GPU and spend
+limits:
+
+```sh
+tasks=$(jq -r '.tasks | keys | join(",")' "$HOME/skill-matrix-tasks/_matrix/manifest.json")
+RC_EVAL_TASK_PACK_DIR="$HOME/skill-matrix-tasks" RC_EVAL_COMMIT="$CODE_SHA" \
+  RC_EVAL_IMAGE=v13-learned RC_EVAL_MAX_CONTAINERS=6 RC_EVAL_GPUS=L40S,A10G,L4 \
+  bash tools/modal_mohamad.sh modal run -m tools.eval.modal_eval --revision "$WEIGHTS_SHA" \
+  --tasks "$tasks" --seeds 31001 --profile eval --pairs 1 --label skill-matrix --budget-usd 6
+
+python -m tools.tasks_extra.skill_matrix_report "$HOME/skill-matrix-tasks/_matrix/manifest.json" \
+  "Candidate=$EPISODES_JSON" > "$HOME/skill_matrix.md"
+```
+
+The report separates scored partial progress from missing episodes. In multi-step cells it reports whole-task
+completion and partial points; one episode can contribute to several cells. The overall row counts each task once.
+
 ## Tasks (29; one JSON file per task, all `"visibility": "public"`, no `wire_id`)
 
 Spawn xy are in the task-file frame of the public tasks (the engine shifts them with the fixture's
