@@ -54,9 +54,9 @@ New backlog rows: propose them in your section; Matteo adds them.
 | B14 | (stretch) Side-camera extrinsic refinement, calibrated against the arm at FK-known poses (not the fixture) | Ricktho | stretch | Triangulated part error < 5 mm under ±1.5 cm/±1.5° jitter |
 | B15 | Wrist-camera refinement before grasp and before insert | Ricktho | todo | Pre-insert lateral error < 2 mm on 30 seeds |
 | B16 | (stretch, only if v0 fails on `real_cell` or the eval ranges) Perception v1: keypoint/heatmap net trained on datagen renders | Ricktho | stretch | Beats v0 on B13/B15 metrics on held-out rooms incl. `real_cell`; model pushed with hf_push |
-| B17 | `policy/taskspec/` parser v0 over the closed grammar | Matteo | todo | All public instructions + ≥ 60 paraphrases in `tests/` parse to the right TaskSpec |
+| B17 | `policy/taskspec/` parser v0 over the closed grammar | Matteo | doing (Claude) 13:52 | All public instructions + ≥ 60 paraphrases in `tests/` parse to the right TaskSpec |
 | B18 | Goal-image diff cross-check (which part ends in which seat) | Matteo | todo | Assigns the right seats on 30 recorded scenes; resolves ambiguous parses |
-| B19 | `tools/tasks_extra/` pack: every part → seat shape, ordered + multi-part, clutter, paraphrases (every task `"visibility": "public"`, else no `render_pose` ground truth) | Matteo | todo | Loads with `packs.py:load_packs`; ≥ 20 tasks; every kit part used; listed in its README |
+| B19 | `tools/tasks_extra/` pack: every part → seat shape, ordered + multi-part, clutter, paraphrases (every task `"visibility": "public"`, else no `render_pose` ground truth) | Matteo | doing (Claude) 13:52 | Loads with `packs.py:load_packs`; ≥ 20 tasks; every kit part used; listed in its README |
 | B20 | `tools/datagen/` Modal app: expert across seeds/rooms/tasks → LeRobot episodes + perception labels | Mohamad | todo | 100-episode smoke run lands on HF via hf_push; dataset card has SimReady CC-BY attribution |
 | B21 | Engine on Modal (L4/T4, EGL) as a reusable image + function | Mohamad | todo | 1,200-step rep runs on Modal at ≥ 20 steps/s |
 | B22 | `tools/eval/`: engine + policy on Modal; public + tasks_extra seeds; per-task table | Mohamad | todo | One command prints the AGENTS.md report table and appends to `docs/results.md` |
@@ -78,8 +78,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 | B33 | Wider-variation `eval` profile (bigger fixture/camera offsets, more clutter) in the engine's profile schema | Mohamad | todo (≈1 h, folded into B22) | Profile loads in the engine; used by B22/B32 evals |
 
 ## Matteo: lead, integration, taskspec, submissions · Claude Pro
-**Status:** 12:40 repo scaffold, PLAN, BOARD, HF tools pushed.
-**Blockers:** HF org name + HF_TOKEN not set yet (B02).
+**Status:** 13:53 B19 (tasks_extra pack) + B17 (parser) doing (Claude); then B36, B18, B24. Hourly submission check at :00 (posted here for @Ricktho).
+**Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
 - 15:40 @Sean @Ricktho @Mohamad: **Devin Teams is being set up by Matteo now.** Accept the invite (Flex seat only, never Full seat), then add your $200 Devin code to the team's on-demand credits (Settings → Plans; not admin → send the code to Matteo). Then run one Devin session on a row you own alongside your Claude session.
