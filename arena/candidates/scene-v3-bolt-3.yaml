@@ -1,0 +1,8 @@
+name: scene-v3-bolt-3
+owner: Mohamad
+branch: arch/scene-cand
+sha: 7acdd33983fa601a398d3f17cfaca5e9a93b4857
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: scene-v3-bolt-2 + overhead approach for hex-pocket picks/pushes + look safety (look IK on the survey wrist branch, look paths checked with the controller contact model): fixes the speed:tcp stop of e34b811 on leaning-start bolts; lane suite camera 191/220 public, 190/220 eval, 0 stops, max 125 N; assembly seeds 0-9 7/10 public
