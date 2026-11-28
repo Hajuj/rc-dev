@@ -53,11 +53,23 @@ def make_writer(repo_id: str, root: Path) -> Any:
                                  features=FEATURES, vcodec="h264", video_backend="pyav")
 
 
-def export_episode(writer: Any, directory: Path) -> dict:
+def export_episode(writer: Any, directory: Path, *, include_all: bool = False) -> tuple[dict, bool]:
     meta, rows = read_episode(directory)
+    if not include_all and not (meta["end_reason"] == "done" and meta["success"]):
+        return meta, False
     if len(rows) < 2:
         raise ValueError("cannot export an episode with no actions")
     for frame in frames(directory, meta, rows):
         writer.add_frame(frame)
     writer.save_episode(parallel_encoding=False)
-    return meta
+    return meta, True
+
+
+def add_episode_success(root: Path, successes: list[bool]) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    for path in sorted((root / "meta/episodes").glob("chunk-*/*.parquet")):
+        table = pq.read_table(path)
+        success = pa.array([successes[index] for index in table["episode_index"].to_pylist()], type=pa.bool_())
+        pq.write_table(table.append_column("success", success), path)

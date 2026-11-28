@@ -49,31 +49,41 @@ def _stop_summary(stats: dict) -> str:
     return ", ".join(f"`{limit}`: {count}" for limit, count in counts.items()) or "none"
 
 
-def dataset_card(repo_name: str, stats: dict, pack: str) -> str:
+def _provenance_text(provenance: dict) -> str:
+    dirty = "dirty" if provenance["git_dirty"] else "clean"
+    return f"Venue pack `{provenance['pack_revision']}`; Git commit `{provenance['git_sha']}` ({dirty} working tree)."
+
+
+def dataset_card(repo_name: str, stats: dict, provenance: dict) -> str:
     clearance = "enabled" if stats.get("mjtgeom_int_clearance") else "not enabled"
-    return f"""---
-tags:
-- lerobot
-- robotics
+    scope = ("All episodes are exported; LeRobot episode metadata includes a boolean `success` column."
+             if stats["include_all"] else "Only successful episodes with `end_reason: done` are exported to LeRobot.")
+    if not stats["lerobot_episodes"]:
+        scope = "No episodes qualified for LeRobot export; only B35 data is available."
+    lerobot_config = """- lerobot
 configs:
 - config_name: default
   data_files:
   - split: train
     path: "data/chunk-*/*.parquet"
----
+""" if stats["lerobot_episodes"] else ""
+    return f"""---
+tags:
+- robotics
+{lerobot_config}---
 # {repo_name}
 
-Rendered Reality Check B07 expert rollouts from venue pack `{pack}`. The expert uses
+Rendered Reality Check B07 expert rollouts. {_provenance_text(provenance)} The expert uses
 simulator state to plan; the exported observations contain only images and proprioception.
-Both successes and failures are included; see `episode_results.jsonl`.
+Both successes and failures are retained in B35; see `episode_results.jsonl`. {scope}
 The MuJoCo 4.0.1 arm clearance enum fix was {clearance} during capture.
 
 - Episodes: {stats['episodes']}; completed: {stats['successes']}.
-- LeRobot v3 training samples: {stats['frames']} at 20 Hz.
+- LeRobot v3: {stats['lerobot_episodes']} episodes and {stats['frames']} training samples at 20 Hz.
 - B35 capture: {stats['b35_jpegs']} JPEGs including the reset, terminal and goal views.
 - Protective stops by limit: {_stop_summary(stats)}.
 
-LeRobot v3 lives at the dataset root. Each sample uses the measured joint positions
+When present, LeRobot v3 lives at the dataset root. Each sample uses the measured joint positions
 and gripper opening, measured joint velocities, and the next **commanded absolute
 joint target** plus the gripper command. `next.done` marks the recorded endpoint.
 Wrist, left and right video frames are 640 × 360. The feature schema matches
@@ -81,7 +91,8 @@ the organisers' `w3joe/reality-check-dataset@v3.0`; no palm pose is used.
 
 Extract each `b35/*.tar` into one common directory to get the original B35
 `meta.json`, `steps.jsonl`, `frames/{{wrist,left,right}}/` and `goal/`.
-The archive number is also its LeRobot episode index. The B35 `parts` map
+`episode_results.jsonl` maps each B35 archive to its LeRobot episode index (or null if excluded).
+The B35 `parts` map
 keeps the rendered material (grey PLA); `simready_parts` names the nominal
 size and the catalog material variants of the source geometry per body.
 
@@ -93,7 +104,7 @@ contains simulated images and trajectories generated using those adapted parts.
 """
 
 
-def perception_card(repo_name: str, stats: dict, pack: str) -> str:
+def perception_card(repo_name: str, stats: dict, provenance: dict) -> str:
     clearance = "enabled" if stats.get("mjtgeom_int_clearance") else "not enabled"
     return f"""---
 tags:
@@ -102,7 +113,7 @@ tags:
 ---
 # {repo_name}
 
-Simulator ground-truth labels from Reality Check venue pack `{pack}`.
+Simulator ground-truth labels from Reality Check. {_provenance_text(provenance)}
 The arm executes a scripted scan, not an expert demonstration. Task success is
 not a selection criterion.
 The MuJoCo 4.0.1 arm clearance enum fix was {clearance} during capture.

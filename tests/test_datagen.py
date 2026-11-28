@@ -14,11 +14,13 @@ from PIL import Image
 pytest.importorskip("mujoco")
 
 from policy.common.kit import SIMREADY_ATTRIBUTION, SIMREADY_REVISION
-from tools.datagen.lerobot_export import export_episode
+from tools.datagen.lerobot_export import add_episode_success, export_episode
 from tools.datagen.metadata import dataset_card, index_catalog, perception_card, protective_stop_counts
 from tools.datagen.rollout import ROOMS, archive_episode, perception_sweep, sweep
 from tools.datagen.verify_schema import verify
 from tools.train.perception.record_gt import CAMERAS
+
+PROVENANCE = {"pack_revision": "a4979fcf", "git_sha": "abc123", "git_dirty": True}
 
 
 def test_smoke_grid():
@@ -62,7 +64,7 @@ def test_b35_archive_and_lerobot_alignment(tmp_path):
     meta = {"task": "bolt_to_tray", "seed": 0, "room": "office", "profile": "public",
             "instruction": "Put the bolt in the tray.", "variant": 0, "goals": [], "parts": {},
             "clutter": [], "base_z": 0.187, "fixture_pose": [0, 0, 0, 1, 0, 0, 0],
-            "frame_every": 1, "done": True}
+            "frame_every": 1, "done": True, "success": True, "end_reason": "done"}
     bodies = {body: [0, 0, meta["base_z"], 1, 0, 0, 0] for body in ("base_link", "fixture")}
     rows = [{"step": i, "joint_pos": [i + 0.5] * 6, "joint_vel": [i + 0.2] * 6,
              "target": [i + 0.1] * 6, "gripper": 0.2 * i,
@@ -96,7 +98,7 @@ def test_b35_archive_and_lerobot_alignment(tmp_path):
     with tarfile.open(archive_path) as archive:
         archive.extractall(extracted, filter="data")
     writer = Writer()
-    assert export_episode(writer, extracted / name) == meta
+    assert export_episode(writer, extracted / name) == (meta, True)
     assert writer.saves == 1 and len(writer.samples) == 2
     for i, sample in enumerate(writer.samples):
         assert sample["task"] == meta["instruction"]
@@ -109,6 +111,23 @@ def test_b35_archive_and_lerobot_alignment(tmp_path):
             image = sample[f"observation.images.{role}"]
             assert image.shape == (360, 640, 3)
             assert int(image[0, 0, 1]) == pytest.approx(i * 50, abs=2)
+
+    for end_reason in ("protective_stop", "max_steps", "done"):
+        failed = {**meta, "success": False, "end_reason": end_reason}
+        (extracted / name / "meta.json").write_text(json.dumps(failed))
+        assert export_episode(writer, extracted / name) == (failed, False)
+        assert export_episode(writer, extracted / name, include_all=True) == (failed, True)
+    assert writer.saves == 4
+
+
+def test_include_all_writes_boolean_success_to_episode_parquet(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    path = tmp_path / "meta/episodes/chunk-000/file-000.parquet"
+    path.parent.mkdir(parents=True)
+    pq.write_table(pa.table({"episode_index": [1, 0]}), path)
+    add_episode_success(tmp_path, [True, False])
+    assert pq.read_table(path).to_pydict() == {"episode_index": [1, 0], "success": [False, True]}
 
 
 def test_schema_verifier_rejects_missing_feature_and_wrong_fps():
@@ -133,11 +152,13 @@ def test_simready_metadata_uses_exact_source_geometry_and_canonical_credit():
     catalog[1]["nominal_size"] = "M24"
     with pytest.raises(ValueError, match="conflicting SimReady sizes"):
         index_catalog(catalog, manifest)
-    card = dataset_card("smoke", {"episodes": 1, "successes": 0, "frames": 2, "b35_jpegs": 12}, "pack")
+    card = dataset_card("smoke", {"episodes": 1, "successes": 0, "frames": 2, "b35_jpegs": 12,
+                                 "lerobot_episodes": 1, "include_all": True}, PROVENANCE)
     assert SIMREADY_ATTRIBUTION in card and SIMREADY_REVISION in card
     card = perception_card("scans", {"episodes": 1, "b35_jpegs": 18, "tasks": ["bolt_to_tray"],
-                                    "rooms": ["office"], "profiles": ["eval"]}, "pack")
+                                    "rooms": ["office"], "profiles": ["eval"]}, PROVENANCE)
     assert SIMREADY_ATTRIBUTION in card and SIMREADY_REVISION in card
+    assert "a4979fcf" in card and "abc123" in card and "(dirty working tree)" in card
     assert "scripted scan" in card and "episode_results.jsonl" in card
 
 
@@ -147,10 +168,11 @@ def test_protective_stop_counts_preserve_engine_limits():
     assert protective_stop_counts(episodes) == {"joint:J1": 1, "plane:front": 1, "speed:tcp": 2}
 
 
-def test_perception_index_is_committed_before_hf_403(tmp_path, monkeypatch):
+@pytest.mark.parametrize("volume_only", [True, False])
+def test_perception_index_is_committed_before_hf_403(tmp_path, monkeypatch, volume_only):
     pytest.importorskip("modal")
     from tools import hf_push
-    from tools.datagen import modal_app
+    from tools.datagen import hub, modal_app
 
     root = tmp_path / "run"
     archive = root / "b35/000000.tar"
@@ -158,19 +180,45 @@ def test_perception_index_is_committed_before_hf_403(tmp_path, monkeypatch):
     archive.touch()
     committed = []
     monkeypatch.setattr(modal_app, "Path", lambda path: tmp_path if path == "/out" else Path(path))
-    monkeypatch.setattr(modal_app, "PERCEPTION_VOLUME",
+    monkeypatch.setattr(modal_app, "DATA_VOLUME",
                         SimpleNamespace(reload=lambda: None, commit=lambda: committed.append(True)))
 
     def denied(*args, **kwargs):
+        assert not volume_only
         assert committed and (root / "episode_results.jsonl").is_file() and (root / "README.md").is_file()
-        cause = RuntimeError()
-        cause.response = SimpleNamespace(status_code=403)
-        raise hf_push.PushError("forbidden", 3) from cause
+        from urllib.error import HTTPError
+        raise HTTPError("https://huggingface.co/", 403, "forbidden", {}, None)
 
-    monkeypatch.setattr(hf_push, "push", denied)
+    monkeypatch.setattr(hf_push, "get_token", lambda: "dummy")
+    monkeypatch.setattr(hub, "preflight_write", denied)
+    monkeypatch.setattr(hf_push, "push", lambda *args, **kwargs: pytest.fail("upload was not authorized"))
     episode = {"archive": "b35/000000.tar", "steps": 0, "frame_every": 4, "task": "bolt_to_tray",
                "room": "real_cell", "profile": "eval", "protective_stop": None,
                "mjtgeom_int_clearance": True, "split": "eval"}
-    result = modal_app.publish_perception.local("run", [episode], "scans", "a4979fcf")
-    assert result["volume_path"] == "rc-data:/run" and result["hf_http_status"] == 403
+    with pytest.warns(UserWarning, match="executing locally"):
+        result = modal_app.publish_perception.local("run", [episode], "scans", PROVENANCE, volume_only)
+    assert result["volume_path"] == "rc-data:/run"
+    assert result.get("hf_http_status") == (None if volume_only else 403)
     assert result["published"] is False and result["episodes"] == 1
+
+
+def test_republish_removes_only_stale_generated_files_and_returns_new_revision(tmp_path):
+    from tools.datagen.hub import remove_stale_files
+    from tools.hf_push import PushResult
+
+    (tmp_path / "b35").mkdir()
+    (tmp_path / "b35/000000.tar").touch()
+
+    def list_repo_files(repo, **kwargs):
+        assert kwargs["revision"] == "uploaded"
+        return ["b35/000000.tar", "b35/000001.tar", "data/old.parquet", ".gitattributes", "notes.txt"]
+
+    def delete_files(repo, files, **kwargs):
+        assert files == ["b35/000001.tar", "data/old.parquet"]
+        assert kwargs["parent_commit"] == "uploaded"
+        return SimpleNamespace(oid="clean")
+
+    api = SimpleNamespace(list_repo_files=list_repo_files, delete_files=delete_files)
+    source = PushResult("dataset", "JobSeekers/scans", "uploaded", "old", 1, 0)
+    result = remove_stale_files(api, source, tmp_path, "dummy")
+    assert result.sha == "clean" and result.url.endswith("/tree/clean")

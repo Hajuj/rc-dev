@@ -20,12 +20,17 @@ modal run -m tools.datagen.modal_app::main --task bolt_to_tray,ex_bolt_m16_to_tr
 This takes the first 100 elements of the seed-major task/room grid, with a
 240-step smoke cap; ordinary runs default to the 1,200-step engine budget.
 The smoke has two tray tasks and all four rooms, with both completed and
-unsuccessful rollouts retained. The app prints its `rc-out:/b20-...` staging
+unsuccessful rollouts retained in B35. The app prints its `rc-data:/b20-...` staging
 path; the B35 archives are committed there before CPU export. It publishes
 only through `tools.hf_push.push("dataset", ..., board=False)` and prints the
 HF URL, revision, counts and elapsed times without touching BOARD.md.
-Each episode records the full pack revision and the engine's protective stop
-detail, if any. The published summary counts stops by the engine's limit name.
+Each episode and card identify the full pack revision, Git commit and dirty
+working-tree status. Episodes also record the engine's protective stop detail,
+if any. The published summary counts stops by the engine's limit name.
+
+In a workspace with no writable Hugging Face secret, set `B20_VOLUME_ONLY=1`
+before `modal run`. The app attaches no HF secret and commits the complete
+output under `rc-data` without attempting an upload.
 
 ## Smoke cost estimate before launch
 
@@ -109,7 +114,7 @@ The check compares feature names, dtypes, shapes, axis names, stream properties
 and FPS, not encoder settings that do not affect the training interface. Use
 the Hub revision printed by the app when constructing `LeRobotDataset`.
 
-Each `b35/<episode_index>.tar` (one archive per episode to avoid uploading
+Each `b35/<capture_index>.tar` (one archive per episode to avoid uploading
 tens of thousands of JPEGs as separate Hub objects) extracts to the
 [unmodified B35 directory layout](../train/perception/README.md). Meta adds
 jittered side-camera poses, the engine outcome, clamp counts and expert notes;
@@ -118,6 +123,9 @@ each step additionally records its measured `joint_vel`.
 nominal size and material variants for the exact source geometry. The
 unaltered B35 `parts` map still names the rendered material (grey PLA),
 which is not one of those source materials.
-`episode_results.jsonl` maps LeRobot episode indices to the simulation
-task, seed, room, and outcome. The dataset card credits the SimReady
+`episode_results.jsonl` maps each archive to the LeRobot episode index (or
+`null` when excluded), simulation task, seed, room, and outcome. By default
+only successes with `end_reason: done` enter LeRobot; `--include-all` also includes
+failed episodes and adds a boolean `success` column to LeRobot's episode metadata.
+The dataset card credits the SimReady
 CC BY 4.0 source and the simulator adaptations.
