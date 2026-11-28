@@ -109,7 +109,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for task, reps in by_task.items():
         done = [r for r in reps if r["success"]]
-        quality = [r["quality"] for r in reps if r.get("quality") is not None]
+        quality = [r["quality"] for r in done if r.get("quality") is not None]  # Q is on completed reps only
         scores = [r["score"] for r in reps if r.get("score") is not None]
         act_ms = [ms for r in reps for ms in r.get("act_ms", [])]
         limits = Counter(r["quality_limit"] for r in reps if r.get("quality_limit"))
