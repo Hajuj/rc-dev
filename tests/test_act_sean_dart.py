@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 
@@ -32,3 +34,21 @@ def test_dart_offset_is_deterministic_scaled_and_fades_at_boundaries():
     assert not np.any(noise.offset(kin, q, 0, FADE_STEPS))
     assert not np.any(noise.offset(kin, q, FADE_STEPS, 0))
     assert not np.array_equal(full, Noise(Episode(TASKS[0], 5001, "eval")).offset(kin, q, FADE_STEPS, FADE_STEPS))
+
+
+def test_dart_recovers_complete_success_without_rerunning_seed(tmp_path):
+    pytest.importorskip("mujoco")
+    from tools.train.act_sean.dart import recover
+
+    prior = tmp_path / "prior"
+    (prior / "episodes").mkdir(parents=True)
+    good, broken = Episode(TASKS[0], 5000, "public"), Episode(TASKS[0], 5001, "eval")
+    name = f"episodes/{good.task}__{good.profile}__{good.seed}.npz"
+    row = {**vars(good), "success": True, "protective_stop": False}
+    np.savez(prior / name, meta=np.frombuffer(json.dumps(row).encode(), dtype=np.uint8))
+    (prior / f"episodes/{broken.task}__{broken.profile}__{broken.seed}.npz").write_bytes(b"partial")
+    out = tmp_path / "new"
+    recovered, pending = recover([good, broken], out, [prior])
+    assert recovered == [{**row, "file": name}]
+    assert pending == [broken]
+    assert (out / name).read_bytes() == (prior / name).read_bytes()

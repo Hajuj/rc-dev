@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import importlib
 import json
+import shutil
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile, ZipFile
 
 import numpy as np
 
@@ -165,3 +167,32 @@ def capture(episodes: list[Episode], directory: Path, workers: int = 4) -> list[
         pack = build_task_packs(Path(scratch) / "packs")
         with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker, initargs=(pack,)) as pool:
             return list(pool.map(_episode, ((ep, out) for ep in episodes)))
+
+
+def recover(episodes: list[Episode], directory: Path, previous: list[Path]) -> tuple[list[dict], list[Episode]]:
+    out = directory / "episodes"
+    out.mkdir(parents=True, exist_ok=True)
+    recovered, pending = [], []
+    for ep in episodes:
+        name = f"episodes/{ep.task}__{ep.profile}__{ep.seed}.npz"
+        for shard in previous:
+            source = shard / name
+            if not source.is_file():
+                continue
+            try:
+                with ZipFile(source) as archive:
+                    if archive.testzip() is not None:
+                        continue
+                with np.load(source, allow_pickle=False) as data:
+                    row = json.loads(data["meta"].tobytes())
+            except (BadZipFile, EOFError, ValueError, KeyError):
+                continue
+            if ((row["task"], row["seed"], row["profile"]) != (ep.task, ep.seed, ep.profile)
+                    or not row["success"] or row["protective_stop"]):
+                continue
+            shutil.copy2(source, directory / name)
+            recovered.append({**row, "file": name})
+            break
+        else:
+            pending.append(ep)
+    return recovered, pending

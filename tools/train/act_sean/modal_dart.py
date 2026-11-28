@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -43,15 +44,18 @@ RECORD_IMAGE = (
 
 @app.function(image=RECORD_IMAGE, gpu=["L4", "A10G", "L40S", "T4", "A100"], cpu=8, memory=16384, timeout=3600,
               max_containers=WORKERS, volumes={str(ROOT): VOLUME})
-def record_shard(run: str, index: int, jobs: list[Episode]) -> list[dict]:
-    from tools.train.act_sean.dart import capture
+def record_shard(run: str, index: int, jobs: list[Episode], previous_runs: tuple[str, ...] = ()) -> list[dict]:
+    from tools.train.act_sean.dart import capture, recover
 
     renderer = gl_renderer("egl")
-    if not renderer or "nvidia" not in renderer.lower():
+    if not renderer or not renderer.lower().startswith(("nvidia", "tesla", "quadro", "geforce")):
         raise RuntimeError(f"expected NVIDIA EGL, got {renderer!r}")
-    path = ROOT / run / f"shard-{index:03d}"
-    print(f"[dart] shard={index} episodes={len(jobs)} renderer={renderer}", flush=True)
-    rows = capture(jobs, path)
+    shard = f"shard-{index:03d}"
+    path = ROOT / run / shard
+    rows, pending = recover(jobs, path, [ROOT / prior / shard for prior in previous_runs])
+    print(f"[dart] shard={index} episodes={len(pending)} recovered={len(rows)} renderer={renderer}", flush=True)
+    if pending:
+        rows.extend(capture(pending, path))
     (path / "summary.json").write_text(json.dumps(rows), encoding="utf-8")
     VOLUME.commit()
     return rows
@@ -59,7 +63,8 @@ def record_shard(run: str, index: int, jobs: list[Episode]) -> list[dict]:
 
 @app.function(image=base_image, cpu=2, memory=4096, timeout=5400, secrets=[HF_SECRET],
               volumes={str(ROOT): VOLUME}, max_containers=1)
-def collect(git_sha: str, pack_revision: str, first_seed: int = MIN_SEED, bolt_demo_count: int = 0) -> dict:
+def collect(git_sha: str, pack_revision: str, first_seed: int = MIN_SEED, bolt_demo_count: int = 0,
+            previous_runs: tuple[str, ...] = ()) -> dict:
     from huggingface_hub import HfApi
 
     from tools.hf_push import check_write_access, get_token, push
@@ -70,6 +75,9 @@ def collect(git_sha: str, pack_revision: str, first_seed: int = MIN_SEED, bolt_d
     base = api.dataset_info(BASE_DATA, revision=BASE_REV, token=token)
     print(f"[dart] base dataset pin resolved: {base.sha}", flush=True)
     run = f"{git_sha[:12]}-{first_seed}"
+    if any(not re.fullmatch(rf"[0-9a-f]{{7,12}}-{first_seed}", prior) or prior == run
+           for prior in previous_runs):
+        raise ValueError("expected prior DART run IDs for the same seed range")
     root = ROOT / run
     tasks, target = (BOLT_TASKS, bolt_demo_count) if bolt_demo_count else (TASKS, TARGET)
     rows: list[tuple[int, dict]] = []
@@ -77,7 +85,8 @@ def collect(git_sha: str, pack_revision: str, first_seed: int = MIN_SEED, bolt_d
     for seed, count in ((first_seed, 48), (first_seed + 48, 16), (first_seed + 64, 16)):
         shards = [block for block in wave(tasks, seed, count, WORKERS) if block]
         indices = range(next_index, next_index + len(shards))
-        for index, batch in zip(indices, record_shard.starmap((run, i, block) for i, block in zip(indices, shards))):
+        for index, batch in zip(indices, record_shard.starmap(
+                (run, i, block, previous_runs) for i, block in zip(indices, shards))):
             rows.extend((index, row) for row in batch)
         next_index += len(shards)
         kept = sum("file" in row for _, row in rows)
