@@ -226,8 +226,15 @@ def score_row(est, s: Sample) -> dict:
 
 def summarise(rows: list[dict]) -> dict:
     ok = [r for r in rows if r["found"]]
-    xy = np.array([r["xy_mm"] for r in ok]) if ok else np.array([np.inf])
-    yaw = np.array([r["yaw_deg"] for r in ok]) if ok else np.array([np.inf])
+    if not ok:
+        return {
+            "n": len(rows), "found": 0, "found_rate": 0.0,
+            "xy_mm_median": float("inf"), "xy_mm_p95": float("inf"), "xy_mm_max": float("inf"),
+            "yaw_deg_median": float("inf"), "yaw_deg_p95": float("inf"), "yaw_deg_max": float("inf"),
+            "confidently_wrong": 0,
+        }
+    xy = np.array([r["xy_mm"] for r in ok])
+    yaw = np.array([r["yaw_deg"] for r in ok])
     return {
         "n": len(rows), "found": len(ok), "found_rate": len(ok) / max(len(rows), 1),
         "xy_mm_median": float(np.median(xy)), "xy_mm_p95": float(np.percentile(xy, 95)), "xy_mm_max": float(xy.max()),
