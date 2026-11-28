@@ -24,6 +24,7 @@ from policy.controller.grasp import (
     tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
+from policy.controller.pads import opening_for_gap
 from policy.controller.standing_tray import standing_bolt_grasp, standing_in_tray, standing_tray_release
 from policy.controller.washer_place import (
     bore_centre, supports_bore, washer_closure, washer_grasp, washer_hold, washer_opening, washer_release)
@@ -703,6 +704,12 @@ class Controller:
         if self._try_bolt_grasp(scene, target, grasp, opening, raises, rotations,
                                 finger_clearance=finger_clearance):
             return
+        if not st.bolt_lay and p.bolt_narrow_pregrasp_margin_m > 0.0:
+            # Beside the fixture the open fingers (140 mm) do not fit: come down with them just wide of the shank.
+            narrow = opening_for_gap(part.kit.shank_diameter * MM + 2 * p.bolt_narrow_pregrasp_margin_m, p)
+            if narrow < opening and self._try_bolt_grasp(scene, target, grasp, narrow, raises, rotations,
+                                                         finger_clearance=finger_clearance):
+                return
         if st.bolt_lay:
             tip_grasp = bolt_tip_grasp(part, part.kit, grasp.yaws[0], p)
             if tip_grasp is not None:
