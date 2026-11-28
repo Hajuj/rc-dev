@@ -26,7 +26,7 @@ from policy.controller.grasp import (
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.standing_tray import standing_bolt_grasp, standing_in_tray, standing_tray_release
 from policy.controller.washer_place import (
-    bore_centre, supports_bore, washer_closure, washer_grasp, washer_opening, washer_release)
+    bore_centre, supports_bore, washer_closure, washer_grasp, washer_hold, washer_opening, washer_release)
 from policy.controller.washer_stack import bolt_stack_grasp, bolt_stack_motion, stack_kind, washer_on_bolt
 from policy.kinematics import CLEARANCE_MARGIN_M, Kinematics, Pose, joints_in_safety_ranges
 from policy.safety import FLANGE_SPEED_PLAN_MPS, SAFETY_BOX_MARGIN_M, joint_delta
@@ -88,6 +88,7 @@ class ControllerState:
     bolt_laid_xy: tuple[float, float] | None = None
     nut_toppled_xy: tuple[float, float] | None = None
     drop_xy: tuple[float, float] | None = None   # where a held part was lost (visual recovery)
+    hold_grip: float = CLOSED                    # gripper command while the part is held (a thin washer: not shut)
 
 
 class Controller:
@@ -279,7 +280,9 @@ class Controller:
             elif st.phase == Phase.GRASP:
                 for opening in (washer_closure(part, p) if washer else ()):
                     self._push(hold_for(target, 1), opening)
-                self._push(hold_for(target, p.washer_grip_settle_steps if washer else p.grasp_wait_steps), CLOSED)
+                st.hold_grip = washer_hold(part, p) if washer else CLOSED
+                self._push(hold_for(target, p.washer_grip_settle_steps if washer else p.grasp_wait_steps),
+                           st.hold_grip)
                 st.phase = Phase.LIFT
             elif st.phase == Phase.LIFT:
                 if st.bolt_hole:
@@ -288,7 +291,7 @@ class Controller:
                     st.phase = Phase.LAY_DOWN if st.bolt_lay else Phase.OVER_SEAT
                 else:
                     up = np.array([*st.grasp.position[:2], self._carry_z(washer)])
-                    self._line(target, up, st.grasp_yaw, CLOSED,
+                    self._line(target, up, st.grasp_yaw, st.hold_grip,
                                Phase.REORIENT if stacking == PartKind.BOLT else Phase.OVER_SEAT, speed=carry_speed)
                     if stacking == PartKind.BOLT:
                         st.stack_lift_scene_step = scene.step
@@ -333,7 +336,7 @@ class Controller:
                 elif washer:
                     release = washer_release(scene.fixture, placement, st.grasp_yaw, st.grasp.drop_m, p)
                     above = np.array([*release.position[:2], self._carry_z(washer)])
-                    self._line(target, above, st.grasp_yaw, CLOSED, Phase.INSERT, speed=carry_speed)
+                    self._line(target, above, st.grasp_yaw, st.hold_grip, Phase.INSERT, speed=carry_speed)
                     st.release, st.release_yaw = release, st.grasp_yaw
                 else:
                     self._over_seat(scene, placement, target)
@@ -355,7 +358,7 @@ class Controller:
                         self._over_hole(scene, placement, target)
                 else:
                     settle = p.washer_settle_steps if washer else p.settle_before_release_steps
-                    self._line(target, st.release.position, st.release_yaw, CLOSED, Phase.RELEASE,
+                    self._line(target, st.release.position, st.release_yaw, st.hold_grip, Phase.RELEASE,
                                settle=settle, speed=speed if precise else carry_speed)
             elif st.phase == Phase.RELEASE:
                 if st.bolt_hole or st.standing_tray:      # open slowly: a snap release knocks the bolt over
@@ -651,10 +654,10 @@ class Controller:
                                   p.washer_carry_speed_mps, p.max_joint_step_rad)
             travel = cartesian_line(self.kin, lift[-1], Pose(approach, rotation),
                                     p.washer_carry_speed_mps, p.max_joint_step_rad)
-            self._push(lift + travel, CLOSED)
+            self._push(lift + travel, st.hold_grip)
             st.phase = Phase.INSERT
         else:
-            self._line(target, approach, st.grasp_yaw, CLOSED, Phase.INSERT, speed=p.washer_carry_speed_mps)
+            self._line(target, approach, st.grasp_yaw, st.hold_grip, Phase.INSERT, speed=p.washer_carry_speed_mps)
         st.release, st.release_yaw = release, st.grasp_yaw
 
     def _plan_bolt_grasp(self, scene: SceneEstimate, part: PartEstimate, target: np.ndarray,

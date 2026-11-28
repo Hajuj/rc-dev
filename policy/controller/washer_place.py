@@ -56,6 +56,15 @@ def washer_closure(part: PartEstimate, params: ControllerParams) -> list[float]:
     return [start] * params.washer_preclose_steps + [start + (end - start) * i / steps for i in range(1, steps + 1)]
 
 
+def washer_hold(part: PartEstimate, params: ControllerParams) -> float:
+    """Gripper command that holds the washer: fully closed, or for a thin washer the end of the slow closure.
+    A hold that is not fully closed reads the same with and without the washer, so it cannot be checked."""
+    assert part.kit is not None
+    if part.kit.height * MM > params.washer_light_grip_max_thickness_m:
+        return 0.0
+    return opening_for_gap(max(part.kit.outer_diameter * MM - params.washer_squeeze_m, 0.0), params)
+
+
 def washer_opening(part: PartEstimate, params: ControllerParams) -> list[float]:
     """Gripper commands, one per step, that let go of the washer's rim slowly (the reverse of `washer_closure`)."""
     assert part.kit is not None

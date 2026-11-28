@@ -15,7 +15,7 @@ from policy.config import DEFAULT_PARAMS  # noqa: E402
 from policy.controller.grasp import tcp_rotation  # noqa: E402
 from policy.controller.pads import opening_for_gap  # noqa: E402
 from policy.controller.state_machine import CLOSED, OPEN, Controller, Phase  # noqa: E402
-from policy.controller.washer_place import bore_centre, washer_grasp, washer_release  # noqa: E402
+from policy.controller.washer_place import bore_centre, washer_grasp, washer_hold, washer_release  # noqa: E402
 from policy.kinematics import Kinematics, Pose  # noqa: E402
 
 MM = 1e-3
@@ -172,3 +172,30 @@ def test_shipped_washer_parameters_keep_the_measured_recipe() -> None:
     assert p.washer_carry_speed_mps > p.washer_cart_speed_mps
     assert 0.002 <= p.washer_bore_clearance_m <= 0.004
     assert p.washer_release_steps > 0
+
+
+def test_thin_washer_is_held_without_closing_fully(kin: Kinematics) -> None:
+    """Up to the configured thickness the hold is the end of the slow closure, through lift and carry."""
+    params = replace(PARAMS, washer_light_grip_max_thickness_m=0.004)
+    thin = PartEstimate("washer", "washer_m20", (0.62, -0.3, TABLE_Z_M + 1.5 * MM), (1.0, 0.0, 0.0, 0.0))
+    rim = KIT["washer_m20"].outer_diameter * MM
+    hold = washer_hold(thin, params)
+    assert hold == pytest.approx(opening_for_gap(rim - params.washer_squeeze_m, params))
+    assert washer_hold(WASHER, params) == CLOSED and washer_hold(thin, PARAMS) == CLOSED
+
+    controller = Controller(kin, params)
+    grasp = washer_grasp(thin, FIXTURE, params)
+    start = kin.solve_ik(Pose(grasp.position, tcp_rotation(grasp.yaws[0])), HOME_Q)
+    st = controller.state
+    st.phase, st.grasp, st.grasp_yaw = Phase.GRASP, grasp, grasp.yaws[0]
+    controller._plan_start = start.q
+    scene, spec = SceneEstimate(FIXTURE, (thin,)), TaskSpec((Placement("washer", "tray"),))
+    controller._advance(scene, spec, start.q, OPEN, observed_gripper=1.0)
+    _, grips = _queued(controller)
+    assert grips[-params.washer_grip_settle_steps:] == [pytest.approx(hold)] * params.washer_grip_settle_steps
+    assert min(grips) == pytest.approx(hold)
+    for _ in range(2):                                   # lift, then the carry over the tray: never an empty-grip retry
+        controller._queue.clear()
+        controller._advance(scene, spec, start.q, hold, observed_gripper=hold)
+        assert all(grip == pytest.approx(hold) for _, grip in controller._queue) and controller._queue
+    assert st.phase == Phase.INSERT and st.retries == 0
