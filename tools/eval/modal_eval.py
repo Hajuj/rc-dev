@@ -143,14 +143,17 @@ def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, setting
     started = time.perf_counter()
     weights, sha = pull(weights_repo, revision or None, out_dir="/tmp/weights")
     packs = build_task_packs("/tmp/rc-packs")
+    engine_args = ("--task-packs", str(packs))
     if settings.get("extra_task_pack"):
         for task_file in REMOTE_EXTRA_TASKS.glob("*.json"):
             target = packs / task_file.name
             if target.exists():
                 raise ValueError(f"extra eval task shadows a built-in extra: {task_file.name}")
             shutil.copy2(task_file, target)
+        # The engine constructs and renders each served task before /readyz.
+        engine_args += ("--tasks", ",".join(dict.fromkeys(task for task, _ in jobs)))
     work = lanes([tuple(job) for job in jobs], settings["pairs"])
-    with EngineProcesses(len(work), extra_args=("--task-packs", str(packs)), log_dir=Path("/tmp"),
+    with EngineProcesses(len(work), extra_args=engine_args, log_dir=Path("/tmp"),
                          health_timeout_s=ENGINE_READY_S, restarts=ENGINE_RESTARTS) as engines, ExitStack() as stack:
         servers = [stack.enter_context(PolicyServer(weights, port=POLICY_BASE_PORT + i,
                                                     log_path=Path(f"/tmp/policy-{i}.log"))) for i in range(len(work))]
