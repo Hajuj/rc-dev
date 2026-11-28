@@ -3839,14 +3839,52 @@
    "completion": 0.15555555555555556,
    "ended_by": "\u2013",
    "limits": "nut_m36 position \u00d72, nut_m30 position \u00d71",
-   "mean_points": 14.91495,
+   "mean_points": 7.9609555137844605,
    "mean_q": 0.9659033401854239,
    "median_seconds": 14.875,
    "median_steps": 297.5,
    "n": 180,
    "over_safety_peaks": 0,
    "policy_failures": 6,
-   "protective_stops": 0
+   "protective_stops": 0,
+   "raw_mean_points": 14.91495
+  },
+  "shapes": {
+   "hole": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 24
+   },
+   "multi": {
+    "completed": 2,
+    "mean_points": 4.109543859649123,
+    "n": 57
+   },
+   "on_bolt": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   },
+   "pocket": {
+    "completed": 4,
+    "mean_points": 14.900916666666665,
+    "n": 24
+   },
+   "standing": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   },
+   "tray": {
+    "completed": 22,
+    "mean_points": 36.71622807017543,
+    "n": 57
+   },
+   "washer_hole": {
+    "completed": 0,
+    "mean_points": 0.0,
+    "n": 6
+   }
   },
   "wider": {
    "act_p95_ms": 512.9,
@@ -3867,6 +3905,9 @@
   }
  },
  "name": "pr32-on-main",
+ "official": 12.13,
+ "official_id": "114",
+ "official_public": 48.52,
  "owner": "Devin",
  "pack": "a4979fcf",
  "revision": "a67a2c5dee192e70beb93ebf559ee45835dc0eab",
@@ -3901,6 +3942,6 @@
   }
  },
  "sha": "9249747ad17fc0128fb619f27564cd94b84ca4a0",
- "suite_version": 1,
+ "suite_version": 2,
  "weights_repo": "JobSeekers/rc-policy-weights"
 }
