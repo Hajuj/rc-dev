@@ -63,6 +63,8 @@ SPLITS = ("public", "proxy", "wider")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
 ACT_BUDGET_S = 90.0  # the judge's hard limit on cumulative /act seconds per repetition (Devin for Matteo, 15:58)
+MEMORY_LIMIT_GIB: float | None = None  # combined CPU+GPU cap: "on the dashboard", not published yet; set when known
+MEMORY_MARGIN = 0.85
 ACT_GATE_S = 75.0  # gate: max /act seconds per rep, 15 s under the limit. Suite runs use 60 s (stricter, cached)
 BOOTSTRAP_ROUNDS = 4000
 CI_LEVEL = 0.95
@@ -524,23 +526,45 @@ def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def judged_image_check(cand: Candidate, sha: str) -> dict[str, Any]:
-    """Latest tools/eval/judged_image.py result for this commit + weights: offline load, load time x6, peak memory."""
+def judged_image_check(cand: Candidate, sha: str, run_if_missing: bool = True) -> dict[str, Any]:
+    """tools/eval/judged_image.py for this commit + weights (run on Modal if no result yet): anonymous download,
+    offline load in the judged image, load time x6, /act latency, peak CPU+GPU memory."""
+    found = _judged_image_result(cand, sha)
+    if found is None and run_if_missing:
+        proc = subprocess.run(["modal", "run", "-m", "tools.eval.judged_image", "--commit", sha, "--weights-repo",
+                               cand.weights_repo, "--revision", cand.revision], cwd=REPO_ROOT, capture_output=True,
+                              text=True, timeout=3600)
+        found = _judged_image_result(cand, sha)
+        if found is None:
+            return {"status": "FAIL", "detail": "judged_image.py gave no result: " + _tail(proc.stdout + proc.stderr)}
+    if found is None:
+        return {"status": "PENDING", "detail": f"modal run -m tools.eval.judged_image --commit {sha[:10]} "
+                                               f"--weights-repo {cand.weights_repo} --revision {cand.revision}"}
+    path, data = found
+    errors = data.get("errors") or []
+    ok = bool(data.get("ok")) and not errors and data.get("anonymous_download_ok") and data.get("offline_ok")
+    act = data.get("act") or {}
+    detail = (f"load max {data.get('load_s_max')} s (x{len(data.get('load_s') or [])}), peak CPU+GPU "
+              f"{data.get('peak_total_gib')} GiB, act p95 {act.get('p95_ms')} ms"
+              + (f"; errors: {errors[:2]}" if errors else ""))
+    out = {"status": "PASS" if ok else "FAIL", "detail": detail, "file": str(path.relative_to(REPO_ROOT)),
+           "load_s_max": data.get("load_s_max"), "peak_total_gib": data.get("peak_total_gib")}
+    if MEMORY_LIMIT_GIB and float(data.get("peak_total_gib") or 0) > MEMORY_LIMIT_GIB * MEMORY_MARGIN:
+        out.update(status="FAIL", detail=detail + f" (over {MEMORY_MARGIN:.0%} of the {MEMORY_LIMIT_GIB} GiB limit)")
+    return out
+
+
+def _judged_image_result(cand: Candidate, sha: str) -> tuple[Path, dict[str, Any]] | None:
     for path in sorted(RUNS.glob("*-judged-image*/result.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             data = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if str(data.get("commit", ""))[:7] != sha[:7] or str(data.get("revision", ""))[:7] != cand.revision[:7]:
-            continue
-        errors = data.get("errors") or []
-        ok = not errors and data.get("anonymous_download") is not False and data.get("offline") is not False
-        detail = (f"load max {data.get('load_s_max')} s (x{len(data.get('load_s') or [])}), peak CPU+GPU "
-                  f"{data.get('peak_total_gib')} GiB, act p95 {data.get('act_p95_ms')} ms"
-                  + (f"; errors: {errors[:2]}" if errors else ""))
-        return {"status": "PASS" if ok else "FAIL", "detail": detail, "file": str(path.relative_to(REPO_ROOT))}
-    return {"status": "PENDING", "detail": f"run tools/eval/judged_image.py --commit {sha[:10]} "
-                                           f"--weights-repo {cand.weights_repo} --revision {cand.revision}"}
+        rev = str(data.get("weights_revision") or data.get("revision") or "")
+        if (str(data.get("commit", ""))[:7] == sha[:7] and rev[:7] == cand.revision[:7]
+                and str(data.get("weights", "")).lower() == cand.weights_repo.lower()):
+            return path, data
+    return None
 
 
 # ---------------------------------------------------------------- leaderboard + selection
