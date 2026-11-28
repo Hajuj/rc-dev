@@ -90,6 +90,10 @@ PART_CONTRAST_RATIO_MIN: float = 1.28
 PART_BG_SHADOW_FLOOR: int = 65
 PART_PEAK_CONTRAST_MIN: int = 72
 PART_PEAK_VAL_MIN: int = 136
+# Per-image brightness normalization: when table median V is dimmer than PART_ADAPTIVE_REF_VAL,
+# scale V/contrast thresholds proportionally (clamped to PART_ADAPTIVE_MIN_SCALE..1.0).
+PART_ADAPTIVE_REF_VAL: float = 80.0
+PART_ADAPTIVE_MIN_SCALE: float = 0.55
 PART_CLOSE_KERNEL_PX: int = 5
 PART_MIN_AREA_PX: int = 35
 PART_SIDE_MIN_AREA_PX: int = 12
@@ -147,9 +151,12 @@ PART_SIDE_CAL_ITERS: int = 6
 PART_SIDE_CAL_DAMPING: float = 1e-2
 # Minimum minor dimension (pixels) of a part blob; rejects 1-px wood-grain scratches.
 PART_MIN_SHORT_SIDE_PX: float = 1.8
-# Gripper fingers in the wrist view: dark/neutral regions connected to the bottom edge, widened by margin.
-GRIPPER_VAL_MAX: int = 70
+# Gripper fingers in the wrist view: dark linkage connected to the bottom edge (lower 60% of frame)
+# plus adjacent neutral-grey finger pads within a bounded halo, widened by margin.
+GRIPPER_VAL_MAX: int = 42
+GRIPPER_TOP_FRAC: float = 0.40
 GRIPPER_PAD_VAL_MAX: int = 165
 GRIPPER_PAD_SAT_MAX: int = 30
+GRIPPER_PAD_HALO_PX: int = 44
 GRIPPER_MIN_AREA_PX: int = 250
 GRIPPER_MARGIN_PX: int = 26
