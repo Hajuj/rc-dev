@@ -26,7 +26,10 @@ from policy.controller.grasp import (
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.nut_on_edge import nut_edge_grasp, tray_slot_offset
 from policy.controller.pads import fingertip_low_point, opening_for_gap
-from policy.controller.standing_tray import standing_bolt_grasp, standing_in_tray, standing_tray_release
+from policy.controller.standing_tray import (bolt_near_tip_grasp, standing_bolt_grasp, standing_in_tray,
+                                             standing_tray_release, upend_in_tray, upend_pick_raise,
+                                             upend_pick_rotation, upend_release_height, upend_releases,
+                                             upend_rotation)
 from policy.controller.washer_place import (
     bore_centre, supports_bore, washer_closure, washer_grasp, washer_hold, washer_opening, washer_release)
 from policy.controller.washer_stack import bolt_stack_grasp, bolt_stack_motion, stack_kind, washer_on_bolt
@@ -80,8 +83,9 @@ class ControllerState:
     topples: int = 0
     release_rot: np.ndarray | None = None  # TCP rotation for insert / release / retreat
     bolt_lay: bool = False
-    bolt_hole: bool = False
+    bolt_hole: bool = False                      # the careful bolt pipeline: a bolt for a hole, or `bolt_upend`
     standing_tray: bool = False
+    bolt_upend: bool = False                     # a bolt turned head-down in the hand to stand in the tray
     lay_exit: tuple[np.ndarray, ...] = ()
     align_repeats: int = 0
     bolt_tip_in_tcp: np.ndarray | None = None
@@ -245,10 +249,13 @@ class Controller:
         speed = p.washer_cart_speed_mps if washer else p.cart_speed_mps
         carry_speed = p.washer_carry_speed_mps if washer else speed
         precise = washer_bore or stacking == PartKind.WASHER   # a washer set down where its final pose is scored
-        st.bolt_hole = (self._into_hole(placement) and part is not None and part.kit is not None
-                        and part.kit.kind == PartKind.BOLT and not stacking)
-        # A bolt that already stands upright on its head goes into the tray as it stands (no regrasp).
-        st.standing_tray = standing_in_tray(placement, part)
+        # A bolt that already stands upright on its head goes into the tray as it stands (no regrasp); any other
+        # is turned head-down in the hand. Decided when the pick is planned: a held bolt's pose says nothing.
+        if st.phase == Phase.PREGRASP:
+            st.bolt_upend = upend_in_tray(placement, part)
+        st.standing_tray = not st.bolt_upend and standing_in_tray(placement, part)
+        st.bolt_hole = st.bolt_upend or (self._into_hole(placement) and part is not None and part.kit is not None
+                                         and part.kit.kind == PartKind.BOLT and not stacking)
         st.slow_retry = bool(self.visual_recovery and st.retries and not washer)
         if st.standing_tray:
             speed = p.standing_cart_speed_mps
@@ -267,7 +274,8 @@ class Controller:
                         st.notes.append(f"washer still {offset * 1000:.1f} mm off bore after retries")
                 self._finish_placement()
             elif part is None or part.kit is None or not (
-                    stacking or through_washer or st.standing_tray or self._supported(placement, part)):
+                    stacking or through_washer or st.standing_tray or st.bolt_upend
+                    or self._supported(placement, part)):
                 st.notes.append(f"skipped unsupported placement {placement.part_track_id} -> {placement.seat}")
                 st.placement_index += 1
                 st.phase, st.retries, st.bore_retries = Phase.PREGRASP, 0, 0
@@ -577,7 +585,7 @@ class Controller:
             depth = seat.depth * MM if seat is not None and seat.kind == SeatKind.HEX_POCKET else 0.0
             nut = nut_grasp(part, part.kit, depth, p)
             grasp, st.nut_yaw_offset = nut.candidate, nut.nut_minus_tcp_yaw
-        elif self._into_hole(placement):
+        elif self._into_hole(placement) or st.bolt_upend:
             if not scene.privileged and st.bolt_laid_xy is not None:
                 raise PlanningError(f"no fresh pose after laying down {part.track_id}")
             st.bolt_laid_xy = None
@@ -588,11 +596,13 @@ class Controller:
                 grasp = bolt_standing_grasp(part, part.kit, scene.fixture, p)
                 st.bolt_pick_opening = p.bolt_standing_preopen
             else:
-                grasp = bolt_near_head_grasp(part, part.kit, p)
+                grasp = bolt_near_tip_grasp(part, p) if st.bolt_upend else bolt_near_head_grasp(part, part.kit, p)
         else:
             grasp = grasp_candidate(part, part.kit, p)
         if self.visual_recovery and not st.bolt_hole and grasp_override is None:
             grasp = retry_grasp(part, grasp, st.retries, p)
+        if st.bolt_upend and not st.bolt_lay and self._plan_upend_grasp(scene, target, grasp):
+            return
         if st.bolt_hole:
             self._plan_bolt_grasp(scene, part, target, grasp)
             return
@@ -863,6 +873,9 @@ class Controller:
         return offset_tcp, nut_offset
     def _over_seat(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
         st, p = self.state, self.params
+        if st.bolt_upend:
+            self._stand_in_tray(scene, placement, target)
+            return
         if st.bolt_hole:
             self._over_hole(scene, placement, target)
             return
@@ -932,6 +945,71 @@ class Controller:
             st.phase = Phase.ALIGN_BOLT
             return
         raise PlanningError(f"no reachable upright pose over {placement.seat}")
+
+    def _plan_upend_grasp(self, scene: SceneEstimate, target: np.ndarray, grasp: GraspCandidate) -> bool:
+        """The pitched pick of a lying bolt that is to stand in the tray; False when none is clear (the
+        straight-down pick is then tried)."""
+        p = self.params
+        for pitch in p.upend_pick_pitches_rad:
+            raises = (upend_pick_raise(pitch, p) + p.upend_pick_margin_m,)
+            if self._try_bolt_grasp(scene, target, grasp, self._pregrasp_opening(), raises,
+                                    [upend_pick_rotation(pitch)], p.fingertip_below_tcp_m):
+                return True
+        return False
+
+    def _stand_in_tray(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
+        """Turn the held bolt head-down high over the tray, lower its head onto the tray floor; the release
+        follows. The gripper ends nearly horizontal over the tray's outer wall (standing_tray.py)."""
+        st, p = self.state, self.params
+        part = scene.part(placement.part_track_id)
+        tcp = self.kin.tcp(target)
+        position, head_dir = self._held_bolt(scene, part, tcp)
+        face = position + head_dir * bolt_axis_points(part.kit)["head_top"]
+        face_in_tcp = tcp.rotation.T @ (face - tcp.position)
+        head_in_tcp = tcp.rotation.T @ head_dir
+        step = p.bolt_joint_step_rad
+        for floor, heading, lean in upend_releases(scene.fixture, part.kit, p):
+            r = upend_rotation(head_in_tcp, heading, lean)
+            release = floor + [0.0, 0.0, upend_release_height(part.kit, lean, p)] - r @ face_in_tcp
+            above = self.kin.solve_ik(Pose(release + [0.0, 0.0, p.upend_hover_m], r), target)
+            if not above.ok:
+                continue
+            try:
+                turn = joint_move(target, above.q, step)
+                near = Pose(release + [0.0, 0.0, p.upend_slow_descent_m], r)
+                down = cartesian_line(self.kin, above.q, near, p.cart_speed_mps, step)
+                down += cartesian_line(self.kin, down[-1], Pose(release, r), p.standing_cart_speed_mps, step)
+                self._check_bolt_path(scene, turn + down, CLOSED)
+                retreat = self._upend_retreat(scene, down[-1], release, r)
+            except PlanningError:
+                continue
+            self._push(turn + hold_for(turn[-1], p.bolt_hover_settle_steps), CLOSED)
+            self._push(down + hold_for(down[-1], p.settle_before_release_steps), CLOSED)
+            st.release = GraspCandidate(release, (heading,), st.grasp.drop_m)
+            st.release_yaw, st.release_rot = heading, r
+            st.lay_exit = tuple(retreat)
+            st.phase = Phase.RELEASE
+            return
+        raise PlanningError("no reachable head-down pose over the tray")
+
+    def _upend_retreat(self, scene: SceneEstimate, q: np.ndarray, release: np.ndarray, r: np.ndarray
+                       ) -> list[np.ndarray]:
+        """Open fingers away from the standing bolt: back off along the approach where the arm has the room
+        (the wrist is near the safety box's side there), else straight up, the open fingers passing either
+        side of the shank."""
+        p, step = self.params, self.params.bolt_joint_step_rad
+        error: PlanningError | None = None
+        for back_m in (p.upend_retreat_back_m, 0.0):
+            try:
+                back = release - r[:, 2] * back_m
+                retreat = cartesian_line(self.kin, q, Pose(back, r), p.insert_speed_mps, step) if back_m else []
+                retreat += cartesian_line(self.kin, retreat[-1] if retreat else q,
+                                          Pose(back + [0.0, 0.0, p.upend_retreat_rise_m], r), p.insert_speed_mps, step)
+                self._check_bolt_path(scene, [q, *retreat], OPEN)
+                return retreat
+            except PlanningError as exc:
+                error = exc
+        raise error
 
     @staticmethod
     def _bolt_upright(head_axis_tcp: np.ndarray, yaw: float) -> np.ndarray:
