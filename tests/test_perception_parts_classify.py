@@ -41,12 +41,13 @@ def test_classifies_offset_washer_by_metric_diameter(camera: Camera, part_id: st
     np.testing.assert_allclose(estimate.position, [*xy, TABLE_Z_M + part.height / 2000], atol=0.002)
 
 
-def _draw_lying_bolt(image: np.ndarray, camera: Camera, origin: np.ndarray, angle: float) -> np.ndarray:
+def _draw_lying_bolt(image: np.ndarray, camera: Camera, origin: np.ndarray, angle: float,
+                    shaft_colour: tuple[int, int, int] = (186, 182, 183)) -> np.ndarray:
     direction = np.array([np.cos(angle), np.sin(angle), 0])
     across = np.array([-np.sin(angle), np.cos(angle), 0])
     up = np.array([0, 0, 1])
     for left, right, width, count, color in (
-        (-0.0425, 0.0275, 0.012, 72, (186, 182, 183)),
+        (-0.0425, 0.0275, 0.012, 72, shaft_colour),
         (0.0275, 0.0425, 0.036 / np.sqrt(3), 6, (223, 218, 220)),
     ):
         turn = np.linspace(0, 2 * np.pi, count, endpoint=False)
@@ -64,6 +65,18 @@ def test_finds_bolt_body_origin_and_head_direction(camera: Camera) -> None:
     assert estimate.start_state == StartState.LYING
     assert np.linalg.norm(np.array(estimate.position) - origin) < 0.002
     assert quat_wxyz_to_matrix(estimate.orientation)[:, 0] @ direction > 0.99
+
+
+def test_known_bolt_pose_recovers_a_shaded_shank(camera: Camera) -> None:
+    origin = np.array([0.107, -0.247, TABLE_Z_M + 0.018])
+    image = _blank()
+    _draw_lying_bolt(image, camera, origin, 0.63, shaft_colour=(93, 105, 98))
+
+    estimate = classify_part(image, camera, camera.position[:2], part_id="bolt_m24x70")
+
+    assert estimate.part_id == "bolt_m24x70"
+    assert estimate.start_state == StartState.LYING
+    assert np.linalg.norm(np.array(estimate.position[:2]) - origin[:2]) < 0.002
 
 
 @pytest.mark.parametrize("with_nearby_bolt", [False, True])
