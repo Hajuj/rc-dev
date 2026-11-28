@@ -267,8 +267,9 @@ class Controller:
                 else:
                     settle = p.washer_settle_steps if washer or stacking == PartKind.BOLT else p.settle_before_grasp_steps
                     self._line(target, st.grasp.position, st.grasp_yaw, self._pregrasp_opening(), Phase.GRASP,
-                               settle=settle, speed=speed, clearance_scene=scene if self.visual_recovery and st.retries
-                               else None)
+                               settle=settle, speed=speed,
+                               clearance_scene=scene if self.visual_recovery and st.retries else None,
+                               grasped_washer=part if washer else None)
             elif st.phase == Phase.GRASP:
                 self._push(hold_for(target, p.grasp_wait_steps), CLOSED)
                 st.phase = Phase.LIFT
@@ -956,12 +957,18 @@ class Controller:
         return TABLE_Z_M + max(p.carry_height_m, FIXTURE_TOP_Z * MM + drop + clearance) + extra
 
     def _line(self, target: np.ndarray, position: np.ndarray, yaw: float, grip: float, then: Phase,
-              settle: int = 0, speed: float | None = None, clearance_scene: SceneEstimate | None = None) -> None:
+              settle: int = 0, speed: float | None = None, clearance_scene: SceneEstimate | None = None,
+              grasped_washer: PartEstimate | None = None) -> None:
         path = cartesian_line(self.kin, target, Pose(position, tcp_rotation(yaw)),
                               self.params.cart_speed_mps if speed is None else speed, self._joint_step())
         if clearance_scene is not None:
             self._check_bolt_path(clearance_scene, [target, *path], grip)
-            for opening in np.linspace(grip, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]:
+            stop_opening = CLOSED
+            if grasped_washer is not None:
+                assert self._bolt_clearance is not None
+                stop_opening = self._bolt_clearance.washer_contact_opening(path[-1], grasped_washer, grip,
+                                                                          GRASP_CLOSURE_SAMPLES)
+            for opening in np.linspace(grip, stop_opening, GRASP_CLOSURE_SAMPLES + 1)[1:]:
                 self._check_bolt_path(clearance_scene, [path[-1]], opening)
         self._push(path + hold_for(path[-1], settle), grip)
         self.state.phase = then

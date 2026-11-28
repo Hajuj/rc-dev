@@ -9,7 +9,7 @@ import numpy as np
 
 from policy.common.config import TABLE_Z_M
 from policy.common.kit import FIXTURE_TOP_Z, TRAY_INNER_X, TRAY_INNER_Y
-from policy.common.types import FixtureEstimate
+from policy.common.types import FixtureEstimate, PartEstimate
 from policy.config import ControllerParams
 from policy.kinematics import MODEL_XML
 
@@ -49,10 +49,13 @@ class BoltClearance:
                 geom = f'<geom class="gripper/collision" type="box" pos="{pos}" size="{size}" quat="{quat}" ' \
                        'contype="2" conaffinity="0" mass="0"/>'
                 xml = xml[:at] + geom + xml[at:]
-        xml = xml.replace("</worldbody>", f'<body mocap="true">{geoms}</body></worldbody>')
+        washer_probe = ('<body mocap="true"><geom name="washer_probe" type="cylinder" size=".03 .002" '
+                        'contype="0" conaffinity="0"/></body>')
+        xml = xml.replace("</worldbody>", f'<body mocap="true">{geoms}</body>{washer_probe}</worldbody>')
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)
         self.finger_pads = np.array([self.model.geom(f"gripper/{side}_pad1").id for side in ("left", "right")])
+        self.washer_probe = self.model.geom("washer_probe").id
         grip_joints = ("driver", "spring_link", "follower")
         self.jaws = np.array([
             int(self.model.joint(f"gripper/{side}_{link}_joint").qposadr[0])
@@ -65,8 +68,7 @@ class BoltClearance:
               finger_clearance: float | None = None) -> bool:
         self.data.mocap_pos[0, :2] = fixture.position[:2]
         self.data.mocap_quat[0] = (cos(fixture.yaw / 2), 0.0, 0.0, sin(fixture.yaw / 2))
-        angle = (1.0 - opening) * self.gripper_range
-        self.data.qpos[self.jaws] = (angle, angle, -angle) * 2
+        self._set_opening(opening)
         for q in path:
             self.data.qpos[:6] = q
             mujoco.mj_fwdPosition(self.model, self.data)
@@ -79,3 +81,35 @@ class BoltClearance:
                 if np.any(bottom < TABLE_Z_M + finger_clearance):
                     return False
         return True
+
+    def _set_opening(self, opening: float) -> None:
+        angle = (1.0 - opening) * self.gripper_range
+        self.data.qpos[self.jaws] = (angle, angle, -angle) * 2
+
+    def washer_contact_opening(self, q: np.ndarray, washer: PartEstimate, opening: float,
+                               samples: int) -> float:
+        """Opening at two-pad contact with a flat washer at its observed depth; zero if no pinch is found."""
+        kit = washer.kit
+        assert kit is not None
+        self.model.geom_size[self.washer_probe, :2] = (kit.outer_diameter * 0.0005, kit.height * 0.0005)
+        self.data.mocap_pos[1] = washer.position
+        self.data.qpos[:6] = q
+
+        def pinches(value: float) -> bool:
+            self._set_opening(value)
+            mujoco.mj_kinematics(self.model, self.data)
+            return all(mujoco.mj_geomDistance(self.model, self.data, int(pad), self.washer_probe, 1.0, None) <= 0.0
+                       for pad in self.finger_pads)
+
+        previous = opening
+        for value in np.linspace(opening, 0.0, samples + 1):
+            if pinches(value):
+                for _ in range(samples):
+                    middle = (value + previous) / 2
+                    if pinches(middle):
+                        value = middle
+                    else:
+                        previous = middle
+                return float(value)
+            previous = value
+        return 0.0

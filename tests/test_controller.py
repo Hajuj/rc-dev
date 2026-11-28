@@ -124,9 +124,11 @@ def test_laydown_drop_allows_fresh_upright_bolt_to_be_replanned(kin, monkeypatch
 
 
 def test_regrasp_descent_rejects_fixture_contact_during_jaw_closure(kin, monkeypatch) -> None:
+    from policy.controller.bolt_clearance import BoltClearance
     from policy.controller.grasp import GraspCandidate
 
     controller = Controller(kin, visual_recovery=True)
+    controller._bolt_clearance = BoltClearance(DEFAULT_PARAMS)
     target = np.asarray(HOME_Q)
     end = target + 0.01
     washer = PartEstimate("ring", "washer_m33", (0.62, 0.0, TABLE_Z_M + 0.1), (1, 0, 0, 0))
@@ -146,6 +148,33 @@ def test_regrasp_descent_rejects_fixture_contact_during_jaw_closure(kin, monkeyp
     actions = controller.plan(scene, TaskSpec((Placement("ring", "tray"),)), HOME_Q, 1.0)
     assert all(not any(a["values"]) and a["gripper"] == 1.0 for a in actions)
     assert "descend: jaw sweep hits fixture" in controller.state.notes
+
+
+def test_washer_regrasp_stops_clearance_sweep_at_physical_contact(kin, monkeypatch) -> None:
+    from policy.common.kit import FIXTURE_TOP_Z, SEATS
+    from policy.controller.bolt_clearance import BoltClearance
+    from policy.controller.washer_place import washer_grasp
+
+    fixture = FixtureEstimate((0.62, 0.0, TABLE_Z_M), 0.0)
+    x, y = np.array(fixture.position[:2]) + np.array(SEATS["hex_m36"].xy) / 1000
+    washer = PartEstimate("ring", "washer_m33", (x, y, TABLE_Z_M + (FIXTURE_TOP_Z + 2.5) / 1000),
+                          (1, 0, 0, 0))
+    scene = SceneEstimate(fixture, (washer,))
+    controller = Controller(kin, visual_recovery=True)
+    controller.state.phase = Phase.DESCEND
+    controller.state.retries = 1
+    grasp = washer_grasp(washer, fixture, DEFAULT_PARAMS)
+    grasp.position[2] += 0.003
+    controller.state.grasp = grasp
+    end = kin.solve_ik(Pose(grasp.position, down_rotation(0.0)), HOME_Q)
+    assert end.ok
+    clearance = BoltClearance(DEFAULT_PARAMS)
+    assert not clearance.clear([end.q], fixture, 0.0)
+    assert 0.45 < clearance.washer_contact_opening(end.q, washer, 1.0, 8) < 0.55
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [end.q])
+
+    controller.plan(scene, TaskSpec((Placement("ring", "tray"),)), tuple(end.q), 1.0)
+    assert controller.state.phase is Phase.GRASP and not controller.state.notes
 
 
 def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
