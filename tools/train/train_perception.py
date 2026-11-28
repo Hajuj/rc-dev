@@ -1,4 +1,4 @@
-"""Perception training with automatic HF publishing. Scaffold: training loop TODO(P3, B16).
+"""Perception training with automatic HF publishing. Scaffold: training loop TODO(Ricktho, B16).
 
     python tools/train/train_perception.py --dataset <HF_ORG>/datagen-v1 --epochs 20 --push-every 5
 """
@@ -17,7 +17,7 @@ from tools.hf_push import push  # noqa: E402
 
 
 def save_checkpoint(out_dir: Path, epoch: int, metrics: dict) -> None:
-    """TODO(P3): write perception/model.safetensors (safetensors.torch.save_file) beside this config."""
+    """TODO(Ricktho): write perception/model.safetensors (safetensors.torch.save_file) beside this config."""
     sub = out_dir / "perception"
     sub.mkdir(parents=True, exist_ok=True)
     (sub / "config.json").write_text(json.dumps({"epoch": epoch, "metrics": metrics}, indent=2))
@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
 
     metrics: dict = {}
     for epoch in range(1, args.epochs + 1):
-        # TODO(P3, B16): one training epoch; fill `metrics` from validation.
+        # TODO(Ricktho, B16): one training epoch; fill `metrics` from validation.
         save_checkpoint(args.out, epoch, metrics)
         if args.push_every and epoch % args.push_every == 0 and epoch != args.epochs:
             push("model", args.out, args.repo_name, message=f"epoch {epoch}", board=not args.no_board)

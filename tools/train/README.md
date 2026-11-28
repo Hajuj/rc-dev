@@ -1,8 +1,8 @@
-# tools/train (owner: P4 infra + E2E; P3 perception)
+# tools/train (owner: Mohamad infra + E2E; Ricktho perception)
 
-- `train_perception.py` (P3, B16): keypoint/heatmap net on datagen renders; writes `perception/model.safetensors`
+- `train_perception.py` (Ricktho, B16): keypoint/heatmap net on datagen renders; writes `perception/model.safetensors`
   + `perception/config.json`.
-- E2E baseline (P4, B23): ACT or SmolVLA on expert data + `w3joe/reality-check-dataset` (revision `v3.0`; its actions
+- E2E baseline (Mohamad, B23): ACT or SmolVLA on expert data + `w3joe/reality-check-dataset` (revision `v3.0`; its actions
   are absolute next joint positions, convert them to deltas for our contract).
 - Optional FLUX 3 Action LoRA (B28): ship merged, or base + adapter as subfolders; NATTEN flex-fna (KSI-030).
 

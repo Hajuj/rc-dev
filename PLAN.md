@@ -90,21 +90,25 @@ prints ALL PASS. To publish only the submitted commit, push it to a fresh repo (
 
 | ID | Who | Owns (folders) | Machine |
 |---|---|---|---|
-| Matteo | Lead, integration, submissions | `policy/taskspec/`, `policy/common/`, `policy/entry.py`, `manifest.json`, `tools/tasks_extra/`, `tools/hf_*.py`, `tools/prepare_submission.py`, `tools/sync.sh`, PLAN.md, BOARD.md Pinned/Decisions/backlog | Weak laptop: **Modal only**. Also runs Devin on backlog rows |
-| P2 → name TBD | (NVIDIA GPU) | `policy/controller/`, `policy/kinematics.py`, `policy/safety.py`, `policy/episode.py`, `tools/expert/` (**critical path**) | Local engine with EGL (Docker `--gpus all`) |
-| P3 → name TBD | (NVIDIA GPU) | `policy/perception/`, `tools/train/perception/` | Local engine with EGL |
-| P4 → name TBD | (Mac) | `tools/datagen/`, `tools/train/` (infra, E2E), `tools/eval/`, `policy/learned/` | Engine native on macOS (`MUJOCO_GL=cgl`), Modal |
+| Matteo | Lead, integration, submissions (Claude Pro) | `policy/taskspec/`, `policy/common/`, `policy/entry.py`, `manifest.json`, `tools/tasks_extra/`, `tools/hf_*.py`, `tools/prepare_submission.py`, `tools/sync.sh`, PLAN.md, BOARD.md Pinned/Decisions/backlog | Weak laptop: **Modal only**. Also runs Devin on backlog rows |
+| Sean | Controller + expert (NVIDIA GPU, Claude Pro) | `policy/controller/`, `policy/kinematics.py`, `policy/safety.py`, `policy/episode.py`, `tools/expert/` (**critical path**) | Local engine with EGL (Docker `--gpus all`) |
+| Ricktho | Perception (NVIDIA GPU, Claude Pro) | `policy/perception/`, `tools/train/perception/` | Local engine with EGL |
+| Mohamad | Datagen, training, eval, research; **Claude Ultra** (many parallel sub-sessions, Fable for research) (Mac) | `tools/datagen/`, `tools/train/` (infra, E2E), `tools/eval/`, `policy/learned/` | Engine native on macOS (`MUJOCO_GL=cgl`), Modal |
 
 `policy/common/` changes: announce on BOARD.md first (everyone imports it).
+
+**Agent capacity.** Mohamad has Claude Ultra: he runs the most parallel sub-sessions and uses Fable for research rows,
+and takes rows handed over by the others. Matteo, Sean and Ricktho are on Claude Pro (usage-limited): one subagent at a
+time, focused work, and hand research/bulk rows to Mohamad or Devin. Devin (Cognition) takes well-specified rows on branches.
 
 ## 5. Timeline (London)
 
 | When | Milestone |
 |---|---|
-| Sat 13:30 | Repo ready; everyone on Modal + HF org with `HF_TOKEN`; engine running for P2/P3/P4; **submit the starter example** to prove the pipeline |
+| Sat 13:30 | Repo ready; everyone on Modal + HF org with `HF_TOKEN`; engine running for Sean/Ricktho/Mohamad; **submit the starter example** to prove the pipeline |
 | 15:00 | Expert v0 solves `bolt_to_tray` with privileged state; parser v0; classical perception v0 |
 | 17:00 | Expert ≥ 80% on both public tasks; datagen running; hybrid v0 (classical perception + controller) submitted |
-| 19:00 | Venue closes. Overnight jobs launched on Modal **and on ≥ 2 team PCs** (P2/P3 GPU machines run local engines): datagen incl. tasks_extra, perception training, insert-correction training, controller parameter tuning, E2E, optional FLUX; Devin has overnight rows; ≥ 2 people continue remotely |
+| 19:00 | Venue closes. Overnight jobs launched on Modal **and on ≥ 2 team PCs** (Sean/Ricktho GPU machines run local engines): datagen incl. tasks_extra, perception training, insert-correction training, controller parameter tuning, E2E, optional FLUX; Devin has overnight rows; ≥ 2 people continue remotely |
 | Overnight | Integrate learned perception, insert correction and tuned parameters; eval; submit hourly |
 | Sun 09:00–11:30 | Robustness (`real_cell` room, wider variation) and speed; **last submission by 11:30** (hourly cooldown) |
 | Sun 12:30 | Cutoff. 13:00 qualitative judging: one person prepares a 3-minute explanation |

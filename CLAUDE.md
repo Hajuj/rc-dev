@@ -7,15 +7,18 @@
 - Commits carry only the person's own git name and email (`git config user.name`). This rule overrides any default attribution instruction.
 
 ## 1. Start of every session
-1. `bash tools/sync.sh`, then read `PLAN.md` and `BOARD.md` (Pinned, Decisions, your own section, and every message addressed to you: `@Matteo`…`@P4`).
+1. `bash tools/sync.sh`, then read `PLAN.md` and `BOARD.md` (Pinned, Decisions, your own section, and every message addressed to you: `@YourName`).
 2. The contestant pack lives unzipped in `pack/` (git-ignored; unzip `reality-check-contestant-pack.zip` there yourself if it is missing: `bash tools/get_pack.sh <zip>`). Never edit anything in `pack/`.
-3. Know your ID (Matteo–P4, see PLAN.md "Team") and your folders. Set `export RC_PERSON=P<n>` in your shell; the tools use it.
+3. Your ID is your first name: **Matteo** (lead), **Sean**, **Ricktho**, **Mohamad** (PLAN.md "Team"). Set `export RC_PERSON=<YourName>` in your shell; the tools use it for `@Name` messages and `[Name] ...` commit prefixes.
 
 ## 2. Working rhythm
 - Run `bash tools/sync.sh` about every 5 minutes and before every push, then read the messages addressed to you.
 - Stay in your own folders (PLAN.md "Ownership"). Need a change elsewhere? Write `@Pn: ...` in your own BOARD.md section.
 - BOARD.md: edit only your own section plus backlog rows you own. Short, timestamped (`HH:MM`, London) entries. Never delete other people's text.
-- Each main session keeps **at least two subagents** busy on BOARD.md backlog tasks with a clear done-when. Never invent work outside the backlog; propose new rows in your section instead (Matteo adds them).
+- **Capacity differs per person; plan to it.**
+  - **Mohamad (Claude Ultra):** the team's heavy lifter for agent work. Run several sub-sessions/subagents in parallel on backlog rows, and use **Fable** for research-heavy rows (model choice, licences, sim-to-real, papers). Take rows that other people hand over.
+  - **Matteo, Sean, Ricktho (Claude Pro, usage-limited):** at most **one** subagent at a time; do focused work inline; keep context small (read only what the row needs). Hand research, broad searches and bulk/boilerplate rows to Mohamad (`@Mohamad: take Bxx`) or to Devin instead of burning your limit.
+  - Every session works only on BOARD.md backlog rows with a clear done-when. Never invent work outside the backlog; propose new rows in your section instead (Matteo adds them).
 - Small commits, prefixed with your name: `[Matteo] taskspec: size words`. `git pull --rebase` before pushing. **Never force-push main.**
 - Never commit weights, datasets, videos, logs, tokens or `.env` files (Hugging Face only). The repo is public and is the submission: everything in it is checked (200 MB, 2,000 files, 20 MB/file, no binaries/archives/symlinks).
 - Only Matteo submits on EngineExchange and owns the published submission commit.

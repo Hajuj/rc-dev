@@ -46,6 +46,6 @@ class Controller:
              gripper: float) -> list[JointDelta]:
         """Return 1-16 joint_delta actions (already within the action boundary).
 
-        TODO(P2, B07): implement phases; until then, hold.
+        TODO(Sean, B07): implement phases; until then, hold.
         """
         return [{"type": "joint_delta", "values": [0.0] * 6, "gripper": gripper}]

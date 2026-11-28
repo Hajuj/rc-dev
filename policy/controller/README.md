@@ -1,4 +1,4 @@
-# policy/controller (owner: P2)
+# policy/controller (owner: Sean)
 
 One shared controller for the submission **and** the expert (`tools/expert/` feeds it privileged state).
 

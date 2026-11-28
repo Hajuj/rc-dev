@@ -20,7 +20,7 @@ def generate(task: str, seeds: str, repo_name: str, push_every: int = 0) -> dict
 
     out = Path("/out") / repo_name
     out.mkdir(parents=True, exist_ok=True)
-    # TODO(P4, B20/B21): start the engine (EGL), run tools.expert.Expert per seed, write LeRobot episodes and
+    # TODO(Mohamad, B20/B21): start the engine (EGL), run tools.expert.Expert per seed, write LeRobot episodes and
     # perception labels to `out`; when push_every > 0, push("dataset", out, repo_name, board=False) every
     # push_every episodes so a crash overnight loses little.
     (out / "README.md").write_text(f"# {repo_name}\n\nTask {task}, seeds {seeds}.\n\nParts: {SIMREADY_ATTRIBUTION}\n")

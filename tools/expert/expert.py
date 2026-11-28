@@ -8,12 +8,12 @@ from policy.controller import Controller
 
 
 def scene_from_engine(env: Any) -> SceneEstimate:
-    """TODO(P2): fixture pose + every part's pose and start state from TabletopEnv (part_pose, bolt_points)."""
+    """TODO(Sean): fixture pose + every part's pose and start state from TabletopEnv (part_pose, bolt_points)."""
     raise NotImplementedError
 
 
 def task_spec_from_engine(task: Any) -> TaskSpec:
-    """TODO(P2): TableTask goals/order -> TaskSpec (mirrors the engine Goal: part, seat, on, pose)."""
+    """TODO(Sean): TableTask goals/order -> TaskSpec (mirrors the engine Goal: part, seat, on, pose)."""
     raise NotImplementedError
 
 

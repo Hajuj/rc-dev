@@ -1,4 +1,4 @@
-# tools/datagen (owner: P4)
+# tools/datagen (owner: Mohamad)
 
 Modal jobs that run the expert across seeds x rooms x tasks (public + `tools/tasks_extra`) and write
 LeRobot v3 episodes (20 Hz, wrist/left/right 640x360, 6 joints + gripper) and perception labels

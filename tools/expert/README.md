@@ -1,4 +1,4 @@
-# tools/expert (owner: P2)
+# tools/expert (owner: Sean)
 
 Scripted expert = `policy.controller.Controller` fed **privileged** engine ground truth instead of perception.
 Same controller as the submission, so every expert improvement is a submission improvement.

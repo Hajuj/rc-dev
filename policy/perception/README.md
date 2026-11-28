@@ -1,4 +1,4 @@
-# policy/perception (owner: P3)
+# policy/perception (owner: Ricktho)
 
 `Perception.estimate(obs) -> SceneEstimate` (`policy/common/types.py`).
 
