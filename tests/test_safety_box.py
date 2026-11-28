@@ -48,7 +48,7 @@ def test_flange_speed_limit_subdivides_fast_moves(kin: Kinematics) -> None:
     np.testing.assert_allclose(safe[-1], path[-1])
 
 
-@pytest.mark.parametrize("task", ["bolt_to_tray", "ex_nut_m30_to_pocket"])
+@pytest.mark.parametrize("task", ["bolt_to_tray", "ex_nut_m30_to_pocket", "ex_washer_and_nut_to_tray"])
 def test_expert_stays_inside_safety_box(kin: Kinematics, engine_path, task: str) -> None:
     import importlib
 
@@ -78,6 +78,7 @@ def test_expert_stays_inside_safety_box(kin: Kinematics, engine_path, task: str)
                 assert joints_in_safety_ranges(cmd), (task, seed, step, cmd)
                 assert kin.safety_box_margin(cmd) > 0.0, (task, seed, step)
                 obs = env.step(JointDelta(tuple(values), gripper)).obs
+                assert getattr(env, "protective_stop", None) is None, (task, seed, env.protective_stop)
                 step += 1
                 f_cmd, f_act = kin.flange_position(cmd), kin.flange_position(obs.joint_pos)
                 worst_cmd = max(worst_cmd, float(np.linalg.norm(f_cmd - prev_cmd)) / DT)
