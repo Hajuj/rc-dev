@@ -41,6 +41,10 @@ def split_rows(rows: list[dict], train_per_task: int) -> tuple[list[dict], list[
         if not candidates or 0 < len(candidates) < train_per_task:
             raise ValueError(f"Too few training episodes for {task}: {len(candidates)}")
         training.extend(candidates[:train_per_task] if train_per_task else candidates)
+    if train_per_task == 0:
+        held_out = [row for row in rows if row["seed"] in held_out_seeds]
+        if len(training) + len(held_out) != len(rows):
+            raise ValueError("Full split did not account for every source episode")
     return training, held_out
 
 

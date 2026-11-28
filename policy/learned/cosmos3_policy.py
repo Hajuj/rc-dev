@@ -1,0 +1,129 @@
+"""Offline Cosmos3-Edge UR12e policy for 16-step joint-delta chunks."""
+from __future__ import annotations
+
+import base64
+import io
+import os
+import threading
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from PIL import Image
+from rc_sdk.policy import Policy
+
+from policy.common.config import HOME_Q, MAX_CHUNK, MAX_STEPS
+from policy.episode import INITIAL_GRIPPER, EpisodeState, TargetTracker
+from policy.kinematics import Kinematics
+from policy.safety import chunk, hold
+
+CAMERAS = ("wrist", "left", "right")
+VIEW_SIZE = (320, 180)
+WARMUP_INSTRUCTION = "Pick up the bolt and place it in the tray."
+ACTION_WIDTH = len(HOME_Q) + 1
+
+
+def _model(weights: Path):
+    import torch
+    from lerobot.configs import PreTrainedConfig
+    from lerobot.policies.cosmos3.modeling_cosmos3 import Cosmos3EdgePolicy
+    from lerobot.policies.cosmos3.processor_cosmos3 import make_cosmos3_pre_post_processors
+    from peft import PeftModel
+
+    base, adapter = weights / "base", weights / "adapter"
+    if not (base / "model.safetensors").is_file() or not (adapter / "adapter_model.safetensors").is_file():
+        raise FileNotFoundError(f"Incomplete Cosmos3 base/adapter snapshot at {weights}")
+    if not torch.cuda.is_available():
+        raise RuntimeError("Cosmos3-Edge requires CUDA")
+    config = PreTrainedConfig.from_pretrained(adapter, local_files_only=True)
+    config.device = "cuda"
+    config.dtype = torch.bfloat16
+    config.gradient_checkpointing = False
+    config.tokenizer_name = str(base / "tokenizer")
+    if (config.view_size != VIEW_SIZE[::-1] or config.chunk_size != MAX_CHUNK
+            or config.n_action_steps != MAX_CHUNK or config.original_action_dim != ACTION_WIDTH
+            or not config.use_state or not (base / "tokenizer").is_dir()):
+        raise ValueError("Checkpoint does not have the B42 UR12e observation/action layout")
+    model = Cosmos3EdgePolicy.from_pretrained(base, config=config, local_files_only=True, strict=True)
+    model = PeftModel.from_pretrained(model, adapter, local_files_only=True).merge_and_unload().eval()
+    pre, post = make_cosmos3_pre_post_processors(config)
+    return model, pre, post
+
+
+def _decode(encoded: str) -> np.ndarray:
+    with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True)), formats=["JPEG"]) as image:
+        return np.array(image.convert("RGB").resize(VIEW_SIZE, Image.Resampling.BILINEAR))
+
+
+class Cosmos3Policy(Policy):
+    def __init__(self) -> None:
+        self._state: EpisodeState | None = None
+        self._pipeline: tuple[Any, Any, Any] | None = None
+        self._lock = threading.Lock()
+
+    def load(self) -> None:
+        os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+        os.environ.setdefault("HF_HOME", "/scratch/huggingface")
+        self._pipeline = _model(Path(os.environ.get("RC_WEIGHTS_DIR", "/weights")).resolve())
+        blank = np.zeros((VIEW_SIZE[1], VIEW_SIZE[0], 3), dtype=np.uint8)
+        self._predict(WARMUP_INSTRUCTION, (*HOME_Q, INITIAL_GRIPPER), (blank,) * len(CAMERAS))
+        self._state = EpisodeState(Kinematics())
+
+    def _predict(self, instruction: str, proprio: tuple[float, ...], images: tuple[np.ndarray, ...]) -> np.ndarray:
+        import torch
+
+        if self._pipeline is None:
+            raise RuntimeError("Cosmos3 checkpoint is not loaded")
+        model, pre, post = self._pipeline
+        obs = {"task": instruction, "observation.state": torch.tensor(proprio, dtype=torch.float32)}
+        obs.update({f"observation.images.{view}": torch.from_numpy(img).permute(2, 0, 1).float().div_(255)
+                    for view, img in zip(CAMERAS, images, strict=True)})
+        with torch.inference_mode():
+            actions = post(model.predict_action_chunk(pre(obs)))
+        prediction = actions.float().cpu().numpy()
+        if prediction.shape != (1, MAX_CHUNK, ACTION_WIDTH) or not np.isfinite(prediction).all():
+            raise ValueError("Invalid Cosmos3 prediction")
+        return prediction[0]
+
+    def act(self, obs: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            state = self._state
+            if state is None:
+                return hold(INITIAL_GRIPPER)
+            synced = False
+            try:
+                episode_id, step = obs["episode_id"], obs["step"]
+                if not isinstance(episode_id, str) or type(step) is not int or not 0 <= step <= MAX_STEPS:
+                    raise ValueError("Invalid episode or step")
+                cached = state.begin_step(episode_id, step)
+                if cached is not None:
+                    return cached
+                synced = True
+                instruction = obs["instruction"]
+                if not isinstance(instruction, str) or not instruction.strip():
+                    raise ValueError("Missing instruction")
+                proprio = obs["proprio"]
+                joint = tuple(float(value) for value in proprio["joint_pos"])
+                gripper = float(proprio["gripper"])
+                if len(joint) != len(HOME_Q) or not np.isfinite(joint).all() or not 0.0 <= gripper <= 1.0:
+                    raise ValueError("Invalid proprioception")
+                images = tuple(_decode(obs["images"][view]) for view in CAMERAS)
+                prediction = self._predict(instruction, (*joint, gripper), images)
+                if prediction.shape != (MAX_CHUNK, ACTION_WIDTH) or not np.isfinite(prediction).all():
+                    raise ValueError("Invalid Cosmos3 prediction")
+                plan = TargetTracker(state.kinematics, state.target)
+                steps = []
+                for row in prediction:
+                    delta = tuple(plan.applied_delta(row[:-1]).tolist())
+                    plan.apply(delta)
+                    steps.append((delta, float(row[-1])))
+                return state.commit(episode_id, step, chunk(steps))
+            except Exception as exc:
+                fallback = hold(state.gripper)
+                try:
+                    print(f"Cosmos3 act failed, holding: {exc!r}", flush=True)
+                    if synced:
+                        return state.commit(episode_id, step, fallback)
+                except Exception:
+                    pass
+                return fallback
