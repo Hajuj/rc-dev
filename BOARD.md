@@ -6,6 +6,7 @@ inside **your own** section as `@Ricktho: ...`. Status values: `todo`, `doing`, 
 New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
+- 23:47 **SUBMITTED #186** `da204bf1d2d92379412c77c06f4f85809536a8e7` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25` (`scene-v3-bolt-7`, tag `sub-2344`); pytest + ALL PASS; state running/public_evaluation. Next slot ~00:44.
 - 23:32 Devin PRE-SUBMIT: `da204bf1d2d92379412c77c06f4f85809536a8e7` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25` (`scene-v3-bolt-7`; Matteo OK 23:31; gate PASS, ranked 89.42, 10-seed public 83.30, 0 stops; night review clean). Submits when cooldown opens ~23:44.
 - 22:50 **#173 SCORED 67.95 — NEW BEST** (`a61d3af` + `c5bf134`, `scene-v3-bolt-5`, tag `sub-2243`; prev #156 50.22): bolt_to_tray 101.84 (4/4), bolt_and_nut_to_fixture 61.93 (84.65 / 76.28 / 7.5 miss / 79.29; precision limited by M16 bolt position), hidden 78.30 / 0 / 98.67 / 76.25. All reps ended normally; 4.5 GiB; /act p50/p95 3/17 ms; load ~5.7 s. Public miss: on_head M16 fell against the fixture, `pregrasp: could not lay down part4`. Hidden 2 still 0. Next slot ~23:43.
 - 22:44 **SUBMITTED #173** `a61d3af2a2b8ced7a249151b972292750e9a838b` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25` (`scene-v3-bolt-5`, tag `sub-2243`); pytest + ALL PASS; state queued. Next slot ~23:44.
