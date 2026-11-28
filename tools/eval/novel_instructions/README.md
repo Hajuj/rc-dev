@@ -7,3 +7,7 @@ phrasings (one of every task's 4 judged reps uses the organisers' eval profile).
 
 - `set1.json`: 170 phrasings for the 2 public + 29 tasks_extra tasks. First scored Sat 15:10 at 83.4% of episodes
   (142/170 phrasings). **Now development data**: parser fixes may use it. A fresh set is written for each re-test.
+- `set2.json`: 192 phrasings for all 44 tasks (public, tasks_extra and the held-out pack), written after set 1 by a
+  different author prompt (spoken, work-instruction, end-state and indirect registers). First scored Sat 17:45,
+  pack `a4979fcf`, seeds 20-39: parser 632/880 (71.8%), parser + goal reader v2 861/880 (97.8%). **Held out: do not
+  use it to develop the parser or the reader.**
