@@ -211,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gpus", type=int, default=GPU_BUDGET,
                     help="GPUs at once for the whole gate, split evenly over the arms that launch")
     ap.add_argument("--no-cache", action="store_true", help="re-run arms even if a matching run exists")
+    ap.add_argument("--dry-run", action="store_true", help="print which arms are cached or would launch, then stop")
     args = ap.parse_args(argv)
 
     arms = {}
@@ -237,7 +238,11 @@ def main(argv: list[str] | None = None) -> int:
     RUNS.mkdir(exist_ok=True)
     args.per_arm_gpus = per_arm_gpus(args.gpus, len(todo))
     if todo:
-        print(f"[gate] {len(todo)} arm(s) to run, {args.per_arm_gpus} GPUs each (budget {args.gpus})", flush=True)
+        print(f"[gate] {len(todo)} arm(s) to run, {args.per_arm_gpus} GPUs each (budget {args.gpus}): "
+              f"{', '.join(f'{n}/{p}' for n, p in todo)}; ~{len(todo) * len(tasks) * len(seeds)} episodes", flush=True)
+    if args.dry_run:
+        print("[gate] dry run: nothing launched", flush=True)
+        return 0
     with ThreadPoolExecutor(max_workers=max(1, len(todo))) as pool:
         futures = {(name, profile): pool.submit(run_arm, arms[name], profile, f"gate{stamp}-{name}-{profile}", args,
                                                 i * LAUNCH_GAP_S) for i, (name, profile) in enumerate(todo)}

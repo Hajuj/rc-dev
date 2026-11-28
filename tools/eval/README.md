@@ -30,6 +30,7 @@ Runs every (arm, profile) as one `modal_eval` run at once (~$0.007 per episode: 
 = 186 episodes per arm, ~$1.3 per arm), reusing any earlier complete run with the same commit, weights, pack, tasks,
 seeds and profile (so the last submission's arm is usually free). PASS = strictly better on mean points, then
 completion, mean Q on completions, fewer median steps. Exit code 0 only on PASS. Report: `runs/<HHMM>-gate/report.md`.
+`--dry-run` prints which arms are cached and which would launch (with the GPU split), without starting anything.
 
 ## Modal (the default for real numbers)
 
