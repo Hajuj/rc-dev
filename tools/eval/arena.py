@@ -70,6 +70,9 @@ SUITE: dict[str, Any] = {
     "seeds": [0, 1, 2],
     # EE #114: proxy hidden 7.96 (v2) vs official hidden 0.00. True until a version reproduces that (v3).
     "hidden_proxy_uncalibrated": True,
+    # Runs before this (London) used an eval image without torchvision: anything importing it (learned fixture,
+    # scene/goal readers) silently ran its fallback. Cached runs older than this are never reused (b1ec584).
+    "runs_after": "2026-11-28 21:27",
     "profiles": ["public", "eval"],
 }
 SPLITS = ("public", "proxy", "wider")
@@ -82,6 +85,7 @@ MEMORY_MARGIN = 0.85
 FAILURE_P = 0.05  # policy-failure excess over banked must be this significant to fail the gate
 ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
+MIN_GAIN = 1.0  # ranked points: identical completions with slightly better Q/steps give a tight CI but no real gain
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
 # Rep-ending failures on the policy's side (the judge shows them per hidden task: EE #38/#93 had policy_timeout).
@@ -467,6 +471,9 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
     todo = []
     for profile in SUITE["profiles"]:
         hit = cached_run(arm, tasks, seeds, profile, pack) or same_tree_run(sha, cand, tasks, seeds, profile, pack, image)
+        if hit is not None and not fresh_enough(hit, image):
+            print(f"[arena] {cand.name}/{profile}: ignoring {hit.name} (before the eval-image fix)", flush=True)
+            hit = None
         if hit is not None and _same_weights_repo(hit, cand):
             sources[profile] = hit
             print(f"[arena] {cand.name}/{profile}: reusing {hit.relative_to(REPO_ROOT)}", flush=True)
@@ -547,6 +554,17 @@ def same_tree_run(sha: str, cand: Candidate, tasks: list[str], seeds: list[int],
     return None
 
 
+def fresh_enough(run: Path, image: str = "scripted") -> bool:
+    """Only scripted runs made with the fixed eval image count (SUITE["runs_after"]). The judged v13 image always had
+    torchvision, so v13-learned runs are valid whenever they were made."""
+    if image != "scripted":
+        return True
+    import datetime as dt
+
+    cutoff = dt.datetime.strptime(SUITE["runs_after"], "%Y-%m-%d %H:%M").timestamp()
+    return (run / "episodes.json").stat().st_mtime >= cutoff
+
+
 def _same_weights_repo(run: Path, cand: Candidate) -> bool:
     meta = json.loads((run / "episodes.json").read_text()).get("meta", {})
     return str(meta.get("weights", "")).split("@")[0].lower() == cand.weights_repo.lower()
@@ -606,7 +624,7 @@ def worktree(sha: str) -> Path:
 UV_TEST = ["uv", "run", "--no-project", "--python", "3.12", "--with", "pytest", "--with", "huggingface_hub>=1.0,<2",
            "--with", "numpy", "--with", "safetensors", "--with", "opencv-python-headless", "--with", "scipy",
            "--with", "mujoco==4.0.1", "--with", "pillow==13.0.0", "--with", "mink", "--with", "daqp",
-           "--with", "qpsolvers", "--with", "torch", "--with", "httpx==0.28.1"]
+           "--with", "qpsolvers", "--with", "torch", "--with", "torchvision", "--with", "httpx==0.28.1"]
 
 
 NOISE = ("Fetching ", "it/s]", "Installed ", "Downloading", "Resolved ")
@@ -874,7 +892,7 @@ def select(image: str | None = None) -> dict[str, Any]:
             decision.update(action="keep", reason=f"best gated candidate {cand.name} is the banked best")
         else:
             ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
-            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0)
+            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0 and ci["delta"] >= MIN_GAIN)
             # Until the suite is calibrated against official hidden scores, hidden-proxy gains alone never promote:
             # the public split (which matched official to 0.2 pts on #114) must not get worse either.
             public_ok = (not banked or not SUITE.get("hidden_proxy_uncalibrated")
@@ -889,8 +907,9 @@ def select(image: str | None = None) -> dict[str, Any]:
                                 f"{res['metrics']['public']['mean_points']:.1f} < banked "
                                 f"{banked['metrics']['public']['mean_points']:.1f} (proxy uncalibrated: #114 hidden 0.00)")
             elif not better:
-                decision.update(action="keep", reason=f"{cand.name} not better than banked beyond seed noise "
-                                                       f"(Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, {ci['hi']:+.2f}])")
+                decision.update(action="keep", reason=f"{cand.name} not better than banked by ≥ {MIN_GAIN:g} pt beyond "
+                                                       f"seed noise (Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, "
+                                                       f"{ci['hi']:+.2f}])")
             elif not decision["on_origin"]:
                 decision.update(action="blocked", reason=f"{cand.name} commit is on no origin branch")
             else:

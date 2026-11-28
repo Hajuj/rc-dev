@@ -11,7 +11,7 @@ pytest.importorskip("mujoco")
 
 from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD  # noqa: E402
 from policy.config import DEFAULT_PARAMS, load_params  # noqa: E402
-from policy.controller.motion import cartesian_line, joint_move  # noqa: E402
+from policy.controller.motion import PlanningError, cartesian_line, joint_move  # noqa: E402
 from policy.kinematics import Kinematics, Pose, down_rotation  # noqa: E402
 from policy.safety import validate_action  # noqa: E402
 
@@ -40,6 +40,44 @@ def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
     xy = np.array([kin.tcp(q).position[:2] for q in path])
     assert np.max(np.linalg.norm(xy - [0.6, -0.3], axis=1)) < 1e-3
     np.testing.assert_allclose(kin.tcp(path[-1]).position, end.position, atol=1e-3)
+
+
+def test_cartesian_line_rejects_a_wrist_flip(kin: Kinematics, monkeypatch: pytest.MonkeyPatch) -> None:
+    flipped = np.array([-3.30, -2.14, -1.68, 2.25, 1.5 * np.pi, -0.55])
+    end = kin.tcp(flipped)
+    monkeypatch.setattr(kin, "_solve_from", lambda *_: (flipped, 0.0, 0.0))
+    assert kin.solve_ik(end, HOME_Q, local=True).ok
+    with pytest.raises(PlanningError):
+        cartesian_line(kin, HOME_Q, end, speed=0.25, max_step=0.045)
+
+
+
+def test_insert_routes_through_flange_speed_governor(kin: Kinematics, monkeypatch) -> None:
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller.grasp import GraspCandidate
+    from policy.controller.state_machine import Controller, Phase
+    from policy.safety import FLANGE_SPEED_PLAN_MPS
+
+    controller = Controller(kin)
+    controller.state.phase = Phase.INSERT
+    pose = kin.tcp(HOME_Q)
+    q = np.asarray(HOME_Q)
+    controller.state.release = GraspCandidate(pose.position - [0.0, 0.0, 0.01], (0.0,), 0.0)
+    fixture = FixtureEstimate((0.6, -0.3, -0.187), 0.0)
+    part = PartEstimate("nut", "nut_m30", (0.6, -0.3, -0.17), (1.0, 0.0, 0.0, 0.0))
+    spec = TaskSpec((Placement(part.track_id, "hex_m30"),))
+    seen = []
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [q.copy()])
+
+    def record(_kin, start, path, speed):
+        seen.append(speed)
+        np.testing.assert_array_equal(start, q)
+        return path
+
+    monkeypatch.setattr("policy.controller.state_machine.limit_flange_speed", record)
+    controller.plan(SceneEstimate(fixture, (part,)), spec, HOME_Q, 0.0, observed_gripper=0.2)
+    assert seen == [FLANGE_SPEED_PLAN_MPS]
+    assert controller.state.phase == Phase.RELEASE
 
 
 def test_retreat_clears_fixture_before_next_placement(kin: Kinematics) -> None:
@@ -72,6 +110,78 @@ def test_retreat_clears_fixture_before_next_placement(kin: Kinematics) -> None:
     np.testing.assert_allclose(settle, np.tile(targets[-1], (len(settle), 1)), atol=1e-9)
 
 
+@pytest.mark.parametrize("privileged", [False, True])
+def test_bolt_retreat_clears_fixture_while_backing_off_in_camera_mode(kin, monkeypatch, privileged) -> None:
+    from policy.common.types import FixtureEstimate, SceneEstimate
+    from policy.controller.state_machine import Controller
+
+    controller = Controller(kin)
+    q = np.asarray(HOME_Q)
+    rotation = np.eye(3)[:, [2, 0, 1]]
+    correction = np.array([0.0, 0.0, 0.0])
+    poses = []
+
+    def line(_kin, start, end, *_):
+        poses.append(end)
+        return [np.asarray(start)]
+
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", line)
+    monkeypatch.setattr(controller, "_check_bolt_path", lambda *_: None)
+    scene = SceneEstimate(FixtureEstimate((0.56, 0.01, -0.187), 0.0), (), privileged=privileged)
+    insert, _, _ = controller._plan_bolt_insert(scene, q, correction, rotation)
+    p = controller.params
+    rise = 0.0 if privileged else p.bolt_camera_retreat_rise_m
+    np.testing.assert_allclose(poses[-2].position, insert - rotation[:, 2] * p.bolt_retreat_back_m + [0, 0, rise])
+    np.testing.assert_allclose(poses[-1].position, insert - rotation[:, 2] * p.bolt_retreat_back_m
+                               + [0, 0, p.retreat_height_m])
+
+
+@pytest.mark.parametrize("on_edge", [False, True])
+@pytest.mark.parametrize("blocked", [False, True])
+def test_hex_pickup_checks_transit_before_queuing_motion(kin, monkeypatch, on_edge, blocked) -> None:
+    from types import SimpleNamespace
+
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller.motion import PlanningError
+    from policy.controller.state_machine import Controller
+
+    q = np.asarray(HOME_Q)
+    goal = q + [0.0, 0.01, 0.0, 0.0, 0.0, 0.0]
+    controller = Controller(kin)
+    controller._plan_start = q
+    orientation = (2 ** -0.5, 2 ** -0.5, 0.0, 0.0) if on_edge else (1.0, 0.0, 0.0, 0.0)
+    part = PartEstimate("nut", "nut_m30", (0.6, -0.3, -0.16), orientation)
+    scene = SceneEstimate(FixtureEstimate((0.56, 0.01, -0.187), 0.0), (part,))
+    spec = TaskSpec((Placement("nut", "hex_m30"),))
+    original_solve = kin.solve_ik
+    monkeypatch.setattr(kin, "solve_ik", lambda *_, **__: SimpleNamespace(ok=True, q=goal))
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", lambda *_: [goal])
+    checks = []
+
+    def check(_scene, path, opening):
+        np.testing.assert_array_equal(path[0], q)
+        np.testing.assert_array_equal(path[-1], goal)
+        assert opening == (0.0 if on_edge else 1.0)
+        checks.append(path)
+        if blocked:
+            raise PlanningError("unsafe transit")
+
+    monkeypatch.setattr(controller, "_check_bolt_path", check)
+    controller._advance(scene, spec, q, 1.0, None)
+    assert checks
+    assert any(np.array_equal(target, goal) for target, _ in controller._queue) is not blocked
+    assert bool(controller.state.notes) is blocked
+    if on_edge and not blocked:
+        assert controller.nut_refresh_xy is None
+        controller._queue.clear()
+        assert controller.nut_refresh_xy is not None
+        checked = len(checks)
+        controller._advance(scene, spec, q, 1.0, None)
+        assert len(checks) == checked
+        assert controller.state.notes[-1] == "pregrasp: no fresh pose after toppling nut"
+    monkeypatch.setattr(kin, "solve_ik", original_solve)
+
+
 @pytest.mark.parametrize("drop_m", [0.105, 0.18])
 def test_tray_release_clears_fixture_with_gripper_and_part(drop_m: float) -> None:
     from policy.common.config import TABLE_Z_M
@@ -95,6 +205,42 @@ def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
     assert load_params(tmp_path / "missing.json") == DEFAULT_PARAMS
 
 
+def test_bolt_rotation_aligns_axis_and_preserves_handedness() -> None:
+    from policy.controller.grasp import rotation_for_axis
+
+    local_axis = np.array([0.8, 0.0, 0.6])
+    world_axis = np.array([0.0, 0.0, 1.0])
+    rotation = rotation_for_axis(local_axis, world_axis, np.eye(3)[1], np.eye(3)[0])
+    np.testing.assert_allclose(rotation @ local_axis, world_axis, atol=1e-12)
+    np.testing.assert_allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
+    assert np.linalg.det(rotation) == pytest.approx(1.0)
+
+
+def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
+    from policy.common.config import TABLE_Z_M
+    from policy.common.types import FixtureEstimate
+    from policy.controller.bolt_clearance import BoltClearance
+
+    clearance = BoltClearance(DEFAULT_PARAMS)
+    fixture = FixtureEstimate((0.6, -0.3, TABLE_Z_M), 0.0)
+    low = kin.solve_ik(Pose(np.array([0.6, -0.3, -0.1]), down_rotation(0.3)), HOME_Q)
+    assert low.ok
+    assert clearance.clear([], fixture, 1.0)
+    assert clearance.clear([np.asarray(HOME_Q)], fixture, 1.0)
+    assert not clearance.clear([low.q], fixture, 1.0)
+
+
+def test_bolt_clearance_blocks_open_linkage_against_forearm() -> None:
+    from policy.common.config import TABLE_Z_M
+    from policy.common.types import FixtureEstimate
+    from policy.controller.bolt_clearance import BoltClearance
+
+    clearance = BoltClearance(DEFAULT_PARAMS)
+    fixture = FixtureEstimate((0.56, 0.01, TABLE_Z_M), 0.0)
+    retreat = np.array([-3.032134, -3.062250, -2.571839, 2.408808, 1.875220, -2.774032])
+    assert not clearance.clear([retreat], fixture, 1.0)
+
+
 @pytest.fixture(scope="module")
 def engine_path():
     published = (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").strip() if (PACK / "PUBLISHED_FROM").is_file() else ""
@@ -104,6 +250,149 @@ def engine_path():
     sys.path.insert(0, str(PACK / "engine"))
     yield
     sys.path.remove(str(PACK / "engine"))
+
+
+@pytest.mark.parametrize("case", ["independent", "already_high", "ordered", "dependent", "unsafe_retract",
+                                  "loaded", "empty", "empty_unsafe", "empty_ordered"])
+def test_bolt_pick_failure_continues_only_after_safe_retraction(
+    kin: Kinematics, engine_path, monkeypatch, case: str,
+) -> None:
+    from dataclasses import replace
+
+    from policy.controller import Controller
+    from policy.controller.motion import PlanningError
+    from policy.controller.state_machine import Phase
+    from tools.expert.expert import make_task_env, scene_from_engine, task_spec_from_engine
+
+    env = make_task_env("ex_bolt_and_nut_any_order")
+    env.reset(0)
+    scene, spec = scene_from_engine(env), task_spec_from_engine(env.task)
+    if case in {"ordered", "empty_ordered"}:
+        spec = replace(spec, ordered=True)
+    elif case == "dependent":
+        bolt, nut = spec.placements
+        spec = replace(spec, placements=(bolt, replace(nut, on=bolt.part_track_id)))
+
+    controller = Controller(kin)
+    attempted_at = []
+
+    def fail(*_args, **_kwargs):
+        raise PlanningError("no safe path")
+
+    def attempt_nut(_part, q, *_args):
+        attempted_at.append(kin.tcp(q).position.copy())
+        controller.state.phase = Phase.DONE
+
+    pregrasp = controller._pregrasp
+    monkeypatch.setattr(controller, "_pregrasp",
+                        lambda scene, part, placement, q, washer_grasp=None: attempt_nut(part, q)
+                        if part.track_id == "nut" else pregrasp(scene, part, placement, q, washer_grasp))
+    monkeypatch.setattr(controller, "_topple", attempt_nut)
+    monkeypatch.setattr(controller, "_plan_bolt_grasp", fail)
+    if case in {"unsafe_retract", "empty_unsafe"}:
+        monkeypatch.setattr(controller, "_check_bolt_path", fail)
+    if case == "loaded" or case.startswith("empty"):
+        controller.state.phase = Phase.OVER_SEAT
+        monkeypatch.setattr(controller, "_over_seat", fail)
+
+    start = kin.solve_ik(Pose(np.array([0.48, -0.32, 0.10]), down_rotation(0.3)), HOME_Q)
+    assert start.ok
+    initial_q = np.asarray(HOME_Q if case == "already_high" else start.q)
+    q = initial_q
+    for _ in range(30):
+        for action in controller.plan(scene, spec, tuple(q), 0.0 if case.startswith("empty") else 1.0,
+                                      observed_gripper=0.0 if case.startswith("empty") else None):
+            q = q + action["values"]
+        if controller.done:
+            break
+    assert controller.done
+    if case in {"independent", "empty"}:
+        assert len(attempted_at) == 1
+        np.testing.assert_allclose(attempted_at[0], [0.48, -0.32, 0.143], atol=1e-3)
+    elif case == "already_high":
+        assert len(attempted_at) == 1
+        np.testing.assert_array_equal(q, initial_q)
+    else:
+        assert not attempted_at
+        np.testing.assert_array_equal(q, initial_q)
+
+
+@pytest.mark.parametrize(("size", "seed"), [(16, 0), (30, 12), (16, 18)])
+def test_expert_seats_bolt_head_up(kin: Kinematics, engine_path, monkeypatch, size: int, seed: int) -> None:
+    if not (PACK / "PUBLISHED_FROM").read_text(encoding="utf-8").startswith("a4979fcf"):
+        pytest.skip("B08 regression uses the a4979fcf pack")
+    from policy.controller import Controller
+    from tools.expert.expert import run_episode
+
+    monkeypatch.setenv("RC_SAFETY_STOP", "enforce")
+    result = run_episode(f"ex_bolt_m{size}_to_hole", seed, Controller(kin))
+    assert result.success, result
+
+
+@pytest.mark.parametrize("case", ["safe", "blocked_opening", "unbound_nut", "different_pose"])
+def test_loaded_bolt_returns_to_pickup_before_independent_nut(kin: Kinematics, monkeypatch, case: str) -> None:
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec
+    from policy.controller import Controller
+    from policy.controller.motion import PlanningError
+    from policy.controller.state_machine import Phase
+
+    controller = Controller(kin)
+    fixture = FixtureEstimate((0.6, 0.0, -0.187), 0.0)
+    bolt = PartEstimate("bolt", "bolt_m16x50", (0.48, -0.32, -0.175), (1.0, 0.0, 0.0, 0.0))
+    nut = PartEstimate("nut", "nut_m30", (0.7, -0.25, -0.174), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (bolt,) if case == "unbound_nut" else (bolt, nut))
+    spec = TaskSpec((Placement("bolt", "bore_m16"), Placement("nut", "hex_m30")))
+    q = np.asarray(HOME_Q)
+    path = [q + np.array([0.0, 0.0, i * 0.01, 0.0, 0.0, 0.0]) for i in range(1, 6)]
+    controller.state.phase = Phase.OVER_SEAT
+    controller.state.bolt_descent = (q,)
+    controller.state.bolt_lift_path = tuple(path)
+
+    def fail(*_args):
+        raise PlanningError("no upright pose")
+
+    def check(_scene, _path, opening):
+        if case == "blocked_opening" and opening > 0:
+            raise PlanningError("finger clearance")
+
+    monkeypatch.setattr(controller, "_over_seat", fail)
+    monkeypatch.setattr(controller, "_check_bolt_path", check)
+    monkeypatch.setattr(kin, "tcp", lambda joints: Pose(np.array([0., 0., 3 * (joints[2] - q[2])]), np.eye(3)))
+    target = path[-2] if case == "different_pose" else path[-1]
+    controller._plan_start = target
+    controller._advance(scene, spec, target, 0.0, 0.3)
+
+    if case == "safe":
+        assert controller.state.placement_index == 1
+        assert controller.state.phase == Phase.PREGRASP
+        first_open, _ = next((pose, grip) for pose, grip in controller._queue if grip > 0)
+        np.testing.assert_array_equal(first_open, path[0])
+        np.testing.assert_array_equal(controller._queue[-1][0], target)
+        assert controller._queue[-1][1] == 1.0
+    else:
+        assert controller.state.placement_index == 0
+        assert controller.done
+
+
+def test_held_bolt_transforms_camera_pose_but_preserves_privileged_pose(kin: Kinematics) -> None:
+    from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate
+    from policy.controller import Controller
+    from policy.controller.motion import PlanningError
+
+    part = PartEstimate("bolt", "bolt_m16x50", (0.55, -0.3, -0.17), (1.0, 0.0, 0.0, 0.0))
+    fixture = FixtureEstimate((0.6, -0.3, -0.187), 0.0)
+    controller = Controller(kin)
+    tcp = Pose(np.array([0.5, -0.1, 0.2]), np.array([[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]]))
+    with pytest.raises(PlanningError, match="missing bolt grasp pose"):
+        controller._held_bolt(SceneEstimate(fixture), part, tcp)
+    origin = np.array([0.55, -0.3, 0.0])
+    controller.state.bolt_grasp_tcp = Pose(origin, np.eye(3))
+    pos, axis = controller._held_bolt(SceneEstimate(fixture), part, tcp)
+    np.testing.assert_allclose(pos, [0.5, -0.1, 0.03])
+    np.testing.assert_array_equal(axis, [0.0, 1.0, 0.0])
+    pos, axis = controller._held_bolt(SceneEstimate(fixture, privileged=True), part, tcp)
+    np.testing.assert_array_equal(pos, part.position)
+    np.testing.assert_array_equal(axis, [1.0, 0.0, 0.0])
 
 
 def test_expert_completes_bolt_to_tray(kin: Kinematics, engine_path) -> None:

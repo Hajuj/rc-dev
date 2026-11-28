@@ -10,6 +10,12 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 
+ACT_BUDGET_S = 60.0  # EngineExchange dashboard, “Run rules · v7”, per repetition.
+ACT_BUDGET_RESERVE_S = 15.0
+ACT_CALL_LIMIT_S = 1.5
+ACT_STEP0_LIMIT_S = 1.0
+
+
 @dataclass(frozen=True)
 class ControllerParams:
     # Motion
@@ -38,6 +44,49 @@ class ControllerParams:
     topple_overtravel_m: float = 0.02         # end this far past the far face
     topple_speed_mps: float = 0.10
     settle_steps: int = 10                    # let a pushed part come to rest before re-reading the scene
+    # Bolts into holes (B08)
+    bolt_grip_below_head_m: float = 0.017     # grasp point this far below the head (pad half-width 13.5 mm + margin)
+    fingertip_clear_tcp_m: float = 0.137      # lowest TCP height that keeps closed fingertips off the table
+    pad_half_width_m: float = 0.0135          # finger pad half-extent along TCP x (bolt axis when upright)
+    pad_fixture_margin_m: float = 0.005       # pads' lowest edge above the fixture top at release
+    bolt_preinsert_above_m: float = 0.04      # tip this far above the top before the straight insert
+    bolt_reorient_clearance_m: float = 0.06   # lowest bolt point above the fixture top while turning upright
+    bolt_retreat_back_m: float = 0.06         # back off along -approach after release
+    bolt_camera_retreat_rise_m: float = 0.025 # rise while backing off to clear the fixture with open pads
+    bolt_motion_speed_mps: float = 0.25
+    bolt_joint_step_rad: float = 0.025
+    bolt_standing_grasp_fraction: float = 0.72
+    bolt_standing_preopen: float = 0.34
+    bolt_pick_tilt_rad: float = 0.30
+    bolt_pick_raise_m: float = 0.012
+    bolt_tip_preopen: float = 0.25
+    bolt_tip_max_shank_m: float = 0.016
+    bolt_tip_finger_reach_m: float = 0.137
+    bolt_tip_overlap_m: float = 0.018
+    bolt_tip_outward_shift_m: float = 0.013
+    bolt_tip_pitch_rad: float = 0.70
+    bolt_pick_transit_finger_clearance_m: float = 0.01
+    bolt_lay_clearance_m: float = 0.22
+    bolt_lay_drop_m: float = 0.075
+    bolt_lay_hover_m: float = 0.12
+    bolt_lay_retreat_m: float = 0.06
+    bolt_settle_laid_steps: int = 20
+    bolt_heading_samples: int = 16
+    bolt_insert_min_depth_m: float = 0.006
+    bolt_insert_depth_step_m: float = 0.005
+    bolt_slow_release_steps: int = 12
+    bolt_hover_settle_steps: int = 12
+    bolt_align_repeats: int = 3
+    bolt_align_axis_tolerance: float = 0.998
+    bolt_align_tip_tolerance_m: float = 0.002
+    bolt_max_grip_shift_m: float = 0.025
+    bolt_center_grasp_fraction: float = 0.43
+    bolt_short_grasp_fraction: float = 0.34
+    bolt_max_insert_depth_m: float = 0.014
+    bolt_fixture_wall_m: float = 0.004
+    bolt_fixture_tray_height_m: float = 0.022
+    bolt_collision_margin_m: float = 0.003
+    insert_speed_mps: float = 0.10            # final straight insert
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6

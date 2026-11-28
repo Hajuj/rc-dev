@@ -36,8 +36,8 @@ except ImportError as exc:  # dev-only: Modal is not in the judged image, which 
 
 from tools.eval.modal_engine import GPU, EngineProcesses, gl_renderer
 from tools.run_meta import app_tags, max_gpus
-from tools.eval.shards import (Job, by_task, judged_pins, lanes, parse_seeds, planned_cost_usd, resolve_tasks,
-                               shard_jobs)
+from tools.eval.shards import (POLICY_PACKAGES, Job, by_task, judged_pins, lanes, parse_seeds, planned_cost_usd,
+                               resolve_tasks, shard_jobs)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACK_DIR = Path(os.environ.get("RC_PACK_DIR", REPO_ROOT / "pack"))
@@ -61,9 +61,6 @@ GPUS: list[str] | None = None if GPU is None else [
 # Score a committed policy (e.g. the last submission, for the pre-submit gate) instead of the working tree.
 SOURCE_COMMIT = os.environ.get("RC_EVAL_COMMIT", "")
 POLICY_PATHS = ("policy", "rc_sdk", "manifest.json")
-# What policy/ and the runner import, at the judged image's versions (the rest of the lock is not needed here).
-POLICY_PACKAGES = ("numpy", "scipy", "mujoco", "opencv-contrib-python-headless", "pillow", "torch", "safetensors",
-                   "mink", "daqp", "qpsolvers", "httpx", "huggingface-hub")
 SKIP = ["**/__pycache__", "**/.pytest_cache"]
 
 

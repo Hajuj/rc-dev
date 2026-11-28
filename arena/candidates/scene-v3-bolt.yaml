@@ -1,0 +1,8 @@
+name: scene-v3-bolt
+owner: Mohamad
+branch: arch/scene-cand
+sha: 41dcc51adc4774c097888688a5f42a2ffa61524f
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: B41 lane head on current main (PR #37 + #48 merged): ScenePolicy v3 + b10 skills + bolt-into-hole + safe look routing; Modal in-process suite camera 174/220 public, 171/220 eval, 0 stops, 0 force reps (max 121 N); ceiling 183/182

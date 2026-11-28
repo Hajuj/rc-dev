@@ -240,3 +240,14 @@ def test_policy_failure_check_only_fails_on_a_significant_excess():
     real = arena.policy_failure_check({"policy_failures": 30, "n": 186}, {"policy_failures": 2, "n": 176})
     assert real["status"] == "FAIL"
     assert arena.policy_failure_check({"policy_failures": 1, "n": 186}, {"policy_failures": 2, "n": 176})["status"] == "PASS"
+
+
+def test_fresh_enough_cutoff_is_scripted_only(tmp_path):
+    import os
+
+    run = tmp_path / "old"
+    run.mkdir()
+    (run / "episodes.json").write_text("{}")
+    os.utime(run / "episodes.json", (0, 0))  # 1970: before the eval-image fix
+    assert not arena.fresh_enough(run, "scripted")
+    assert arena.fresh_enough(run, "v13-learned")
