@@ -22,6 +22,7 @@ New backlog rows: propose them in your section; P1 adds them.
 - 12:40 [P1] SimReady Hardware kit (projectsim, rev 827f45cd, CC-BY-4.0) is our single source of part geometry (`policy/common/kit.py`).
 - 13:30 [P1] HF org `JobSeekers` replaces `mhagog`: everyone pushes with their own fine-grained token (write on JobSeekers). Submission model repo `JobSeekers/rc-policy-weights`; `mhagog/rc-policy-weights` left as is, unused.
 - ~~13:05 [P1] HF namespace `mhagog` (user account); submission model repo `mhagog/rc-policy-weights` (public, ungated; e5810d5 holds the starter example weights).~~
+- 14:20 [P1] Added learned insert correction (B31), overnight parameter tuning (B32) and a wider eval profile (B33); overnight compute = Modal + ≥ 2 team PCs.
 - 12:40 [P1] HF_ORG lives only in `policy/common/config.py`; weights/datasets publish via `tools/hf_push.py`.
 
 ## Task backlog
@@ -58,6 +59,9 @@ New backlog rows: propose them in your section; P1 adds them.
 | B28 | Optional FLUX 3 Action LoRA side bet (NATTEN flex-fna, KSI-030) | P4 | todo | Loads and acts in the v13 image within memory; go/no-go note on BOARD |
 | B29 | Ask organisers: scripted controller on learned perception OK? | P1 | todo | Answer recorded under Decisions |
 | B30 | 3-minute judging explanation (Sun 13:00) | P1 | todo | Script + 3 slides/visuals ready by Sun 12:00 |
+| B31 | Learned insert correction: wrist-image net → residual xy/yaw near the seat (`policy/learned/`), trained on expert rollouts with injected perception error | P3 | todo | On 50 held-out seeds with ±5 mm/±5° injected error, insert success ≥ +15 pts vs no correction; weights pushed via hf_push; p95 < 30 ms |
+| B32 | Overnight controller parameter tuning (CEM/BO) in `tools/tune/` on Modal + team PCs; P2 exposes params in `policy/config.py` | P4 | todo | Tuned params beat defaults on tasks_extra + wider variation (completion, then Q, then median steps) over ≥ 200 seeds; shipped as `/weights/config.json` |
+| B33 | Wider-variation `eval` profile (bigger fixture/camera offsets, more clutter) in the engine's profile schema | P4 | todo | Profile loads in the engine; used by B22/B32 evals |
 
 ## P1 (Matteo): lead, integration, taskspec, submissions
 **Status:** 12:40 repo scaffold, PLAN, BOARD, HF tools pushed.

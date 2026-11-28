@@ -68,7 +68,7 @@ Runtime code lives in `policy/` (this repo's root is the submission; `policy/` i
 | `policy/controller/` | State machine per placement: pregrasp → align → descend → grasp → lift → reorient → over seat → insert → release → retreat. IK via mink (ikpy fallback) on the engine's MuJoCo model; ≤ 0.05 rad deltas in 16-step chunks; commanded-target tracking from HOME_Q; verify step after grasp/insert | `Controller.plan(scene, spec, state) -> list[action]` |
 | `policy/perception/` | v0 classical: cyan fixture by colour + PnP; grey parts by segmentation; kind/size from kit dims. v1: keypoint/heatmap net trained on sim renders (free labels), triangulated across side views, refined with the wrist camera | `Perception.estimate(obs) -> SceneEstimate` |
 | `policy/taskspec/` | Closed-grammar instruction parser: kind; smaller/shorter/larger/M-size; "nearer the tray"; seat = tray / matching hole / matching hex pocket / over a hole / on a bolt / standing; "then" = order; cross-checked against goal images | `parse(instruction, scene, goal_obs) -> TaskSpec` |
-| `policy/learned/` | Optional end-to-end model wrapper (ACT/SmolVLA/FLUX 3 Action), outputs deltas through safety | later |
+| `policy/learned/` | (a) **Learned insert correction**: a small net on the wrist image (+ proprio) near the seat that outputs a residual xy/yaw correction for the final centimetres of insert/seat; trained on expert rollouts with injected perception error (labels = true offset), gated by confidence, bounded by safety. (b) Optional end-to-end model wrapper (ACT/SmolVLA/FLUX 3 Action) | `InsertCorrector.correct(obs, phase) -> (dx, dy, dyaw, confidence)` |
 
 Dev-only code lives in `tools/` (never imported by `policy/`):
 
@@ -78,6 +78,7 @@ Dev-only code lives in `tools/` (never imported by `policy/`):
 | `tools/tasks_extra/` | Our own task pack (same JSON as `assets/tasks/`): every part → seat combination, ordered and multi-part tasks, all goal shapes above, paraphrased instructions |
 | `tools/datagen/` | Modal jobs running the expert across seeds/rooms/tasks → LeRobot episodes + perception labels, pushed to the team HF org by `hf_push` |
 | `tools/train/` | Perception model; E2E baseline (ACT or SmolVLA) on expert data + `w3joe/reality-check-dataset` (rev `v3.0`); optional FLUX 3 Action LoRA side bet |
+| `tools/tune/` | **Overnight controller tuning**: CEM/Bayesian optimisation of skill parameters (approach/release heights, descent speeds, yaw offsets, chunk sizes, retry thresholds) on randomised scenes from public + tasks_extra + a wider variation profile; objective = completion, then Q, then steps. Best params ship as `/weights/config.json`, loaded by `policy/config.py` |
 | `tools/eval/` | Engine + policy on Modal; scores public + tasks_extra seeds; per-task success, Q, steps, `/act` p95 → `docs/results.md` |
 | `tools/hf_push.py`, `hf_pull.py`, `prepare_submission.py`, `sync.sh` | HF publishing, `/weights`-identical pulls, submission check, team sync |
 
@@ -103,8 +104,8 @@ prints ALL PASS. To publish only the submitted commit, push it to a fresh repo (
 | Sat 13:30 | Repo ready; everyone on Modal + HF org with `HF_TOKEN`; engine running for P2/P3/P4; **submit the starter example** to prove the pipeline |
 | 15:00 | Expert v0 solves `bolt_to_tray` with privileged state; parser v0; classical perception v0 |
 | 17:00 | Expert ≥ 80% on both public tasks; datagen running; hybrid v0 (classical perception + controller) submitted |
-| 19:00 | Venue closes. Overnight jobs launched (datagen incl. tasks_extra, perception training, E2E, optional FLUX); Devin has overnight rows; ≥ 2 people continue remotely |
-| Overnight | Integrate learned perception, eval, submit hourly |
+| 19:00 | Venue closes. Overnight jobs launched on Modal **and on ≥ 2 team PCs** (P2/P3 GPU machines run local engines): datagen incl. tasks_extra, perception training, insert-correction training, controller parameter tuning, E2E, optional FLUX; Devin has overnight rows; ≥ 2 people continue remotely |
+| Overnight | Integrate learned perception, insert correction and tuned parameters; eval; submit hourly |
 | Sun 09:00–11:30 | Robustness (`real_cell` room, wider variation) and speed; **last submission by 11:30** (hourly cooldown) |
 | Sun 12:30 | Cutoff. 13:00 qualitative judging: one person prepares a 3-minute explanation |
 
