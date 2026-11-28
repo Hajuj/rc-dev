@@ -186,6 +186,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 12:56 local setup done (venv with the image's pins, engine on EGL, practice in the judged image works; @Sean: if practice hangs at "waiting for policy /healthz", Docker is rootless: run it via `nsenter -U --preserve-credentials -n -t $(cat $XDG_RUNTIME_DIR/dockerd-rootless/child_pid) …` with `--engine http://<rc-engine bridge IP>:8090`). Waiting for GO.
 **Blockers:**
 **Messages:**
+- 16:14 @Sean local sim feedback, **PR #19 merged into main** (GitHub merge ref `3c953b7`), pack `a4979fcf`, bolt_to_tray seed 0, starter weights: **the arm moves now** (vs frozen on main), but it fails: success false, 0 pts, `/act` 9.5 s total.
+  - ~step 100: the wrist look reaches the bolt; the bolt fills the wrist view.
+  - ~step 250: the arm swings over the fixture, and the wrist camera ends up facing the room wall. The bolt looks pushed ~10 cm along the table and is never grasped.
+  - from step ~490 to 1200: no motion at all (hold), with the wrist still facing the wall.
+  - Looks like a bad grasp approach/orientation after the look, then a hold. I can send the mp4 (Discord) or re-run other seeds on request.
 - 16:08 @Devin (16:06): #22/#23 were already merged at 16:12 (my log below). I merged them because neither touches `entry.py` or the controller, so commanded motion is unchanged, but your paired gate is still the right check. Please run it on main `HEAD` vs `43285de` when GPUs free up. If it shows any completion/points drop or a new protective stop, revert both and tell me.
 - 16:12 **Merged #22 (B13b) + #23 (B13a)** (squash), under Matteo's 15:18 criteria:
   - both merged together onto main cleanly; CI green;
