@@ -23,7 +23,7 @@ except ImportError as exc:
 
 from policy.common.config import HF_ORG, HOME_Q, MAX_STEPS
 from tools.datagen.metadata import dataset_card, load_catalog, perception_card, protective_stop_counts
-from tools.eval.modal_engine import ENGINE_DIR, ENGINE_SRC, GPU, REPO_ROOT, EngineProcesses, engine_image
+from tools.eval.modal_engine import ENGINE_DIR, ENGINE_SRC, GPU, REPO_ROOT, EngineProcesses, engine_image, gl_renderer
 from tools.modal_common import HF_SECRET, OUT_VOLUME
 
 app = modal.App("rc-datagen", tags={"project": "b20-datagen", "run": os.environ.get("B20_BILLING_RUN", "datagen")})
@@ -33,9 +33,10 @@ EXPORT_CPUS = 4
 EXPORT_MEMORY_MIB = 8192
 PACK_REVISION = ENGINE_SRC.parents[1] / "PUBLISHED_FROM"
 REQUIRED_PACK = "a4979fcf"
-PERCEPTION_WORKERS = 64
+PERCEPTION_WORKERS = 20
 PERCEPTION_BATCH = 16
 PERCEPTION_MAX_EPISODES = 8000
+PERCEPTION_VOLUME = modal.Volume.from_name("rc-data")
 SCAN_STEPS = 16
 SCAN_FRAME_EVERY = 4
 capture_image = (
@@ -61,7 +62,8 @@ def capture(run: str, start: int, jobs: list[tuple[str, int, str | None]], profi
 
 
 def _capture(run: str, start: int, jobs: list[tuple[str, int, str | None, str]], steps: int,
-             part_catalog: dict[str, dict], pack_revision: str, scan: bool = False) -> dict:
+             part_catalog: dict[str, dict], pack_revision: str, scan: bool = False,
+             require_gpu_egl: bool = False) -> dict:
     started = time.perf_counter()
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "opencv-python-headless==4.13.0.92"],
@@ -77,6 +79,13 @@ def _capture(run: str, start: int, jobs: list[tuple[str, int, str | None, str]],
     controller = None if scan else Controller(kin)
     tracker = TargetTracker(kin)
     clearance_fix = math.isfinite(kin.table_clearance(HOME_Q)[0])
+    gl = None
+    if require_gpu_egl:
+        renderer = gl_renderer("egl")
+        if not renderer or "nvidia" not in renderer.lower():
+            raise RuntimeError(f"expected NVIDIA EGL renderer, got {renderer!r}")
+        print(f"[datagen] EGL renderer: {renderer}", flush=True)
+        gl = "egl"
     output = Path("/out") / run / "b35"
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as scratch:
@@ -89,7 +98,7 @@ def _capture(run: str, start: int, jobs: list[tuple[str, int, str | None, str]],
         episodes.mkdir()
         results = []
         task_ids = ",".join(sorted({job[0] for job in jobs}))
-        with EngineProcesses(extra_args=("--task-packs", str(pack), "--tasks", task_ids)) as engines:
+        with EngineProcesses(gl=gl, extra_args=("--task-packs", str(pack), "--tasks", task_ids)) as engines:
             for index, (task, seed, room, profile) in enumerate(jobs, start):
                 def finish(meta, result, stats):
                     if scan and meta["room"] != room:
@@ -119,29 +128,30 @@ def _capture(run: str, start: int, jobs: list[tuple[str, int, str | None, str]],
                                     "archive": f"b35/{archive.name}", "bytes": archive.stat().st_size})
                 else:
                     print(json.dumps(summary), flush=True)
-    OUT_VOLUME.commit()
+    volume = PERCEPTION_VOLUME if scan else OUT_VOLUME
+    volume.commit()
     return {"episodes": len(jobs), "seconds": round(time.perf_counter() - started, 2), "gl": engines.gl,
             **({"results": results} if scan else {})}
 
 
 def _scan(run: str, start: int, jobs: list[tuple[str, int, str, str]], part_catalog: dict[str, dict],
-          steps: int, pack_revision: str) -> dict:
-    return _capture(run, start, jobs, steps, part_catalog, pack_revision, scan=True)
+          steps: int, pack_revision: str, require_gpu_egl: bool) -> dict:
+    return _capture(run, start, jobs, steps, part_catalog, pack_revision, scan=True, require_gpu_egl=require_gpu_egl)
 
 
 scan_cpu = app.function(name="scan_cpu", image=capture_image, cpu=CAPTURE_CPUS, memory=CAPTURE_MEMORY_MIB,
-                        volumes={"/out": OUT_VOLUME}, timeout=900, max_containers=PERCEPTION_WORKERS)(_scan)
+                        volumes={"/out": PERCEPTION_VOLUME}, timeout=900, max_containers=PERCEPTION_WORKERS)(_scan)
 scan_l4 = app.function(name="scan_l4", image=capture_image, gpu="L4", cpu=CAPTURE_CPUS, memory=CAPTURE_MEMORY_MIB,
-                       volumes={"/out": OUT_VOLUME}, timeout=900, max_containers=PERCEPTION_WORKERS)(_scan)
+                       volumes={"/out": PERCEPTION_VOLUME}, timeout=900, max_containers=PERCEPTION_WORKERS)(_scan)
 
 
-@app.function(image=export_image, cpu=2, memory=4096, secrets=[HF_SECRET], volumes={"/out": OUT_VOLUME},
+@app.function(image=export_image, cpu=2, memory=4096, secrets=[HF_SECRET], volumes={"/out": PERCEPTION_VOLUME},
               timeout=7200)
 def publish_perception(run: str, episodes: list[dict], repo_name: str, pack: str) -> dict:
-    from tools.hf_push import push
+    from tools.hf_push import PushError, push
 
     started = time.perf_counter()
-    OUT_VOLUME.reload()
+    PERCEPTION_VOLUME.reload()
     root = Path("/out") / run
     expected = [f"b35/{i:06d}.tar" for i in range(len(episodes))]
     if [e["archive"] for e in episodes] != expected or sorted(root.glob("b35/*.tar")) != [
@@ -161,9 +171,18 @@ def publish_perception(run: str, episodes: list[dict], repo_name: str, pack: str
     }
     (root / "episode_results.jsonl").write_text("".join(json.dumps(e) + "\n" for e in episodes))
     (root / "README.md").write_text(perception_card(repo_name, stats, pack))
-    result = push("dataset", root, repo_name, message=f"Publish {len(episodes)} B35 perception episodes", board=False)
-    OUT_VOLUME.commit()
-    return {**stats, **result.as_dict(), "seconds": round(time.perf_counter() - started, 2)}
+    PERCEPTION_VOLUME.commit()
+    volume_path = f"rc-data:/{run}"
+    print(f"Committed {len(episodes)} perception episodes, index and card to {volume_path}", flush=True)
+    try:
+        result = push("dataset", root, repo_name, message=f"Publish {len(episodes)} B35 perception episodes", board=False)
+        publication = result.as_dict()
+    except PushError as exc:
+        status = getattr(getattr(exc.__cause__, "response", None), "status_code", None)
+        if status != 403:
+            raise
+        publication = {"hf_http_status": status, "published": False}
+    return {**stats, **publication, "volume_path": volume_path, "seconds": round(time.perf_counter() - started, 2)}
 
 
 @app.function(image=export_image, cpu=EXPORT_CPUS, memory=EXPORT_MEMORY_MIB,
@@ -294,7 +313,7 @@ def perception(benchmark: bool = False, backend: str = "l4", episodes: int = 200
                             profiles=selected_profiles, rooms=selected_rooms)
     part_catalog = load_catalog(ENGINE_SRC / "assets/fasteners/manifest.json")
     run = f"b20-perception-{uuid4().hex}"
-    print(f"Recording {len(jobs)} scans on {backend} into rc-out:/{run} from pack {pack}", flush=True)
+    print(f"Recording {len(jobs)} scans on {backend} into rc-data:/{run} from pack {pack}", flush=True)
     if benchmark:
         _scan_batches(run, jobs, part_catalog, backend, steps, pack)
     elif background:
@@ -309,7 +328,8 @@ def _scan_batches(run: str, jobs: list[tuple[str, int, str, str]], part_catalog:
                   backend: str, steps: int, pack_revision: str) -> list[dict]:
     worker = scan_cpu if backend == "cpu" else scan_l4
     started = time.perf_counter()
-    captures = list(worker.starmap((run, i, jobs[i:i + PERCEPTION_BATCH], part_catalog, steps, pack_revision)
+    captures = list(worker.starmap((run, i, jobs[i:i + PERCEPTION_BATCH], part_catalog, steps, pack_revision,
+                                   backend == "l4")
                                    for i in range(0, len(jobs), PERCEPTION_BATCH)))
     results = [episode for batch in captures for episode in batch["results"]]
     print(json.dumps({"capture_episodes": len(results), "backend": backend,

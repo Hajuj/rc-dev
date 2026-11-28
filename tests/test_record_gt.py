@@ -160,16 +160,21 @@ def test_modal_capture_sends_correct_reset_options(tmp_path, transcript, monkeyp
     task, _, _, responses, calls = transcript
     monkeypatch.setattr(modal_app, "Path", lambda path: tmp_path if path == "/out" else Path(path))
     monkeypatch.setattr(modal_app, "subprocess", SimpleNamespace(run=lambda *args, **kwargs: None))
-    monkeypatch.setattr(modal_app, "OUT_VOLUME", SimpleNamespace(commit=lambda: None))
+    commits = []
+    monkeypatch.setattr(modal_app, "OUT_VOLUME", SimpleNamespace(commit=lambda: commits.append("rc-out")))
+    monkeypatch.setattr(modal_app, "PERCEPTION_VOLUME", SimpleNamespace(commit=lambda: commits.append("rc-data")))
+    monkeypatch.setattr(modal_app, "gl_renderer", lambda gl: "NVIDIA L4")
     monkeypatch.setattr(modal_app, "EngineProcesses",
-                        lambda **kwargs: nullcontext(SimpleNamespace(urls=["http://engine"], gl="egl")))
+                        lambda gl, **kwargs: nullcontext(SimpleNamespace(urls=["http://engine"], gl=gl)))
     monkeypatch.setattr(record_gt, "load_tasks", lambda _: {task["task_id"]: task})
     catalog = {kit: {} for kit, _ in responses[0]["render_pose"]["parts"].values()}
 
     result = modal_app._capture("run", 0, [(task["task_id"], 3, "office", "public")],
-                                0, catalog, "a4979fcf", scan=scan)
+                                0, catalog, "a4979fcf", scan=scan, require_gpu_egl=scan)
 
     assert result["episodes"] == 1
+    assert commits == ["rc-data" if scan else "rc-out"]
+    assert result["gl"] == ("egl" if scan else None)
     assert calls[0][1]["options"] == ({"profile": "public"} if scan else {"profile": "public", "room": "office"})
     with tarfile.open(tmp_path / "run/b35/000000.tar") as archive:
         with archive.extractfile("example_s3_office_public/meta.json") as stream:

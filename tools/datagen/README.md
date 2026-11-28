@@ -55,8 +55,9 @@ its worker rate (4 CPUs + 8 GiB, plus L4 on GPU). Choose the cheaper backend,
 allow for CPU publication and volume storage, then run:
 
 ```sh
-modal run --detach -m tools.datagen.modal_app::perception --backend <cpu-or-l4> \
-  --episodes 8000 --repo-name b20-perception-labels --holdout-rooms real_cell --background
+modal run --detach -m tools.datagen.modal_app::perception --backend l4 \
+  --episodes 8000 --steps 0 --repo-name b20-perception-labels \
+  --holdout-rooms real_cell --background
 ```
 
 At 8,000 episodes, each of the 31 tasks × four rooms × two profiles gets
@@ -69,10 +70,12 @@ Use `--profiles public,eval`, `--rooms all`, and `--task-set all` for B16,
 or select a profile, room list, or `public`/`tasks_extra` task set explicitly.
 `--holdout-rooms real_cell` retains that room and marks it `split: eval` in
 `episode_results.jsonl`; use `--exclude-rooms real_cell` to omit it entirely.
-The command prints the staging path under `rc-out` and publishes to the
-specified JobSeekers dataset via `hf_push`.
+The command prints the output path under `rc-data`. The publisher commits the
+archives, index and card there before uploading them to the specified JobSeekers
+dataset via `hf_push`; a Hugging Face 403 leaves the volume copy available.
 The app selects seeds using the engine's room draw and checks the actual
-room after reset. Up to 64 containers process 16 episodes per batch.
+room after reset. Up to 20 L4 containers process 16 episodes per batch and reject
+software rendering rather than silently falling back from NVIDIA EGL.
 The B35 scripted wrist-view sweep defaults to 16 steps near HOME and samples frames every
 four steps, with separate goal images. No training demo or LeRobot export
 is produced; success is recorded but is not a selection criterion.

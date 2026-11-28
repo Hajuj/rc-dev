@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import tarfile
 from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -143,3 +145,32 @@ def test_protective_stop_counts_preserve_engine_limits():
     episodes = [{"protective_stop": {"limit": limit, "step": 2, "value": 0.7} if limit else None}
                 for limit in ("speed:tcp", None, "joint:J1", "plane:front", "speed:tcp")]
     assert protective_stop_counts(episodes) == {"joint:J1": 1, "plane:front": 1, "speed:tcp": 2}
+
+
+def test_perception_index_is_committed_before_hf_403(tmp_path, monkeypatch):
+    pytest.importorskip("modal")
+    from tools import hf_push
+    from tools.datagen import modal_app
+
+    root = tmp_path / "run"
+    archive = root / "b35/000000.tar"
+    archive.parent.mkdir(parents=True)
+    archive.touch()
+    committed = []
+    monkeypatch.setattr(modal_app, "Path", lambda path: tmp_path if path == "/out" else Path(path))
+    monkeypatch.setattr(modal_app, "PERCEPTION_VOLUME",
+                        SimpleNamespace(reload=lambda: None, commit=lambda: committed.append(True)))
+
+    def denied(*args, **kwargs):
+        assert committed and (root / "episode_results.jsonl").is_file() and (root / "README.md").is_file()
+        cause = RuntimeError()
+        cause.response = SimpleNamespace(status_code=403)
+        raise hf_push.PushError("forbidden", 3) from cause
+
+    monkeypatch.setattr(hf_push, "push", denied)
+    episode = {"archive": "b35/000000.tar", "steps": 0, "frame_every": 4, "task": "bolt_to_tray",
+               "room": "real_cell", "profile": "eval", "protective_stop": None,
+               "mjtgeom_int_clearance": True, "split": "eval"}
+    result = modal_app.publish_perception.local("run", [episode], "scans", "a4979fcf")
+    assert result["volume_path"] == "rc-data:/run" and result["hf_http_status"] == 403
+    assert result["published"] is False and result["episodes"] == 1
