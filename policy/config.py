@@ -104,6 +104,8 @@ class ControllerParams:
     pad_opening_c2: float = 7.1968
     # Flat washer pinch at the ends of the 2F-140 pads, and controlled placement.
     washer_tip_clearance_m: float = 0.0016     # fingertips above the washer's underside once closed on its rim
+    washer_descent_check_lift_m: float = 0.006  # the descent onto a washer is checked against the fixture down to
+                                                # this far above the grasp (on the block the tips end just over it)
     washer_preclose_margin_m: float = 0.006    # the fast part of the closure stops the pads this far off the rim
     washer_preclose_steps: int = 4
     washer_close_steps: int = 8                # steps of the slow part of the closure (0: snap shut)

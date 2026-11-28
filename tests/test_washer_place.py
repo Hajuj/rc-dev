@@ -118,3 +118,48 @@ def test_washer_release_into_the_tray_snaps_open(kin: Kinematics) -> None:
     controller, q, spec = _controller(kin, Phase.RELEASE, Placement("washer", "tray"))
     controller._advance(SceneEstimate(FIXTURE, (WASHER,)), spec, q, CLOSED, observed_gripper=0.45)
     assert _queued(controller)[1] == [OPEN] * PARAMS.release_wait_steps
+
+
+def _pregrasp_heading(kin: Kinematics, washer: PartEstimate) -> float | None:
+    """Heading the controller picks for `washer` (None when it finds no grasp)."""
+    controller = Controller(kin, PARAMS)
+    controller._plan_start = np.array(HOME_Q)
+    spec = TaskSpec((Placement("washer", "tray"),))
+    controller._advance(SceneEstimate(FIXTURE, (washer,)), spec, np.array(HOME_Q), OPEN, observed_gripper=1.0)
+    return controller.state.grasp_yaw if controller.state.phase == Phase.DESCEND else None
+
+
+def _beside_block(along_mm: float, off_mm: float, height_mm: float = 2.5) -> PartEstimate:
+    """A washer `off_mm` outside the block's far face (fixture +x), `along_mm` along it."""
+    from policy.controller.grasp import fixture_point
+
+    x, y, z = fixture_point(FIXTURE, 125.0 + off_mm, along_mm, height_mm)
+    return PartEstimate("washer", "washer_m33", (float(x), float(y), float(z)), (1.0, 0.0, 0.0, 0.0))
+
+
+def test_washer_beside_the_block_is_gripped_along_its_face(kin: Kinematics) -> None:
+    """45 mm from the block the open fingers (70 mm to either side) cannot straddle the washer across the face:
+    the controller takes a heading that brings both down clear of the block."""
+    from policy.controller.bolt_clearance import BoltClearance
+
+    washer = _beside_block(0.0, 45.0)
+    heading = _pregrasp_heading(kin, washer)
+    assert heading is not None
+    fingers = np.array([-np.sin(heading), np.cos(heading)])            # TCP +y, the direction the fingers open in
+    block_normal = np.array([np.cos(FIXTURE.yaw), np.sin(FIXTURE.yaw)])
+    assert abs(float(fingers @ block_normal)) < 0.5                    # within 30 degrees of the face
+    grasp = washer_grasp(washer, FIXTURE, PARAMS)
+    down = kin.solve_ik(Pose(grasp.position + [0.0, 0.0, 0.006], tcp_rotation(heading)), HOME_Q)
+    across = kin.solve_ik(Pose(grasp.position + [0.0, 0.0, 0.006], tcp_rotation(FIXTURE.yaw + np.pi / 2)), HOME_Q)
+    clearance = BoltClearance(PARAMS)
+    assert clearance.clear([down.q], FIXTURE, OPEN)
+    assert across.ok and not clearance.clear([across.q], FIXTURE, OPEN)
+
+
+def test_washer_on_the_block_and_far_from_it_keep_their_grasp(kin: Kinematics) -> None:
+    from policy.controller.grasp import fixture_point
+
+    assert _pregrasp_heading(kin, WASHER) == pytest.approx(washer_grasp(WASHER, FIXTURE, PARAMS).yaws[0])
+    x, y, z = fixture_point(FIXTURE, 50.0, 40.0, FIXTURE_TOP_Z + 2.5)   # lying on the top face, off its bore
+    on_block = PartEstimate("washer", "washer_m33", (float(x), float(y), float(z)), (1.0, 0.0, 0.0, 0.0))
+    assert _pregrasp_heading(kin, on_block) is not None

@@ -571,6 +571,8 @@ class Controller:
                 if not down.ok:
                     continue
                 result = self.kin.solve_ik(Pose(above, rotation), down.q, local=True, preserve_wrist_branch=True)
+                if result.ok and not self._washer_descent_clear(scene, result.q, down.q, grasp, rotation):
+                    continue
             else:
                 result = self.kin.solve_ik(Pose(above, rotation), target, preserve_wrist_branch=True)
                 if not result.ok:
@@ -624,6 +626,21 @@ class Controller:
         cross = joint_move(lift[-1], transit.q, step)
         descend = cartesian_line(self.kin, transit.q, goal_pose, p.cart_speed_mps, step)
         return lift + cross + descend + joint_move(descend[-1], goal, step)
+
+    def _washer_descent_clear(self, scene: SceneEstimate, above_q: np.ndarray, down_q: np.ndarray,
+                              grasp: GraspCandidate, rotation: np.ndarray) -> bool:
+        """True when the open gripper comes down onto the washer without touching the fixture. The open fingers
+        span 140 mm: beside the block or the tray only some headings bring both down clear of it. Checked to just
+        above the grasp pose, because on the block's top face the fingertips end a hair above it by design."""
+        p = self.params
+        near = self.kin.solve_ik(Pose(grasp.position + [0.0, 0.0, p.washer_descent_check_lift_m], rotation), down_q,
+                                 local=True, preserve_wrist_branch=True)
+        if not near.ok:
+            return False
+        if self._bolt_clearance is None:
+            self._bolt_clearance = BoltClearance(p)
+        path = [above_q, *joint_move(above_q, near.q, p.max_joint_step_rad)]
+        return self._bolt_clearance.clear(path, scene.fixture, self._pregrasp_opening())
 
     def _over_standing_bolt(self, release: GraspCandidate, approach: np.ndarray, target: np.ndarray) -> None:
         st, p = self.state, self.params
