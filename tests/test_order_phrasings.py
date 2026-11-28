@@ -100,3 +100,45 @@ def test_goal_reader_keeps_the_parsers_choice_between_identical_parts() -> None:
     assert _placements(spec) == [("nB", "tray", "")]
     combined = combine(spec, GoalState(tray={"nut_m30": 1}, confidence=0.99), scene)
     assert _placements(combined) == [("nB", "tray", "")]
+
+
+@pytest.mark.parametrize("text, nut_first", [
+    ("Please seat the nut in its hex pocket, but only once you have stood the smaller bolt in its own hole.", False),
+    ("Seat the nut in its matching hex pocket, before that bolt goes into its matching hole.", True),  # "that bolt"
+])
+def test_review_cases(text: str, nut_first: bool) -> None:
+    out = _placements(parse(text, _scene({"b16": ("bolt_m16x50", 0.45, 0.25), "n30": ("nut_m30", 0.50, -0.25)})))
+    expected = [("b16", "bore_m16", ""), ("n30", "hex_m30", "")]
+    assert out == (expected[::-1] if nut_first else expected), text
+
+
+def test_pronoun_condition_keeps_its_seat() -> None:
+    """ "Once it covers the M24 hole": "it" is the washer, not the previous action."""
+    text = ("Start with the washer. Once it covers the M24 hole, push the bolt through it into that hole "
+            "until the head seats on the washer.")
+    out = _placements(parse(text, _scene({"b24": ("bolt_m24x70", 0.45, 0.25), "w": ("washer_m33", 0.40, 0.30)})))
+    assert out == [("w", "bore_m24", ""), ("b24", "bore_m24", "w")]
+
+
+@pytest.mark.parametrize("text", [
+    "When you're done, the tray should contain the washer and the nut.",
+    "When finished, the M16 bolt should be in the 20 mm hole and the M24 bolt in the 28 mm hole.",
+])
+def test_end_state_when_is_not_an_order(text: str) -> None:
+    scene = _scene({"b16": ("bolt_m16x50", 0.45, 0.25), "b24": ("bolt_m24x70", 0.40, 0.30),
+                    "w": ("washer_m33", 0.40, -0.30), "n30": ("nut_m30", 0.50, -0.25)})
+    assert not parse(text, scene).ordered
+
+
+@pytest.mark.parametrize("tray_first", [True, False])
+def test_goal_reader_keeps_each_twins_destination(tray_first: bool) -> None:
+    from policy.learned.goal_reader import combine
+    from policy.learned.goal_state import GoalState
+
+    scene = _scene({"nA": ("nut_m30", 0.80, -0.40), "nB": ("nut_m30", 0.55, 0.20)})
+    tray, pocket = "put the nut nearer the tray in the tray", "seat the other nut in its matching hex pocket"
+    text = f"First {tray}, then {pocket}." if tray_first else f"First {pocket}, then {tray}."
+    spec = parse(text, scene)
+    state = GoalState(seats={"hex_m30": "nut_m30"}, tray={"nut_m30": 1}, confidence=0.99)
+    assert sorted(_placements(combine(spec, state, scene))) == sorted(_placements(spec))
+    assert ("nB", "tray", "") in _placements(spec)
