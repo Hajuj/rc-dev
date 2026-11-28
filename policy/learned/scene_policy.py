@@ -10,6 +10,8 @@ Per episode:
 4. Whenever the controller is about to pick the same part again (it pushed a standing nut over, or a grasp came up
    empty), the camera looks at where the part was, the estimate of that part is refreshed, and the arm returns to
    where the controller left it.
+5. A washer set over a bore is looked at on the block (`block_view.washer_on_block`): the controller's own check
+   then re-places it when it lies off the bore, and a washer dropped onto the block is found again.
 
 `load()` builds and warms up; `act()` never raises: any failure degrades to a hold (zero deltas, last gripper
 target). Everything loads from `RC_WEIGHTS_DIR` (`scene_reader/`, `goal_reader/`, optional `config.json`).
@@ -49,7 +51,9 @@ SURVEY_IMAGE_UP_YAW = -math.pi / 2   # camera heading that puts base +x at the t
 RELOOK_HEIGHT_M = 0.42          # camera height above the table when re-finding one part
 RELOOK_AHEAD_PX = 70.0          # put the part this far above the image centre, clear of the gripper
 RELOOK_RADIUS_M = 0.15          # how far a pushed or dropped part may have moved
-MAX_RELOOKS = 6                 # per episode
+BLOCK_LOOK_HEIGHT_M = 0.50      # camera height above the table when looking at the block's top face
+MAX_RELOOKS = 8                 # per episode, block looks included
+PART_LOOK, BLOCK_LOOK, VERIFY_LOOK = "part", "block", "verify"
 SLOW_CALL_S = 0.5
 
 Action = dict[str, Any]
@@ -78,6 +82,8 @@ class Episode:
     return_q: Any = None                      # where the current look started (the arm goes back there)
     lag_since: int = -1
     pick_key: tuple[int, int, int] | None = None
+    verify_key: tuple[int, int] | None = None
+    look_purpose: str = ""                    # what the look in progress is for (PART_LOOK, BLOCK_LOOK, VERIFY_LOOK)
     relook_track: str = ""
     relooks: int = 0
 
@@ -212,11 +218,11 @@ class ScenePolicy(Policy):
         if ep.stage == "bind":
             self._bind(ep, step)
             ep.stage = "run"
-        if ep.relook_track:
-            self._refresh_part(ep, obs)
-            if self._queue_return(ep):
+        if ep.look_purpose:
+            if self._after_look(ep, obs) or self._queue_return(ep):
                 return self._pop_look(ep, step)
-        elif self._needs_relook(ep) and self._queue_relook(ep):
+        elif (self._needs_verify(ep) and self._queue_block_look(ep, VERIFY_LOOK)) or \
+                (self._needs_relook(ep) and self._queue_relook(ep)):
             return self._pop_look(ep, step)
         if self._lagging(ep, obs, step):
             return self._wait(1)
@@ -402,34 +408,113 @@ class ScenePolicy(Policy):
             return False
         return key[0] == previous[0] and key[0] < len(ep.spec.placements) and ep.relooks < MAX_RELOOKS
 
+    def _current(self, ep: Episode) -> tuple[Any, Any]:
+        """(placement, part) the controller is working on, or (None, None)."""
+        index = ep.controller.state.placement_index
+        if ep.spec is None or ep.scene is None or index >= len(ep.spec.placements):
+            return None, None
+        placement = ep.spec.placements[index]
+        return placement, ep.scene.part(placement.part_track_id)
+
+    @staticmethod
+    def _washer_over_bore(placement: Any, part: Any) -> bool:
+        from policy.common.kit import PartKind
+        from policy.controller.washer_place import supports_bore
+
+        return (placement is not None and part is not None and part.kit is not None
+                and part.kit.kind == PartKind.WASHER and supports_bore(placement))
+
     def _queue_relook(self, ep: Episode) -> bool:
-        placement = ep.spec.placements[ep.controller.state.placement_index]
-        part = ep.scene.part(placement.part_track_id)
+        _, part = self._current(ep)
         if part is None:
             return False
         goal_q = self._look_joints(part.position[:2], RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
         if not self._queue_look(ep, goal_q):
             return False
-        ep.relook_track = part.track_id
+        ep.look_purpose, ep.relook_track = PART_LOOK, part.track_id
         ep.relooks += 1
         return True
 
-    def _refresh_part(self, ep: Episode, obs: Mapping[str, Any]) -> None:
+    def _needs_verify(self, ep: Episode) -> bool:
+        """True once per release of a washer over a bore: the controller is about to check where it lies."""
+        from policy.controller.state_machine import Phase
+
+        controller = ep.controller
+        if controller is None or controller._queue or controller.state.phase != Phase.VERIFY:  # noqa: SLF001
+            return False
+        key = (controller.state.placement_index, controller.state.bore_retries)
+        if key == ep.verify_key or ep.relooks >= MAX_RELOOKS:
+            return False
+        ep.verify_key = key
+        return self._washer_over_bore(*self._current(ep))
+
+    def _queue_block_look(self, ep: Episode, purpose: str) -> bool:
+        """Look straight down at the bore the current washer goes over. Keeps the pose to return to when this
+        look follows another one."""
+        from policy.controller.washer_place import bore_centre
+
+        placement, part = self._current(ep)
+        if not self._washer_over_bore(placement, part):
+            return False
+        back = ep.return_q
+        centre = bore_centre(ep.scene.fixture, placement)
+        goal_q = self._look_joints(centre[:2], BLOCK_LOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target)
+        if not self._queue_look(ep, goal_q):
+            ep.return_q = back
+            return False
+        ep.return_q = back if back is not None else ep.return_q
+        ep.look_purpose, ep.relook_track = purpose, part.track_id
+        ep.relooks += 1
+        return True
+
+    def _after_look(self, ep: Episode, obs: Mapping[str, Any]) -> bool:
+        """Use the frame of the look that just ended. True when another look was queued instead of returning."""
+        purpose, track = ep.look_purpose, ep.relook_track
+        ep.look_purpose, ep.relook_track = "", ""
+        if ep.scene is None:
+            return False
+        camera, image = self._camera(obs), self._rgb(obs, "images", "wrist")
+        if camera is None or image is None:
+            return False
+        if purpose == PART_LOOK:
+            if self._refresh_part(ep, track, image, camera):
+                return False
+            return self._queue_block_look(ep, BLOCK_LOOK)   # a dropped washer may lie on the block
+        self._refresh_on_block(ep, track, image, camera, verify=purpose == VERIFY_LOOK)
+        return False
+
+    def _refresh_part(self, ep: Episode, track: str, image: Any, camera: Any) -> bool:
         from policy.learned.scene_reader import refreshed
 
-        track, ep.relook_track = ep.relook_track, ""
-        if self.scene_reader is None or ep.scene is None:
-            return
-        camera, image = self._camera(obs), self._rgb(obs, "images", "wrist")
-        reading = self.scene_reader.read(image, camera) if camera is not None and image is not None else None
+        reading = self.scene_reader.read(image, camera) if self.scene_reader is not None else None
         update = None if reading is None else refreshed(ep.scene, track, reading.parts, RELOOK_RADIUS_M)
         if update is None:
             _log(f"{ep.episode_id}: relook did not find {track}; keeping the last estimate")
-            return
+            return False
         ep.scene = update
         part = update.part(track)
         _log(f"{ep.episode_id}: relook moved {track} to ({part.position[0]:.3f}, {part.position[1]:.3f}) "
              f"{part.start_state.value}")
+        return True
+
+    def _refresh_on_block(self, ep: Episode, track: str, image: Any, camera: Any, verify: bool) -> None:
+        """Put the washer where it lies on the block. For a verify look the scene also gets a newer step, which
+        is what makes the controller compare the washer with the bore (and re-place it when it is off)."""
+        from dataclasses import replace
+
+        from policy.common.types import StartState
+        from policy.learned.block_view import washer_on_block
+
+        part = ep.scene.part(track)
+        found = None if part is None else washer_on_block(image, camera, ep.scene.fixture, part.part_id)
+        if found is None:
+            _log(f"{ep.episode_id}: no washer seen on the block")
+            return
+        moved = replace(part, position=found, orientation=(1.0, 0.0, 0.0, 0.0), start_state=StartState.FLAT)
+        step = ep.controller.state.retreat_scene_step + 1 if verify else ep.scene.step
+        ep.scene = replace(ep.scene, parts=tuple(moved if p.track_id == track else p for p in ep.scene.parts),
+                           step=max(step, ep.scene.step))
+        _log(f"{ep.episode_id}: washer {track} on the block at ({found[0]:.3f}, {found[1]:.3f})")
 
     # ------------------------------------------------------------- control
 
