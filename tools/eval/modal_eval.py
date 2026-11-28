@@ -45,6 +45,9 @@ REMOTE_ENGINE = "/opt/engine"  # modal_engine.ENGINE_DIR: the engine processes r
 POLICY_BASE_PORT = 8080
 WARMUP_ACTS = 3
 MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS", "10"))
+# GPU fallbacks in order: L4s alone queued 10-13 min, and any NVIDIA GPU renders through EGL. RC_ENGINE_GPU=none: CPU.
+GPUS: list[str] | None = None if GPU is None else [
+    g.strip() for g in os.environ.get("RC_EVAL_GPUS", f"{GPU},A10G,L40S").split(",") if g.strip()]
 # Score a committed policy (e.g. the last submission, for the pre-submit gate) instead of the working tree.
 SOURCE_COMMIT = os.environ.get("RC_EVAL_COMMIT", "")
 POLICY_PATHS = ("policy", "rc_sdk", "manifest.json")
@@ -109,7 +112,7 @@ def _run_lane(engine_url: str, policy_url: str, jobs: list[Job], settings: dict[
     return rows, errors
 
 
-@app.function(image=eval_image, gpu=GPU, cpu=8.0, memory=32768, timeout=3 * 3600, max_containers=MAX_CONTAINERS,
+@app.function(image=eval_image, gpu=GPUS, cpu=8.0, memory=32768, timeout=3 * 3600, max_containers=MAX_CONTAINERS,
               secrets=[modal.Secret.from_name("huggingface")], include_source=False)
 def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, settings: dict[str, Any]) -> dict[str, Any]:
     from tools.eval.packs import build_task_packs
@@ -128,6 +131,11 @@ def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, setting
         gl = engines.gl
     return {"rows": [row for rows, _ in results for row in rows], "errors": [e for _, errs in results for e in errs],
             "weights_sha": sha, "renderer": gl_renderer(gl), "seconds": round(time.perf_counter() - started, 1)}
+
+
+def _gpu_name(renderer: str | None) -> str:
+    """'NVIDIA L4/PCIe/SSE2' -> 'L4'; the software renderer or no context is reported as such."""
+    return (renderer or "no GL").split("/")[0].removeprefix("NVIDIA ").strip()
 
 
 def _local_meta(weights_repo: str, sha: str) -> dict[str, str]:
@@ -154,11 +162,13 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     settings = {"profile": config.profile, "room": config.room, "act_budget_s": config.act_budget_s,
                 "max_steps": config.max_steps, "pairs": pairs}
     print(f"[modal_eval] {len(config.tasks)} tasks x {len(config.seeds)} seeds = "
-          f"{sum(map(len, shards))} episodes in {len(shards)} containers ({pairs} pairs each, GPU {GPU})", flush=True)
+          f"{sum(map(len, shards))} episodes in {len(shards)} containers ({pairs} pairs each, "
+          f"GPU {' > '.join(GPUS) if GPUS else 'none'})", flush=True)
 
     rows: list[dict[str, Any]] = []
     errors: list[str] = []
     shas: set[str] = set()
+    gpus: set[str] = set()
     started = time.perf_counter()
     for out in eval_shard.map(shards, kwargs={"weights_repo": repo, "revision": revision, "settings": settings},
                               order_outputs=False, return_exceptions=True):
@@ -168,6 +178,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         rows += out["rows"]
         errors += out["errors"]
         shas.add(out["weights_sha"])
+        gpus.add(_gpu_name(out["renderer"]))
         print(f"[modal_eval] shard done: {len(out['rows'])} episodes in {out['seconds']} s "
               f"({out['renderer']}); {len(rows)} so far", flush=True)
     if len(shas) > 1:
@@ -180,7 +191,8 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     note_text = note or label
     if missing:
         note_text += f"; {missing} episodes lost to infra errors"
-    save_run(rows, config, meta, label, record=record, note=note_text, source=f"eval (modal {GPU})",
+    save_run(rows, config, meta, label, record=record, note=note_text,
+             source=f"eval (modal {'+'.join(sorted(gpus))})",
              extra={"errors": errors, "wall_seconds": round(time.perf_counter() - started, 1),
                     "weights_sha": sorted(shas)})
     if errors:
