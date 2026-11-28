@@ -184,6 +184,36 @@ def test_hex_pickup_checks_transit_before_queuing_motion(kin, monkeypatch, on_ed
     monkeypatch.setattr(kin, "solve_ik", original_solve)
 
 
+@pytest.mark.parametrize("bolt", [False, True])
+@pytest.mark.parametrize("fresh", [False, True])
+def test_moved_part_accepts_updated_controller_observation(kin, monkeypatch, bolt, fresh) -> None:
+    from dataclasses import replace
+
+    controller = Controller(kin)
+    st = controller.state
+    q = np.asarray(HOME_Q)
+    seat, kit = ("bore_m16", "bolt_m16x50") if bolt else ("hex_m30", "nut_m30")
+    half = 2 ** -0.5
+    orientation = (half, 0.0, half, 0.0) if bolt else (half, half, 0.0, 0.0)
+    original = PartEstimate("p0", kit, (0.6, -0.3, -0.16), orientation)
+    updated = replace(original, orientation=(1.0, 0.0, 0.0, 0.0)) if fresh else replace(original, confidence=0.9)
+    st.pre_move_part = original
+    if bolt:
+        st.bolt_laid_xy = original.position[:2]
+    else:
+        st.nut_toppled_xy = original.position[:2]
+    scene = SceneEstimate(FixtureEstimate((0.56, 0.01, -0.187), 0.0), (updated,))
+    attempted = []
+    if bolt:
+        monkeypatch.setattr(controller, "_plan_bolt_grasp", lambda *_: attempted.append(True))
+    else:
+        monkeypatch.setattr(controller, "_choose_approach", lambda *_: attempted.append(True) or ([q], 0.0))
+    controller._advance(scene, TaskSpec((Placement("p0", seat),)), q, 1.0, None)
+    assert bool(attempted) is fresh
+    assert (st.pre_move_part is None) is fresh
+    assert (st.bolt_laid_xy if bolt else st.nut_toppled_xy) == (None if fresh else original.position[:2])
+
+
 @pytest.mark.parametrize("on_edge", [False, True])
 @pytest.mark.parametrize("safe_overhead", [False, True])
 def test_hex_pickup_falls_back_to_checked_overhead_approach(kin, monkeypatch, on_edge, safe_overhead) -> None:

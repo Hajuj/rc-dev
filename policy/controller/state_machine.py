@@ -83,6 +83,7 @@ class ControllerState:
     bolt_grasp_tcp: Pose | None = None
     bolt_laid_xy: tuple[float, float] | None = None
     nut_toppled_xy: tuple[float, float] | None = None
+    pre_move_part: PartEstimate | None = None
 
 
 class Controller:
@@ -112,6 +113,7 @@ class Controller:
 
     def confirm_bolt_regrasp(self) -> None:
         self.state.bolt_laid_xy = None
+        self.state.pre_move_part = None
 
     @property
     def nut_refresh_xy(self) -> tuple[float, float] | None:
@@ -121,6 +123,7 @@ class Controller:
 
     def confirm_nut_refresh(self) -> None:
         self.state.nut_toppled_xy = None
+        self.state.pre_move_part = None
 
     def plan(self, scene: SceneEstimate, spec: TaskSpec, target_q: tuple[float, ...], gripper: float,
              observed_gripper: float | None = None) -> list[dict[str, Any]]:
@@ -155,7 +158,7 @@ class Controller:
         base = scene.part(placement.on) if placement.on else None
         stacking = stack_kind(part, base, placement) if part is not None and base is not None else None
         speed = p.washer_cart_speed_mps if washer else p.cart_speed_mps
-        st.bolt_hole = self._into_hole(placement) and part is not None and part.kit is not None and (
+        st.bolt_hole = not placement.on and self._into_hole(placement) and part is not None and part.kit is not None and (
             part.kit.kind == PartKind.BOLT)
         try:
             if st.phase == Phase.DONE:
@@ -176,7 +179,9 @@ class Controller:
                 self._finish_placement()
             elif st.phase == Phase.PREGRASP:
                 if st.nut_toppled_xy is not None:
-                    raise PlanningError(f"no fresh pose after toppling {part.track_id}")
+                    if not self._has_updated_pose(part):
+                        raise PlanningError(f"no fresh pose after toppling {part.track_id}")
+                    self.confirm_nut_refresh()
                 rot = quat_to_matrix(part.orientation)
                 if part.kit.kind == PartKind.NUT and classify_nut(rot) == StartState.ON_EDGE:
                     self._topple(scene, part, placement, target)
@@ -412,6 +417,7 @@ class Controller:
         self._push(hold_for(path[-1], p.settle_steps), OPEN)
         if not scene.privileged:
             st.nut_toppled_xy = tuple((start[:2] + end[:2]) / 2)
+            st.pre_move_part = part
         st.phase = Phase.PREGRASP
 
     def _topple_approaches(self, target: np.ndarray, start: np.ndarray, end: np.ndarray,
@@ -451,10 +457,12 @@ class Controller:
             nut = nut_grasp(part, part.kit, depth, p)
             grasp, st.nut_yaw_offset = nut.candidate, nut.nut_minus_tcp_yaw
         elif self._into_hole(placement):
+            bolt_state = classify_bolt(quat_to_matrix(part.orientation)[:, 0])
             if not scene.privileged and st.bolt_laid_xy is not None:
-                raise PlanningError(f"no fresh pose after laying down {part.track_id}")
-            st.bolt_laid_xy = None
-            st.bolt_lay = classify_bolt(quat_to_matrix(part.orientation)[:, 0]) != StartState.LYING
+                if bolt_state != StartState.LYING or not self._has_updated_pose(part):
+                    raise PlanningError(f"no fresh pose after laying down {part.track_id}")
+            self.confirm_bolt_regrasp()
+            st.bolt_lay = bolt_state != StartState.LYING
             if st.bolt_lay:
                 if st.retries >= p.max_grasp_retries:
                     raise PlanningError(f"could not lay down {part.track_id}")
@@ -481,6 +489,11 @@ class Controller:
         st.axial_grasp = part.kit.kind == PartKind.BOLT and len(grasp.yaws) == 2
         self._push(path, opening)
         st.phase = Phase.DESCEND
+
+    def _has_updated_pose(self, part: PartEstimate) -> bool:
+        before = self.state.pre_move_part
+        return (before is not None and before.track_id == part.track_id and before.part_id == part.part_id
+                and (before.position != part.position or before.orientation != part.orientation))
 
     def _grasp_approaches(self, target: np.ndarray, grasp: GraspCandidate, yaws: tuple[float, ...],
                          washer: bool) -> Iterator[tuple[np.ndarray, float, list[np.ndarray]]]:
@@ -659,6 +672,7 @@ class Controller:
             self._push(hold_for(down[-1], p.settle_before_release_steps), CLOSED)
             st.lay_exit = tuple(retreat)
             st.bolt_laid_xy = (float(xy[0]), float(xy[1]))
+            st.pre_move_part = part
             st.retries += 1
             st.phase = Phase.LAY_RELEASE
             return
@@ -880,7 +894,7 @@ class Controller:
         if st.retries > self.params.max_grasp_retries:
             st.notes.append("giving up on this placement")
             self._finish_placement()
-            st.nut_toppled_xy = None
+            self.confirm_nut_refresh()
         self._push(hold_for(target, self.params.release_wait_steps), OPEN)
         st.phase = Phase.PREGRASP
 
