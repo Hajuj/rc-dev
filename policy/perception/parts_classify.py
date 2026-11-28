@@ -24,6 +24,10 @@ _MIN_COOL_VALUE = 55
 _MAX_RED_MINUS_BLUE = 3
 _MIN_IOU = 0.63
 _STRONG_IOU = 0.94
+_COOL_PREFER_MIN_RATIO = 1.12
+_COOL_PREFER_MAX_RATIO = 1.75
+_COOL_PREFER_MIN_IOU = 0.78
+_COOL_PREFER_MARGIN = 0.06
 _TIP_BALANCE_PENALTY = 0.025
 _YAW_STEP_DEG = 10
 _SUPPORT_COUNT = 24
@@ -269,15 +273,33 @@ def classify_part(bgr: np.ndarray, camera: Camera, xy: tuple[float, float] | np.
     cool_shadow = ((sat <= _MAX_COOL_SATURATION) & (value >= _MIN_COOL_VALUE)
                    & (red_minus_blue <= _MAX_RED_MINUS_BLUE))
     best = fallback
-    previous = None
+    seen: list[np.ndarray] = []
+    bright_area = 0
+    bright_est = fallback
     masks = (bright, bright | cool_shadow,
              *(bright | ((sat <= s) & (value >= v)) for s, v in _SHADOW_THRESHOLDS))
-    for mask in masks:
+    for idx, mask in enumerate(masks):
         foreground = _foreground(mask.astype(np.uint8), pixel)
-        if foreground is None or (previous is not None and np.array_equal(previous, foreground[0])):
+        if foreground is None or any(np.array_equal(prev, foreground[0]) for prev in seen):
             continue
-        best = _fit(foreground, camera, prior, best)
+        seen.append(foreground[0])
+        candidate = _fit(foreground, camera, prior, fallback)
+        if idx == 0:
+            bright_area = int(foreground[0].sum())
+            bright_est = candidate
+            best = candidate
+        elif (
+            idx == 1
+            and bright_area > 0
+            and _COOL_PREFER_MIN_RATIO <= (int(foreground[0].sum()) / bright_area) <= _COOL_PREFER_MAX_RATIO
+            and candidate.confidence >= _COOL_PREFER_MIN_IOU
+            and candidate.confidence >= bright_est.confidence - _COOL_PREFER_MARGIN
+        ):
+            # When cool_shadow recovers a shaded face of the same part (modest area growth with a
+            # strong silhouette fit), prefer it over a bright-only mask that clips the part smaller.
+            best = candidate
+        elif candidate.confidence > best.confidence:
+            best = candidate
         if best.confidence >= _STRONG_IOU:
             break
-        previous = foreground[0]
     return best
