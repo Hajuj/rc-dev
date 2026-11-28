@@ -1,13 +1,18 @@
 import base64
+import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD
-from policy.learned.act_sean import ACTION_DIM, CAMERAS, CHUNK, IMAGE_KEYS, SeanACTPolicy, safe_chunk
-from policy.safety import hold, validate_action
-from tools.train.act_sean.dataset import Demo, normalization
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "rc_sdk") not in sys.path:
+    sys.path.insert(0, str(ROOT / "rc_sdk"))
+
+from policy.common.config import HOME_Q, MAX_JOINT_STEP_RAD  # noqa: E402
+from policy.learned.act_sean import ACTION_DIM, CAMERAS, CHUNK, IMAGE_KEYS, SeanACTPolicy, safe_chunk  # noqa: E402
+from policy.safety import hold, validate_action  # noqa: E402
+from tools.train.act_sean.dataset import Demo, normalization  # noqa: E402
 
 
 def test_dart_labels_anchor_clean_targets_to_executed_state():
@@ -57,7 +62,7 @@ def test_act_contract_bad_frames_retries_and_episode_reset(monkeypatch):
     assert SeanACTPolicy().act(None) == hold(1.0)
     agent = SeanACTPolicy()
     agent.episode = EpisodeState(Kinematics())
-    script = Path(__file__).resolve().parents[1] / "scripts/sample_obs"
+    script = ROOT / "scripts" / "sample_obs"
     live = {cam: base64.b64encode((script / f"{cam}.jpg").read_bytes()).decode() for cam in CAMERAS}
     goal = {cam: base64.b64encode((script / f"goal-{cam}.jpg").read_bytes()).decode() for cam in CAMERAS}
     obs = {"episode_id": "a", "step": 0, "images": live, "goal": goal,
