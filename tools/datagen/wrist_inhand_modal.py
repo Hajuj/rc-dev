@@ -1,8 +1,10 @@
 """Modal datagen for wrist-camera in-hand bolt pose labels (a4979fcf).
 
-    modal run -m tools.datagen.wrist_inhand_modal::prepare_weights
-    modal run -m tools.datagen.wrist_inhand_modal::capture --seeds 0-49 [--smoke]
-    modal run -m tools.datagen.wrist_inhand_modal::package
+    modal run tools/datagen/wrist_inhand_modal.py --seeds 0-49 [--smoke]
+    modal run tools/datagen/wrist_inhand_package_entry.py
+
+`prepare_weights` is called automatically by capture; packaging has a separate single-entrypoint wrapper because
+Modal re-imports multi-entrypoint modules and then rejects their duplicate local entrypoint names.
 
 Every capture shard writes frames and JSONL rows to the rc-wrist-inhand volume.  `package` makes parquet shards,
 publishes the private HF dataset JobSeekers/rc-wrist-inhand-v1, and prints its revision for BOARD.md.
