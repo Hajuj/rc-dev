@@ -302,6 +302,7 @@ class Controller:
                     or self._supported(placement, part)):
                 st.notes.append(f"skipped unsupported placement {placement.part_track_id} -> {placement.seat}")
                 st.fixture_pick_track = None
+                st.crossed_to_home_branch = False
                 st.placement_index += 1
                 st.phase, st.retries, st.bore_retries = Phase.PREGRASP, 0, 0
             elif st.phase == Phase.PREGRASP:
@@ -569,7 +570,8 @@ class Controller:
             raise PlanningError(f"{part.track_id} still on edge after {st.topples - 1} pushes")
         start, end, yaw = topple_push(part, part.kit, p)
         above = start + np.array([0.0, 0.0, p.approach_height_m])
-        found = self._reach_push(scene, placement, target, start, end, yaw, above)
+        found = self._reach_push(scene, placement, target, start, end, yaw, above,
+                                 check=st.crossed_to_home_branch)
         lead: list[np.ndarray] = []
         if found is None and wrist_branch(target) != wrist_branch(HOME_Q):
             try:
@@ -577,7 +579,7 @@ class Controller:
             except PlanningError:
                 lead = []
             else:
-                found = self._reach_push(scene, placement, lead[-1], start, end, yaw, above)
+                found = self._reach_push(scene, placement, lead[-1], start, end, yaw, above, check=True)
                 st.crossed_to_home_branch = st.crossed_to_home_branch or found is not None
         if found is not None:
             path = lead + found
@@ -591,9 +593,10 @@ class Controller:
         raise PlanningError(f"no reachable push for {part.track_id}")
 
     def _reach_push(self, scene: SceneEstimate, placement: Placement, start_q: np.ndarray, start: np.ndarray,
-                    end: np.ndarray, yaw: float, above: np.ndarray) -> list[np.ndarray] | None:
+                    end: np.ndarray, yaw: float, above: np.ndarray, *, check: bool = False) -> list[np.ndarray] | None:
         """Checked approach from `start_q` and the push from `start` to `end` at the first heading that solves on
-        start_q's wrist branch; None when none does."""
+        start_q's wrist branch; None when none does. `check` clears approach and push for every seat, not only
+        hex pockets (a start on HOME's branch after the fallback)."""
         p = self.params
         # The closed fingers push the same from any heading; try four for arm clearance.
         for heading in (yaw, yaw + np.pi / 2, yaw + np.pi, yaw - np.pi / 2):
@@ -608,7 +611,8 @@ class Controller:
                 push += cartesian_line(self.kin, push[-1], Pose(end + [0.0, 0.0, p.approach_height_m],
                                                                 tcp_rotation(heading)),
                                        p.cart_speed_mps, p.max_joint_step_rad)
-                return self._checked_approach(scene, start_q, result.q, CLOSED, self._into_hex(placement), push)
+                return self._checked_approach(scene, start_q, result.q, CLOSED, check or self._into_hex(placement),
+                                              push)
             except PlanningError:
                 continue
         return None
@@ -683,8 +687,9 @@ class Controller:
                      grasp: GraspCandidate, yaws: tuple[float, ...], above: np.ndarray, *,
                      check_descent: bool = False) -> tuple[list[np.ndarray], float] | None:
         """Checked approach from `start` to the first yaw whose pregrasp and grasp poses solve on start's wrist
-        branch, with that yaw; None when no yaw does. `check_descent` also requires the straight descent and the
-        closure at the bottom to clear the fixture: from another branch's start a yaw can put a finger on it."""
+        branch, with that yaw; None when no yaw does. `check_descent` also clears the approach for every seat, and the
+        straight descent and the closure at the bottom: from another branch's start a yaw can put a finger on the
+        fixture."""
         for yaw in yaws:
             rotation = tcp_rotation(yaw)
             if part.kit.kind == PartKind.WASHER:
@@ -709,7 +714,7 @@ class Controller:
                     continue
             try:
                 return self._checked_approach(scene, start, result.q, self._pregrasp_opening(),
-                                              self._into_hex(placement)), yaw
+                                              check_descent or self._into_hex(placement)), yaw
             except PlanningError:
                 continue
         return None
