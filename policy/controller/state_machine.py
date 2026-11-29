@@ -782,6 +782,7 @@ class Controller:
                         minimum_tip_z: float = -np.inf) -> bool:
         st, p = self.state, self.params
         reach = p.pad_center_below_tcp_m if reach is None else reach
+        closure_clearance = -p.bolt_grip_table_interference_m if sweep_closure else None
         for raise_m in raises:
             for tilt_r in rotations:
                 for yaw in grasp.yaws:
@@ -806,10 +807,8 @@ class Controller:
                         closing = (np.linspace(opening, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]
                                    if sweep_closure else (opening / 2, CLOSED))
                         for aperture in closing:
-                            if sweep_closure and aperture != CLOSED:
-                                self._check_bolt_path(scene, [descent[-1]], float(aperture), allow_pad_contact=True)
-                            else:
-                                self._check_bolt_path(scene, [descent[-1]], float(aperture))
+                            self._check_bolt_path(scene, [descent[-1]], float(aperture), closure_clearance,
+                                                  allow_pad_contact=sweep_closure and aperture != CLOSED)
                         st.grasp = GraspCandidate(position, (yaw,), position[2] - TABLE_Z_M)
                         up = np.array([*position[:2], self._carry_z()])
                         lift = cartesian_line(self.kin, descent[-1], Pose(up, r), p.cart_speed_mps,
