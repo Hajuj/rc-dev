@@ -1,0 +1,8 @@
+name: settle-on-213
+owner: Ricktho
+branch: devin/1795914623-combo-69-67
+sha: 41e0f944d5482868ed6e8767ff67a76d6edd23b1
+weights_repo: JobSeekers/rc-policy-weights-settle213
+revision: 54043f19b5b350a05a8a0dc79b5c82eee6715b3e
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "#213 exact code + c5bf134 + settle_before_release_steps 15 only (Sean 05:22). Isolates the settle fix from the held offset / tray fix, which cost hidden 1 2.1 pts in #238 and #263."
