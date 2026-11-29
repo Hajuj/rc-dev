@@ -45,6 +45,30 @@ def test_only_the_short_bolt_moves() -> None:
     assert shift["bolt_m24x70"] == pytest.approx(0.0) and shift["bolt_m30x100"] == pytest.approx(0.0)
 
 
+@pytest.mark.parametrize("kit_id", ["bolt_m16x50", "bolt_m24x70", "bolt_m30x100"])
+def test_lying_grasp_clears_the_table_even_if_the_gripper_closes_empty(kit_id: str) -> None:
+    from policy.controller.grasp import grasp_candidate
+    from policy.controller.pads import fingertip_depth
+
+    bolt = _lying(kit_id)
+    p = DEFAULT_PARAMS
+    grasp = grasp_candidate(bolt, bolt.kit, p)
+    assert grasp.position[2] - TABLE_Z_M - fingertip_depth(0.0, p) >= p.bolt_lying_grasp_table_clearance_m - 1e-9
+    assert grasp.drop_m == pytest.approx(grasp.position[2] - TABLE_Z_M)
+
+
+@pytest.mark.parametrize("kit_id", ["bolt_m16x50", "bolt_m24x70", "bolt_m30x100"])
+def test_regrasp_increases_head_clearance_if_the_pad_is_close(kit_id: str) -> None:
+    p = DEFAULT_PARAMS
+    bolt = _lying(kit_id)
+    first = bolt_near_head_grasp(bolt, bolt.kit, p)
+    regrasp = bolt_near_head_grasp(bolt, bolt.kit, p, regrasp=True)
+    under_head = bolt.position[0] + bolt_axis_points(bolt.kit)["under_head"]
+    margin = under_head - regrasp.position[0] - p.pad_half_width_m
+    assert margin >= p.bolt_regrasp_extra_head_clearance_m - 1e-9
+    assert regrasp.position[0] <= first.position[0]
+
+
 @pytest.mark.parametrize(("span_mm", "depth_mm", "tilt_rad"), [
     (39.0, 14.0, 0.0), (35.5, 10.5, 0.0), (57.0, 14.0, 0.0), (39.9, 14.0, 0.1), (35.5, 10.5, 0.1)])
 def test_short_grip_span_is_seated_less_deep(monkeypatch: pytest.MonkeyPatch, span_mm: float, depth_mm: float,
