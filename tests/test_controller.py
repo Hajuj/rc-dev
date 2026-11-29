@@ -612,3 +612,35 @@ def test_empty_bolt_grasp_is_retried_before_the_bolt_is_given_up(kin: Kinematics
             if controller.state.placement_index:
                 break
         assert seen == expected, (visual, seen)
+
+
+def test_held_bolt_offsets_are_split_by_pick_gate(kin: Kinematics) -> None:
+    from policy.config import ControllerParams
+    from policy.kinematics import Pose
+
+    params = ControllerParams(
+        bolt_held_offset_y_m=0.0007,
+        bolt_held_offset_z_m=0.0015,
+        bolt_held_tilted_offset_x_m=0.003,
+        bolt_held_tilted_offset_y_m=0.010,
+        bolt_held_tilted_offset_z_m=0.0,
+    )
+    controller = Controller(kin, params)
+    part = PartEstimate("bolt", "bolt_m16x50", (0.6, -0.2, -0.15), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.6, -0.1, -0.187), 0.0), (part,))
+    topdown = down_rotation(0.0)
+    tilt_x = np.array([[1.0, 0.0, 0.0], [0.0, np.cos(0.3), -np.sin(0.3)], [0.0, np.sin(0.3), np.cos(0.3)]])
+    tilted = topdown @ tilt_x
+
+    def correction(rotation: np.ndarray, *, near_head: bool, guarded: bool) -> np.ndarray:
+        controller.state.near_head_pick = near_head
+        controller.state.fixture_pick_track = part.track_id if guarded else None
+        controller.state.bolt_grasp_tcp = Pose(np.array(part.position), rotation)
+        tcp = Pose(np.zeros(3), rotation)
+        held, _ = controller._held_bolt(scene, part, tcp)  # noqa: SLF001
+        return rotation.T @ held
+
+    np.testing.assert_allclose(correction(topdown, near_head=True, guarded=False), [0.0, 0.0007, 0.0015], atol=1e-9)
+    np.testing.assert_allclose(correction(tilted, near_head=False, guarded=True), [0.003, 0.010, 0.0], atol=1e-9)
+    np.testing.assert_allclose(correction(tilted, near_head=False, guarded=False), [0.0, 0.0, 0.0], atol=1e-9)
+    np.testing.assert_allclose(correction(topdown, near_head=False, guarded=True), [0.0, 0.0, 0.0], atol=1e-9)

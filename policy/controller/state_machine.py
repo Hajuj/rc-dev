@@ -597,6 +597,7 @@ class Controller:
         st, p = self.state, self.params
         st.nut_yaw_offset = None
         st.bolt_lay = False
+        st.near_head_pick = False
         st.lay_spot = 0
         st.tray_shift_m = 0.0
         st.bolt_pick_opening = OPEN
@@ -1073,6 +1074,11 @@ class Controller:
         if grasp_tcp.rotation[2, 2] < -0.996 and self.state.near_head_pick:
             held = held + tcp.rotation @ np.array([0.0, self.params.bolt_held_offset_y_m,
                                                    self.params.bolt_held_offset_z_m])
+        elif (grasp_tcp.rotation[2, 2] > -0.996
+              and part.track_id == self.state.fixture_pick_track):
+            held = held + tcp.rotation @ np.array([self.params.bolt_held_tilted_offset_x_m,
+                                                   self.params.bolt_held_tilted_offset_y_m,
+                                                   self.params.bolt_held_tilted_offset_z_m])
         return held, rotation @ axis
 
     def _align_bolt(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
