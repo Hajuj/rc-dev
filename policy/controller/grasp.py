@@ -15,6 +15,7 @@ from policy.common.config import TABLE_Z_M
 from policy.common.kit import FIXTURE_TOP_Z, TRAY_FLOOR_Z, TRAY_INNER_X, TRAY_INNER_Y, KitPart, PartKind
 from policy.common.types import FixtureEstimate, PartEstimate, StartState
 from policy.config import ControllerParams
+from policy.controller.pads import fingertip_depth
 from policy.kinematics import down_rotation
 
 MM = 1e-3
@@ -28,6 +29,7 @@ class GraspCandidate:
     position: np.ndarray
     yaws: tuple[float, ...]
     drop_m: float  # TCP height above the part's lowest point at the grasp
+    head_clearance_raise_m: float = 0.0
 
 
 def quat_to_matrix(q: tuple[float, float, float, float]) -> np.ndarray:
@@ -50,27 +52,65 @@ def classify_bolt(axis: np.ndarray) -> StartState:
     return StartState.LEANING
 
 
+def head_clear_tcp_z(part: PartEstimate, kit: KitPart, params: ControllerParams) -> float:
+    """Lowest TCP height at which the fingertips, closed on the shank of a bolt standing or leaning on its head,
+    stay above that head (its upper rim, for a leaning bolt). -inf for a bolt that is not on its head."""
+    axis = quat_to_matrix(part.orientation)[:, 0]
+    if kit.kind != PartKind.BOLT or axis[2] > -0.3 or params.bolt_head_clear_margin_m < 0.0:
+        return -math.inf
+    under_head = part.position[2] + axis[2] * bolt_axis_points(kit)["under_head"]
+    rim = 0.5 * kit.across_flats * MM * math.sqrt(max(0.0, 1.0 - axis[2] ** 2))
+    return (under_head + rim + params.bolt_head_clear_margin_m
+            + fingertip_depth(kit.shank_diameter * MM, params))
+
+
 def free_yaws(first: float = 0.0) -> tuple[float, ...]:
     return tuple(first + 2 * math.pi * i / N_FREE_YAWS for i in range(N_FREE_YAWS))
 
 
-def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) -> GraspCandidate:
+def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams, *,
+                    clear_table: bool = False) -> GraspCandidate:
     """TCP position for closing on the part where it rests, and the headings to try."""
     point = np.asarray(part.position, float)
     floor_tcp = TABLE_Z_M + params.min_tcp_height_m
     tcp_z = max(point[2] + params.pad_center_below_tcp_m, floor_tcp)
+    head_raise = 0.0
     if kit.kind == PartKind.BOLT:
         axis = quat_to_matrix(part.orientation)[:, 0]
+        if clear_table and classify_bolt(axis) == StartState.LYING:
+            tcp_z = max(tcp_z, TABLE_Z_M + params.fingertip_clear_tcp_m)
         horizontal = np.array([axis[0], axis[1], 0.0])
         if np.linalg.norm(horizontal) > 0.2:  # lying or leaning: close across the shank
             yaw = math.atan2(horizontal[1], horizontal[0])
             yaws = (yaw, yaw + math.pi)
         else:
             yaws = free_yaws()
+        head_raise = max(0.0, head_clear_tcp_z(part, kit, params) - tcp_z)
     else:
         yaws = free_yaws()
+    tcp_z += head_raise
     position = np.array([point[0], point[1], tcp_z])
-    return GraspCandidate(position, yaws, drop_m=tcp_z - TABLE_Z_M)
+    return GraspCandidate(position, yaws, tcp_z - TABLE_Z_M, head_raise)
+
+
+def retry_grasp(part: PartEstimate, grasp: GraspCandidate, attempt: int,
+                params: ControllerParams) -> GraspCandidate:
+    """The grasp to try after `attempt` empty closures (from the recovery fixes on arena/scene-b08-recovery).
+    A lying bolt is gripped higher, with the fingertips clear of the table: at the first grasp height they can
+    jam on the table and never close on a thin shank. A second retry also moves along the shank."""
+    kit = part.kit
+    if not attempt or kit is None:
+        return grasp
+    position = grasp.position.copy()
+    lift = 0.0
+    if kit.kind == PartKind.BOLT:
+        axis = quat_to_matrix(part.orientation)[:, 0]
+        if abs(axis[2]) < 0.3:
+            lift = max(0.0, TABLE_Z_M + params.fingertip_clear_tcp_m - position[2])
+            if attempt > 1:
+                position[:2] -= axis[:2] * min(params.pad_half_width_m, kit.length * MM / 8)
+    position[2] += lift
+    return GraspCandidate(position, grasp.yaws, grasp.drop_m + lift, grasp.head_clearance_raise_m)
 
 
 def tray_center(fixture: FixtureEstimate) -> tuple[np.ndarray, float]:
@@ -83,11 +123,15 @@ def tray_center(fixture: FixtureEstimate) -> tuple[np.ndarray, float]:
 
 
 def tray_release(fixture: FixtureEstimate, drop_m: float, axial_grasp: bool,
-                 params: ControllerParams) -> GraspCandidate:
+                 params: ControllerParams, *, head_clearance_raise_m: float = 0.0) -> GraspCandidate:
     """TCP release position over the tray. A bolt held across its shank lies along the tray's long side."""
     centre, long_yaw = tray_center(fixture)
+    # A higher grip changes how a leaning bolt lands. Spend some of the extra release gap to shorten the
+    # fall, while still reserving the full height of the held bolt and a gap over the block.
+    available_gap = max(0.0, params.release_clearance_m - params.tray_bolt_min_release_clearance_m)
+    release_gap = params.release_clearance_m - min(head_clearance_raise_m, available_gap)
     centre[2] = (TABLE_Z_M + FIXTURE_TOP_Z * MM + max(drop_m, params.fingertip_below_tcp_m)
-                 + params.release_clearance_m)
+                 + release_gap)
     yaws = (long_yaw, long_yaw + math.pi) if axial_grasp else free_yaws(long_yaw)
     return GraspCandidate(centre, yaws, drop_m)
 
@@ -182,7 +226,10 @@ def bolt_near_head_grasp(part: PartEstimate, kit: KitPart, params: ControllerPar
     axis = rot[:, 0]
     fraction = (params.bolt_short_grasp_fraction if kit.shank_diameter * MM <= params.bolt_tip_max_shank_m
                 else params.bolt_center_grasp_fraction)
-    s = bolt_axis_points(kit)["under_head"] - max(params.bolt_grip_below_head_m, kit.length * MM * fraction)
+    shank_length = kit.length * MM
+    head_gap = max(params.bolt_grip_below_head_m, shank_length * fraction)
+    upright_gap = max(params.bolt_upright_min_head_gap_m, shank_length - params.bolt_upright_min_tip_span_m)
+    s = bolt_axis_points(kit)["under_head"] - min(head_gap, upright_gap)
     point = np.asarray(part.position, float) + axis * s
     # Fingertips just clear of the table, or they jam on it and the fingers never close on a thin shank.
     tcp_z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)
@@ -198,14 +245,70 @@ def hole_mouth(fixture: FixtureEstimate, seat_xy_mm: tuple[float, float]) -> np.
     return fixture_point(fixture, seat_xy_mm[0], seat_xy_mm[1], FIXTURE_TOP_Z)
 
 
+def _fixture_outside(fixture: FixtureEstimate, xy: np.ndarray, wall_m: float) -> np.ndarray:
+    """Vector from the nearest point of the footprint to an outside point, in base coordinates."""
+    c, s = math.cos(fixture.yaw), math.sin(fixture.yaw)
+    frame = np.array([[c, -s], [s, c]])
+    local = frame.T @ (xy - fixture.position[:2])
+    half = np.array([-TRAY_INNER_X[0], TRAY_INNER_Y[1]]) * MM + wall_m
+    return frame @ (local - np.clip(local, -half, half))
+
+
+def bolt_fixture_gap(fixture: FixtureEstimate, xy: np.ndarray, params: ControllerParams) -> float:
+    return float(np.linalg.norm(_fixture_outside(fixture, xy, params.bolt_fixture_wall_m)))
+
+
+def _standing_shank_offset(kit: KitPart, axis: np.ndarray, params: ControllerParams) -> float:
+    return bolt_axis_points(kit)["under_head"] - kit.length * MM * (
+        params.bolt_standing_grasp_fraction * axis[2] ** 2)
+
+
+def leaning_bolt_needs_edge_grasp(part: PartEstimate, fixture: FixtureEstimate, axis: np.ndarray,
+                                  params: ControllerParams) -> bool:
+    """A head-down bolt lies close enough to the fixture to limit the fingers' approach."""
+    kit = part.kit
+    if kit is None or axis[2] >= 0.0 or np.linalg.norm(axis[:2]) < params.bolt_lean_min_sin:
+        return False
+    grip_xy = np.asarray(part.position[:2]) + axis[:2] * _standing_shank_offset(kit, axis, params)
+    return 0.0 < bolt_fixture_gap(fixture, grip_xy, params) < params.bolt_lean_finger_room_m
+
+
+def _leaning_shank_point(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate, params: ControllerParams,
+                         axis: np.ndarray, offset: float, minimum_z: float) -> np.ndarray:
+    center = np.asarray(part.position)
+    point = center + axis * offset
+    room = params.bolt_lean_finger_room_m
+    outside = _fixture_outside(fixture, point[:2], params.bolt_fixture_wall_m)
+    gap = float(np.linalg.norm(outside))
+    if gap >= room or axis[2] >= 0.0:
+        return point
+    # A lower grasp can clear the side of the block, but not by lowering the pads onto the head.
+    lower_limit = min(bolt_axis_points(kit)["under_head"] - params.bolt_lean_below_head_m,
+                      (minimum_z - params.pad_center_below_tcp_m - center[2]) / axis[2])
+    shift_max = params.pad_half_width_m - params.bolt_lean_pad_hold_m
+    for along in np.linspace(offset, max(offset, lower_limit), 12)[1:]:
+        lower = center + axis * along
+        outward = _fixture_outside(fixture, lower[:2], params.bolt_fixture_wall_m)
+        clearance = float(np.linalg.norm(outward))
+        if clearance <= gap:
+            break
+        point, gap, outside = lower, clearance, outward
+        if gap >= room - shift_max:
+            break
+    if gap > 0.0:
+        point[:2] += outside * min(max(room - gap, 0.0), shift_max) / gap
+    return point
+
+
 def bolt_standing_grasp(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate,
-                        params: ControllerParams) -> GraspCandidate:
+                        params: ControllerParams, *, beside_fixture: bool = False) -> GraspCandidate:
     """Lift by the exposed shank before regrasping, opening the fingers along the fixture edge."""
     axis = quat_to_matrix(part.orientation)[:, 0]
-    offset = bolt_axis_points(kit)["under_head"] - kit.length * MM * (
-        params.bolt_standing_grasp_fraction * axis[2] ** 2)
-    point = np.asarray(part.position) + axis * offset
-    z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m)
+    offset = _standing_shank_offset(kit, axis, params)
+    minimum_z = max(TABLE_Z_M + params.fingertip_clear_tcp_m, head_clear_tcp_z(part, kit, params))
+    point = (_leaning_shank_point(part, kit, fixture, params, axis, offset, minimum_z) if beside_fixture
+             else np.asarray(part.position) + axis * offset)
+    z = max(point[2] + params.pad_center_below_tcp_m, minimum_z)
     away = point[:2] - fixture.position[:2]
     u = np.array([math.cos(fixture.yaw), math.sin(fixture.yaw)])
     v = np.array([-u[1], u[0]])

@@ -101,6 +101,11 @@ def _within_limits(q: np.ndarray) -> np.ndarray:
     return q
 
 
+def wrist_branch(q: Sequence[float]) -> int:
+    """Which half-turn wrist 2 is in; a joint move between branches crosses a wrist singularity."""
+    return math.floor(q[4] / math.pi)
+
+
 def joints_in_safety_ranges(q: Sequence[float]) -> bool:
     return J1_RANGE[0] <= q[0] <= J1_RANGE[1] and J3_RANGE[0] <= q[ELBOW_INDEX] <= J3_RANGE[1]
 
@@ -280,7 +285,7 @@ class Kinematics:
             q, pos_err, rot_err = self._solve_from(target, q0, frame)
             q = nearest_equivalent(q, seed)
             # Crossing a wrist singularity along a joint interpolation can fold the gripper into the forearm.
-            same_wrist_branch = math.floor(q[4] / math.pi) == math.floor(seed[4] / math.pi)
+            same_wrist_branch = wrist_branch(q) == wrist_branch(seed)
             clearance, geom = self.table_clearance(q)
             converged = pos_err < IK_POS_TOL_M * 10 and rot_err < IK_ROT_TOL_RAD * 10
             box = self.safety_box_margin(q)
