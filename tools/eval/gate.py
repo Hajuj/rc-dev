@@ -230,7 +230,8 @@ def launch(arm: Arm, profile: str, label: str, args: argparse.Namespace, log: Pa
            "RC_EVAL_IMAGE": arm.image}
     cmd = ["modal", "run", "-m", "tools.eval.modal_eval", "--revision", arm.revision, "--weights-repo",
            args.weights_repo, "--tasks", args.tasks, "--seeds", args.seeds, "--profile", profile,
-           "--pairs", str(args.pairs), "--shard-size", str(args.shard_size), "--label", label]
+           "--pairs", str(args.pairs), "--shard-size", str(args.shard_size), "--label", label,
+           "--budget-usd", str(args.budget_usd)]
     print(f"[gate] {arm.name}/{profile}: {arm.commit[:8]} + {arm.revision[:8]} -> {log.relative_to(REPO_ROOT)}",
           flush=True)
     return subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, stdout=log.open("wb"), stderr=subprocess.STDOUT)
@@ -297,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--shard-size", type=int, default=8)
     ap.add_argument("--gpus", type=int, default=GPU_BUDGET,
                     help="GPUs at once for the whole gate, split evenly over the arms that launch")
+    ap.add_argument("--budget-usd", type=float, default=5.0,
+                    help="planned-cost cap passed to each modal_eval arm/profile; raise only after BOARD registration")
     ap.add_argument("--no-cache", action="store_true", help="re-run arms even if a matching run exists")
     ap.add_argument("--dry-run", action="store_true", help="print which arms are cached or would launch, then stop")
     ap.add_argument("--peaks-as-warning", action="store_true",

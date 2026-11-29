@@ -90,3 +90,12 @@ def test_seed_usage_scans_config_seeds(tmp_path, monkeypatch) -> None:
     write_run(tmp_path, "0901-y", [ep("a", 300, 1.0, True)])
     usage = seed_usage("200-209")
     assert list(usage) == [200] and usage[200] == ["0900-x"]
+
+
+def test_exact_seed_plan_preserves_sparse_seeds_and_final_budget(capsys) -> None:
+    assert main(["seed-plan", "--screening", "200,205,207-208", "--final", "300-319"]) == 0
+    out = capsys.readouterr().out
+    assert "--seeds 200,205,207-208" in out
+    assert "--seeds 300-319" in out
+    assert "--budget-usd 7.5" in out
+    assert "200-209 --profiles" not in out

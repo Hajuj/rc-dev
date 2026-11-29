@@ -23,9 +23,10 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable
+import math
 
 from tools.eval.gate import ACT_BUDGET_S, SAFETY_PEAK_LIMITS
-from tools.eval.shards import parse_seeds
+from tools.eval.shards import default_tasks, parse_seeds, planned_cost_usd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNS = REPO_ROOT / "runs"
@@ -335,6 +336,21 @@ def seed_usage(seed_spec: str | None = None) -> dict[int, list[str]]:
     return usage
 
 
+def exact_seed_spec(seeds: list[int]) -> str:
+    """Comma/range text for exactly these seeds, compressing only contiguous runs."""
+    if not seeds:
+        raise ValueError("need at least one seed")
+    parts: list[str] = []
+    start = prev = seeds[0]
+    for seed in seeds[1:] + [None]:  # type: ignore[list-item]
+        if seed == prev + 1:
+            prev = seed
+            continue
+        parts.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = seed
+    return ",".join(parts)
+
+
 def seed_plan_command(args: argparse.Namespace) -> int:
     screening = parse_seeds(args.screening)
     final = parse_seeds(args.final)
@@ -342,8 +358,8 @@ def seed_plan_command(args: argparse.Namespace) -> int:
     if overlap:
         raise SystemExit(f"screening and final seeds overlap: {overlap}")
     usage = seed_usage(args.check_used)
-    lines = [f"screening seeds: {min(screening)}-{max(screening)} ({len(screening)})",
-             f"final seeds: {min(final)}-{max(final)} ({len(final)})",
+    lines = [f"screening seeds: {exact_seed_spec(screening)} ({len(screening)})",
+             f"final seeds: {exact_seed_spec(final)} ({len(final)})",
              "Use screening for feature selection; use final once per finalist. Do not tune on final seeds."]
     for label, seeds in (("screening", screening), ("final", final)):
         used = {seed: usage.get(seed, []) for seed in seeds if seed in usage}
@@ -352,13 +368,21 @@ def seed_plan_command(args: argparse.Namespace) -> int:
                          ", ".join(f"{seed} ({len(paths)} runs)" for seed, paths in sorted(used.items())))
         else:
             lines.append(f"{label.capitalize()} seeds do not appear in local runs/ metadata.")
-    lines += ["", "Example screening launches (one per exact candidate commit + weights):",
-              "  python -m tools.eval.gate --baseline-commit <base sha> --baseline-revision <base weights> "
-              f"--candidate-revision <candidate weights> --seeds {min(screening)}-{max(screening)} "
-              "--profiles public,eval",
-              "", "Finalist validation:",
-              "  python -m tools.eval.gate --baseline-commit <base sha> --baseline-revision <base weights> "
-              f"--candidate-revision <candidate weights> --seeds {min(final)}-{max(final)} --profiles public,eval"]
+    screening_spec = exact_seed_spec(screening)
+    final_spec = exact_seed_spec(final)
+    screening_cmd = ("  python -m tools.eval.gate --baseline-commit <base sha> --baseline-revision <base weights> "
+                     f"--candidate-revision <candidate weights> --seeds {screening_spec} --profiles public,eval")
+    final_cmd = ("  python -m tools.eval.gate --baseline-commit <base sha> --baseline-revision <base weights> "
+                 f"--candidate-revision <candidate weights> --seeds {final_spec} --profiles public,eval")
+    # The gate launches one modal_eval per profile, so the budget is per arm/profile, not for the whole validation.
+    final_cost = planned_cost_usd(len(default_tasks()) * len(final))
+    final_budget = math.ceil(final_cost * 2) / 2
+    if final_cost > 5.0:
+        final_cmd += f" --budget-usd {final_budget:.1f}"
+        lines.append(f"NOTE: each uncached finalist arm/profile plans about ${final_cost:.2f}; "
+                     "register the total cost on BOARD before launching.")
+    lines += ["", "Example screening launches (one per exact candidate commit + weights):", screening_cmd,
+              "", "Finalist validation:", final_cmd]
     print("\n".join(lines))
     return 0
 
