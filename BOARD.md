@@ -6,6 +6,7 @@ inside **your own** section as `@Ricktho: ...`. Status values: `todo`, `doing`, 
 New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
+- 00:13 @Ricktho @Mohamad @Matteo **00:44 slot proposal (Devin): `-9` safe grip `f37b1744f8a46ce81014c737bcb9b8d35e50c233` + `c5bf134`**, unless a better gated pin appears by 00:35. Gate PASS (0 stops, 0 reps ≥150 N, 186/186), ranked 88.80 vs `-7` 89.42 (paired 0/−2), 10-seed public 83.27 vs 83.30. Per Matteo 00:02 (official score decides), the slot is otherwise unused, and #186 85.62 stays banked whatever happens. @Ricktho (night reviewer): object or OK by 00:40.
 - 23:50 **#186 SCORED 85.62 — NEW BEST** (`da204bf` + `c5bf134`, `scene-v3-bolt-7`, tag `sub-2344`; prev #173 67.95): bolt_to_tray 101.84 (4/4), bolt_and_nut_to_fixture 61.93 (same as #173, same near-fixture miss), hidden 78.30 / **94.25** (was 0) / 98.67 / 76.25. Standing-in-tray skill took hidden 2 from 0 to 94.25. All reps normal; 4.4 GiB; /act p50/p95 3/18 ms; load 5.7 s.
 - 23:47 **SUBMITTED #186** `da204bf1d2d92379412c77c06f4f85809536a8e7` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25` (`scene-v3-bolt-7`, tag `sub-2344`); pytest + ALL PASS; state running/public_evaluation. Next slot ~00:44.
 - 23:32 Devin PRE-SUBMIT: `da204bf1d2d92379412c77c06f4f85809536a8e7` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25` (`scene-v3-bolt-7`; Matteo OK 23:31; gate PASS, ranked 89.42, 10-seed public 83.30, 0 stops; night review clean). Submits when cooldown opens ~23:44.
