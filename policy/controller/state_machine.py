@@ -94,6 +94,7 @@ class ControllerState:
     bolt_grasp_tcp: Pose | None = None
     bolt_laid_xy: tuple[float, float] | None = None
     fixture_pick_track: str | None = None
+    guarded_fixture_pick: bool = False            # the held bolt was taken beside the fixture
     nut_toppled_xy: tuple[float, float] | None = None
     drop_xy: tuple[float, float] | None = None   # where a held part was lost (visual recovery)
     empty_bolt_grasps: int = 0                   # bolt grasps of this placement that closed on nothing
@@ -598,6 +599,7 @@ class Controller:
         st.nut_yaw_offset = None
         st.bolt_lay = False
         st.near_head_pick = False
+        st.guarded_fixture_pick = False
         st.lay_spot = 0
         st.tray_shift_m = 0.0
         st.bolt_pick_opening = OPEN
@@ -766,6 +768,7 @@ class Controller:
             if self._try_bolt_grasp(scene, target, grasp, width, raises, tilted,
                                     finger_clearance=finger_clearance, grip_gap_m=shank, sweep_closure=guarded,
                                     minimum_tip_z=minimum_tip_z):
+                st.guarded_fixture_pick = guarded
                 return
         if st.bolt_lay and not guarded:
             tip_grasp = bolt_tip_grasp(part, part.kit, grasp.yaws[0], p)
@@ -1075,7 +1078,7 @@ class Controller:
             held = held + tcp.rotation @ np.array([0.0, self.params.bolt_held_offset_y_m,
                                                    self.params.bolt_held_offset_z_m])
         elif (grasp_tcp.rotation[2, 2] > -0.996
-              and part.track_id == self.state.fixture_pick_track):
+              and self.state.guarded_fixture_pick):
             held = held + tcp.rotation @ np.array([self.params.bolt_held_tilted_offset_x_m,
                                                    self.params.bolt_held_tilted_offset_y_m,
                                                    self.params.bolt_held_tilted_offset_z_m])

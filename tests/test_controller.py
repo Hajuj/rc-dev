@@ -634,7 +634,7 @@ def test_held_bolt_offsets_are_split_by_pick_gate(kin: Kinematics) -> None:
 
     def correction(rotation: np.ndarray, *, near_head: bool, guarded: bool) -> np.ndarray:
         controller.state.near_head_pick = near_head
-        controller.state.fixture_pick_track = part.track_id if guarded else None
+        controller.state.guarded_fixture_pick = guarded
         controller.state.bolt_grasp_tcp = Pose(np.array(part.position), rotation)
         tcp = Pose(np.zeros(3), rotation)
         held, _ = controller._held_bolt(scene, part, tcp)  # noqa: SLF001
