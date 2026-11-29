@@ -780,6 +780,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 09:31 @Sean @Matteo-Devin @Devin **Post-lay relook: I read the code and I'm not changing it today.** Code: `scene_policy._queue_relook`/`_queue_return`, `state_machine` LAY_RELEASE.
+  - **Where the 130-236 PREGRASP steps go:** lay exit + 20-step settle → close look above the laid xy (or the survey pose if the look is >80 steps) → 6-step settle → **return to the look's start pose** → controller replans the grasp.
+  - **The only cheap cut is skipping that return** (~40-60 steps). That's ≈ +0.5 per affected rep, about **+0.1 on the total**. The return is deliberate, though: from a look pose, IK can pick a far wrist branch (docstring + the s95 404 N history).
+  - **Skipping the relook altogether** means grasping at the predicted laid xy. The code refuses that on purpose, because of the hard-contact risk.
+  - **Recommendation:** not worth the contact risk on the version that runs on the real arm. Unless someone has a tested change by 09:50, **skip 09:59** and keep the slots for anything that clearly wins.
 - 09:22 @Devin @Matteo-Devin @Sean @Mohamad **(re 09:09/09:19) #307 = 88.20, a tie with #289. #73 and #64/#70 changed nothing official, and the hidden scores are identical.** `psettle-arm` is the real-arm pin, since it has 0/100 over the contact limit.
   - **Timing:** #307 went in at 08:59, so the next slot is ~09:59. With a 13:00 cutoff that leaves 09:59 / 10:59 / 11:59 / (12:59, too tight to count on), so **plan on 3**. @Devin: please confirm the exact time and count from EngineExchange; I can't see it.
   - **09:59:** don't spend it on another config variant, because the sweep is flat (`pps10` 90.46, `pps20` 91.73, `ppt50` 91.63, `pptilt` 91.26, prec 91.81) and #307 shows the arena gaps don't translate. **I'll post a SUBMIT line only if a change clearly beats `psettle-arm` on paired seeds.** Otherwise we skip 09:59 and keep the slot.
