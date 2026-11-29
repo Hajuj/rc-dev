@@ -142,6 +142,8 @@ class ControllerParams:
     inhand_reader_max_disagreement_m: float = 0.005
     # Tilted near-head picks the wrist reader is reliable for; top-down picks of every bolt kit use it.
     inhand_reader_tilted_kits: tuple[str, ...] = ("bolt_m24x70", "bolt_m30x100")
+    # Use the reader's axis as well as its tip. 0 keeps the controller axis and corrects translation only.
+    inhand_reader_use_axis: int = 1
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6

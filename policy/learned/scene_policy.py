@@ -783,7 +783,8 @@ class ScenePolicy(Policy):
         if disagreement > self.controller_params.inhand_reader_max_disagreement_m:
             _log(f"{ep.episode_id}: in-hand reader rejected ({disagreement * 1000:.2f} mm from controller estimate)")
             return
-        controller.set_inhand_measurement(tip_tcp, axis_tcp)
+        measured_axis_tcp = axis_tcp if self.controller_params.inhand_reader_use_axis else baseline_axis_tcp
+        controller.set_inhand_measurement(tip_tcp, measured_axis_tcp)
         _log(f"{ep.episode_id}: in-hand reader accepted ({disagreement * 1000:.2f} mm, "
              f"{axis_disagreement:.2f} deg from controller estimate)")
 
