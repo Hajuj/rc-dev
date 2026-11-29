@@ -233,3 +233,19 @@ Exact `abf4c2331f0a9683d2fbe60523b8ba16c800df9d` + `JobSeekers/rc-policy-weights
 | Arena eval | `ap-Y50zD6VskpumMpjvlS4TP8` | 91/93 | 90.39 → 90.42 | .848 → .847 | 290 → 293 | 163.5 ms | M30 bolt ×11, M16 bolt ×8 position |
 
 Ranked shape-balanced **93.890 → 93.942**, **178/180 each**, paired shape-stratified task-bootstrap **+0.052 [−0.122,+0.226]** (rounded control log points). No completion switches over 226 pairs; no candidate infra errors, protective stops, or clamped reps. Look-ab/psettle matched public 39/40, 90.37 vs 40/40, 92.09; the sole fixture s1 gain is already in #383. The available look-ab Arena controls enforce stops and were not used for a matched comparison. Candidate artifacts: `rc-m16-eval/runs/1224-abf4c23-exact-public`, `1229-abf4c23-exact-arena-public`, `1224-abf4c23-exact-arena-eval`. **HOLD** unchanged: the independently reproduced PR #87 guarded-pickup bypass is not cleared by these diagnostic results.
+
+### Explicitly sized plural parser on staged release (`9087eae`)
+
+Exact `9087eae8b6722cd0e085abea11a5fef8ff35a7dc` + `JobSeekers/rc-policy-weights-pptilt@c07f49fbe007e46d8e5d32b01c8e8a08c124b81e`. Controls: #383 (`6fd3219+pptilt@22766a7`) and #396 (`dd2f3b7`, same HF pin as candidate). L40S/EGL, learned v13, pack `a4979fcf`, default room, one policy/engine pair per shard. Candidate shards held one episode for width. Public s0–19 uses enforce; Arena 31 tasks × s0–2 per profile uses measure. Q and median steps are for completions; /act p95 pools candidate calls. Peak memory unmeasured.
+
+| Gate | Completed (all three) | Mean points #383 / #396 / candidate | Mean Q #383 / #396 / candidate | Median steps #383 / #396 / candidate | Candidate /act p95 | Candidate top limits |
+|---|---:|---:|---:|---:|---:|---|
+| Public fixture | 20/20 | 80.32 / 79.93 / 79.98 | .789 / .762 / .765 | 665.5 / 666.5 / 666.5 | 176.0 ms | M16 bolt ×11, M30 nut ×7 position |
+| Public tray | 20/20 | 103.83 / 103.83 / 103.83 | 1.000 / 1.000 / 1.000 | 168 / 168 / 168 | 168.0 ms | — |
+| Public composite | 40/40 | 92.08 / 91.88 / 91.91 | .895 / .881 / .883 | 307.5 / 308 / 308 | 171.7 ms | M16 bolt ×11, M30 nut ×7 position |
+| Arena public | 93/93 | 92.67 / 92.46 / 92.56 | .875 / .867 / .874 | 286 / 286 / 286 | 171.7 ms | M24 bolt ×9, M30 bolt ×7 position |
+| Arena eval | 91/93 | 90.39 / 90.34 / 90.33 | .848 / .847 / .846 | 290 / 290 / 290 | 159.6 ms | M30 bolt ×9, M24 bolt ×7 position |
+
+Shape-balanced ranked: **93.890 / 93.864 / 93.877** at **178/180 each**. Paired shape-stratified task-bootstrap (95% CI): **−0.011 [−0.204,+0.200]** vs #383 (rounded control log points), **+0.012 [−0.045,+0.074]** vs #396. No completion switches in either set of 226 pairs; no candidate protective stops, clamps, or infra errors. Ranked median is 287 steps on all three. Exact pack-backed pytest: 1100 passed, 8 skipped, 2 xfailed. Exact judged v13 prepare selftest: 18 passed, ALL PASS; wrapper exit 1 only for HEAD not on main.
+
+Candidate artifacts: `rc-m16-eval/runs/1238-plural-9087eae-public` (Matteo `ap-toPVkohhJIkINhyrexavjI`), `1239-plural-9087eae-arena-public` (hajuj `ap-ra6pdmMCh79QcwuF9t5aTm`), `1237-plural-9087eae-arena-eval` (Matteo `ap-8iSS9oairekEj6EA5fypuD`).
