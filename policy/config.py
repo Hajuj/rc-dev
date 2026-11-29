@@ -133,7 +133,7 @@ class ControllerParams:
     bolt_held_offset_y_m: float = 0.0
     bolt_held_offset_z_m: float = 0.0
     # Tilted near-head picks rotate the shank in the closing pads; measured consistently at y -8.3 / z +1.6 mm.
-    bolt_held_tilted_offset_y_m: float = -0.0083
+    bolt_held_tilted_offset_y_m: float = -0.0060
     bolt_held_tilted_offset_z_m: float = 0.0016
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
