@@ -103,6 +103,8 @@ class ControllerParams:
     bolt_lay_spot_turns: int = 3
     bolt_lay_part_gap_m: float = 0.10         # such a spot keeps this far from every other part
     bolt_settle_laid_steps: int = 20
+    bolt_fast_lay_retreat: int = 0
+    bolt_overlap_lay_relook_settle: int = 0
     bolt_heading_samples: int = 16
     bolt_insert_min_depth_m: float = 0.006
     bolt_insert_depth_step_m: float = 0.005

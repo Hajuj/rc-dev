@@ -136,6 +136,20 @@ class Controller:
     def confirm_bolt_regrasp(self) -> None:
         self.state.bolt_laid_xy = None
 
+    @property
+    def pending_lay_settle_steps(self) -> int:
+        st = self.state
+        if (not self.params.bolt_overlap_lay_relook_settle or not self.visual_recovery
+                or st.phase != Phase.PREGRASP or st.bolt_laid_xy is None or not st.lay_exit
+                or not 0 < len(self._queue) <= self.params.bolt_settle_laid_steps):
+            return 0
+        return len(self._queue) if all(grip == OPEN and np.array_equal(q, st.lay_exit[-1])
+                                       for q, grip in self._queue) else 0
+
+    def skip_lay_settle(self) -> None:
+        if self.pending_lay_settle_steps:
+            self._queue.clear()
+
     def record_fixture_relook(self, spec: TaskSpec, part: PartEstimate, *, beside: bool) -> bool:
         """Accept an outside-footprint re-look only for a bolt using the guarded bore pick."""
         st = self.state
@@ -378,7 +392,7 @@ class Controller:
                     self._lay_bolt(scene, part, target)
             elif st.phase == Phase.LAY_RELEASE:
                 self._push(hold_for(target, p.release_wait_steps), OPEN)
-                self._push(list(st.lay_exit), OPEN)
+                self._push_lay_retreat(scene, part)
                 self._push(hold_for(st.lay_exit[-1], p.bolt_settle_laid_steps), OPEN)
                 st.retries += 1
                 st.phase = Phase.PREGRASP
@@ -953,6 +967,50 @@ class Controller:
             self._push(hold_for(target, 1), CLOSED)
             return
         raise PlanningError(f"no reachable lay-down pose for {part.track_id}")
+
+    def _push_lay_retreat(self, scene: SceneEstimate, part: PartEstimate) -> None:
+        retreat = self.state.lay_exit
+        p = self.params
+        if not p.bolt_fast_lay_retreat or not self.state.bolt_hole or self.state.slow_retry or part.kit is None:
+            self._push(list(retreat), OPEN)
+            return
+        kit = part.kit
+        bolt_top = max((kit.length + kit.height) * MM,
+                       p.bolt_lay_drop_m + max(kit.across_flats, kit.shank_diameter) * MM)
+        finger_floor = max(FIXTURE_TOP_Z * MM, bolt_top) + p.carry_clearance_m
+        split = len(retreat)
+        for i in range(len(retreat) - 1, 0, -1):
+            previous, end = retreat[i - 1], retreat[i]
+            path = [previous, (previous + end) / 2, end]
+            try:
+                self._check_bolt_path(scene, path, OPEN, finger_floor)
+            except PlanningError:
+                break
+            split = i
+        if split == len(retreat):
+            self._push(list(retreat), OPEN)
+            return
+        previous = retreat[split - 1]
+        try:
+            fast = cartesian_line(self.kin, previous, self.kin.tcp(retreat[-1]),
+                                  FLANGE_SPEED_PLAN_MPS, p.bolt_joint_step_rad)
+            fast.pop()
+            fast.extend(joint_move(fast[-1] if fast else previous, retreat[-1], p.bolt_joint_step_rad))
+            fast = limit_flange_speed(self.kin, previous, fast, FLANGE_SPEED_PLAN_MPS)
+            slow = limit_flange_speed(self.kin, previous, list(retreat[split:]),
+                                      min(p.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS))
+            if len(fast) >= len(slow):
+                self._push(list(retreat), OPEN)
+                return
+            samples = [previous]
+            for q in fast:
+                samples.extend(((samples[-1] + q) / 2, q))
+            self._check_bolt_path(scene, samples, OPEN, finger_floor)
+        except PlanningError:
+            self._push(list(retreat), OPEN)
+            return
+        self._push(list(retreat[:split]), OPEN)
+        self._queue.extend((q, OPEN) for q in fast)
 
     def _lay_spots(self, scene: SceneEstimate, part: PartEstimate) -> list[np.ndarray]:
         """Where a standing bolt may be laid down, first choice first: beside the fixture on the bolt's own side,

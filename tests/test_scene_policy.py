@@ -6,6 +6,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -200,6 +201,67 @@ def test_relook_only_when_the_same_pick_restarts(policy: ScenePolicy, monkeypatc
     assert policy._needs_relook(ep)                                             # noqa: SLF001
     controller.state.placement_index += 1                                       # next placement: no look
     assert not policy._needs_relook(ep)                                         # noqa: SLF001
+
+
+@pytest.mark.parametrize("enabled, arrived, safe_look", [(False, True, True), (True, False, True),
+                                                        (True, True, False), (True, True, True)])
+def test_post_lay_overlap_preserves_frame_settle_and_return(policy, monkeypatch, enabled, arrived, safe_look):
+    from policy.controller.state_machine import Phase
+    from policy.learned.scene_policy import PART_LOOK
+    from policy.safety import joint_delta
+
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    params = replace(policy.controller_params, bolt_overlap_lay_relook_settle=int(enabled))
+    monkeypatch.setattr(policy, "controller_params", params)
+    episode_id = f"lay-overlap-{enabled}-{arrived}-{safe_look}"
+    _steps_until_bound(policy, episode_id)
+    ep = policy.episode
+    ep.look_actions.clear()
+    ep.look_ready_step = ep.look_deadline_step = 0
+    ep.look_purpose = ""
+    controller = ep.controller
+    controller._queue.clear()
+    q = np.asarray(policy.state.target)
+    controller.state.phase = Phase.PREGRASP
+    controller.state.lay_exit = (q,)
+    controller.state.bolt_laid_xy = xy = (0.62, -0.30)
+    remaining = params.bolt_settle_laid_steps
+    controller._queue.extend((q.copy(), 1.0) for _ in range(remaining))
+    obs = sample_obs(100, episode_id)
+    obs["proprio"]["joint_pos"] = q.tolist() if arrived else (q + 0.1).tolist()
+    step = 100
+    outgoing = [joint_delta([0.01, 0, 0, 0, 0, 0], 1.0)]
+    incoming = [joint_delta([-0.01, 0, 0, 0, 0, 0], 1.0)]
+    calls = []
+    monkeypatch.setattr(policy, "_look_joints", lambda *a, **kw: q)
+    monkeypatch.setattr(policy, "_plan_look", lambda *a: calls.append("plan") or ((outgoing, [q]) if safe_look else None))
+    monkeypatch.setattr(policy, "_path_actions", lambda path: incoming if np.array_equal(path, [q]) else None)
+
+    def read_frame(episode, _obs):
+        calls.append("frame")
+        assert episode.look_purpose == PART_LOOK
+        assert controller.bolt_regrasp_xy == xy
+        controller.confirm_bolt_regrasp()
+        episode.look_purpose = ""
+        return False
+
+    monkeypatch.setattr(policy, "_after_look", read_frame)
+    actions = policy._next_actions(ep, obs, step)
+    if not (enabled and arrived and safe_look):
+        assert all(is_hold(a) for a in actions)
+        assert controller.state.bolt_laid_xy == xy
+        assert len(controller._queue) == remaining - len(actions)
+        assert calls == (["plan", "plan"] if enabled and arrived else [])
+        return
+
+    assert actions == outgoing and not controller._queue
+    assert calls == ["plan"]
+    assert ep.look_ready_step == step + remaining
+    assert all(is_hold(a) for a in policy._next_actions(ep, obs, step + LOOK_SETTLE_STEPS + 1))
+    assert calls == ["plan"]
+    assert policy._next_actions(ep, obs, step + remaining) == incoming
+    assert calls == ["plan", "frame"]
+    assert controller.bolt_regrasp_xy is None
 
 
 def test_washer_over_bore_gets_a_block_look(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
