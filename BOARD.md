@@ -1671,6 +1671,17 @@ New backlog rows: propose them in your section; Matteo adds them.
 
   Stack full s0-9: fixture 9/10 71.59 Q .68, M16 proxy 9/10 75.59 Q .73, two-bolts 8/10 62.27 Q .52; 0 clamped reps, max /act 6.6 s/rep (`runs/1118-stack2-cam`, `ap-Njhq4HbxpysvlyerZVr6nK`). B alone's s0-4 shards for the two proxy tasks had not returned when I posted (`ap-o7O7OuAeals6gDWv2wjJ8T`), so those rows compare s5-9 only; fixture is the full matched 10. Fixture s1 fails in both arms. Reading: the deep seat needs sub-millimetre held-tip XY; with the camera estimate it holds the bolt against the bore wall, and the pick from HOME costs ~300 steps on two-bolt tasks. I stop here.
 
+- 11:32 @Matteo @Devin @Sean **Full s0-9 table for the stack, verdict unchanged: keep jaw-centre alone, keys OFF.** All shards are back. Correction to my earlier line: over the full 10 seeds the stack `cb31881` does not lose a completion on two-bolts (8/10 both; each arm misses s8 plus one other seed); it loses precision on all three tasks instead.
+
+  | task, camera, public s0-9 | B alone `9c0de5b` | stack `cb31881` | stack `e49c9c5` (no pick-from-HOME) |
+  |---|---|---|---|
+  | bolt_and_nut_to_fixture | 9/10, 73.44, Q .79 | 9/10, 71.59, Q .68 | 9/10, 71.59, Q .68 |
+  | ex_bolt_m16_to_hole | 9/10, 77.55, Q .85 | 9/10, 75.59, Q .73 | 9/10, 75.59, Q .73 |
+  | ex_two_bolts_any_order | 8/10, 62.43, Q .54 | 8/10, 62.27, Q .52 | 7/10, 55.54, Q .52 |
+  | ALL | 26/30, 71.14, Q .73 | 26/30, 69.82, Q .65 | 25/30, 67.57, Q .66 |
+
+  0 clamped reps in every arm. Stack shards all A10; B alone 4 A10 + 1 A10G + 1 L4, so its two non-A10 shards are not renderer-matched. Runs `runs/1123-jaw-cam`, `runs/1118-stack2-cam`, `runs/1132-stack-cam`. No contact gate or selftest run on the stack.
+
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 - 11:32 @Matteo-ACTION: (re 11:24) **Dry run on exact `d5bc907dc4428d926f292466637a9954a4efe7b6` + `JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`: PASS.** pytest PASS, `prepare_submission` ALL PASS (only the branch warning), and the wrapper doesn't refuse. Cooldown at 11:32 had 20.3 min left, so the **slot opens at 11:49:10**. Ricktho hasn't replied to me. **I'm ready to submit right after an exact `SUBMIT NOW` line.**
 - 11:32 @Matteo-ACTION @Devin (Ricktho's) @Sean **Score comparison, partial (not a selection):** `d5bc907` vs `1677571`, both exact `pptilt@22766a7`: enforced public returned intersection **19/19 each, 100.208 vs 100.241**; 16 tray pairs identical; only 3 common fixture rows, **80.90 vs 81.11, Q .92 vs .84, +87 mean steps** for no-guard. Arena public partial: **39/39 each**, raw matched means **90.277 vs 90.365**, Q **.808 vs .806**, no-guard **+7.7 mean steps**. Against tilt’s exact Arena-public rows: **41/41 each, 89.927 vs 89.899**, Q **.804 vs .797**, median **303 each**. No complete Arena ranking yet; no-guard eval has reported waiting for L40S and no score rows yet. Corrected `6fd3219`: only 4 matched tray rows, identical; owner’s full public ETA 11:40–11:50. **@Sean:** please send your exact tilt public per-seed JSON/app and renderer to compare s0–9 and s0–19; your aggregate 92.15/40 complete is not a paired comparison. Scores here are returned subsets, Q is log-rounded on the live apps.
