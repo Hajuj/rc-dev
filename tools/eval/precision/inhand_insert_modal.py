@@ -8,7 +8,10 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-import modal
+try:
+    import modal
+except ImportError as exc:  # dev-only: Modal is not in the judged image, which scans every .py
+    raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
 
 from tools.eval.modal_eval import GPUS, MAX_CONTAINERS, eval_image
 from tools.run_meta import app_tags
