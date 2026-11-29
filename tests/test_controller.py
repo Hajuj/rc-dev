@@ -669,6 +669,7 @@ def test_nut_topple_returns_to_home_wrist_branch(kin: Kinematics, monkeypatch, h
     controller._topple(scene, nut, placement, target)
     assert controller.state.phase == Phase.PREGRASP
     assert any(np.allclose(q, HOME_Q) for q, _grip in controller._queue)
+    assert controller.state.crossed_to_home_branch
 
 
 @pytest.mark.parametrize("skill", ["grasp", "topple"])
@@ -731,3 +732,13 @@ def test_home_wrist_branch_grasp_skips_a_yaw_whose_descent_hits_the_fixture(kin:
     assert unchecked is not None and not descent_clear(unchecked[1])
     checked = controller._reach_grasp(scene, nut, placement, home, grasp, grasp.yaws, above, check_descent=True)
     assert checked is None or descent_clear(checked[1])
+
+    # A replan after the fallback (pre-grasp relook) starts on HOME's branch and keeps the check.
+    controller.state.crossed_to_home_branch = True
+    try:
+        controller._pregrasp(scene, nut, placement, home)
+    except PlanningError:
+        return
+    above = controller.state.grasp.position + np.array([0.0, 0.0, p.approach_height_m])
+    grasp = controller.state.grasp
+    assert descent_clear(controller.state.grasp_yaw)
