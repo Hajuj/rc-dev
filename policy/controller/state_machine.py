@@ -1189,6 +1189,7 @@ class Controller:
                 # The policy reads the wrist frame before the next /act; without this barrier plan() would
                 # advance through insertion in the same call, before the measurement can run.
                 self._push(hold_for(target, 1), CLOSED)
+            st.release_rot = self._bolt_upright(tcp.rotation.T @ axis, st.release_yaw)
             st.phase = Phase.INSERT
             return
         if st.align_repeats >= p.bolt_align_repeats:
