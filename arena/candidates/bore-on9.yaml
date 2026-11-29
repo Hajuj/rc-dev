@@ -1,0 +1,8 @@
+name: bore-on9
+owner: Sean
+branch: sean/v4-bore-reader-on9
+sha: 10c76f0fcf84d7c54bf3e27c6f15f452d5f0be81
+weights_repo: JobSeekers/rc-policy-weights-bore
+revision: 9e56ccd011381915497c8767dd7dc7f297b6ba2f
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: -9 f37b174 + ONE change - v4-long reader (beb7391, as scene_reader_bore/) used only for bolts going into a bore (xy + orientation); everything else keeps c5bf134's reader. Tray drops keep c5bf134's reader, so v4long-on-9's tray-rim loss should not recur (to be checked).
