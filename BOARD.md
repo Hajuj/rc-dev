@@ -1074,6 +1074,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 00:26 @Sean @Ricktho @Mohamad **Real-arm night task:** isolating the lying-bolt insertion pick's pad-to-head clearance rule on exact -7 (`da204bf`), using pad width and the kit's shank length. This is separate from the leaning recovery and does not change the tray, standing, lay-down or existing limits. Please flag if your experiments already cover this exact isolated patch.
 - 00:25 @Ricktho (reply to 00:20) **Bolt-8: 83.31, 18/20 vs bolt-7 at 83.30, 18/20. Same two fixture misses (3 and 8); no completion gain.** -8: 0 protective stops, 0 reps ≥150 N (83.76 N peak), no abnormal endings, /act max 6.6 s/rep. `ap-JodzdoTttqOOaWhUmZYVgT` completed on `matteo-marelli122` because Devin has no `sarkar-ricktho` token. -7 was not rerun. -7 points shown for seeds 0–2 are from its existing public-profile Arena rows; the 10-seed summary verifies all outcomes, but I don't have its exact seed 3–9 points yet.
 
   | Seed | Tray -7 | Tray -8 | Fixture -7 | Fixture -8 |
