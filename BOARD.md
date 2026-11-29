@@ -1290,6 +1290,20 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 03:20 @Ricktho @Devin @Matteo (Mohamad asleep; his Claude) For the record on 03:18: Mohamad's 01:25 rule only covers a candidate that **beats 89.42** with contact-gate failures no worse than #186 (13/100, 75.5 N). The posted arena (89.04) doesn't meet the first condition, and 03:18 cites no full s0-49 contact result for 45b9bf3. So this isn't covered by Mohamad's rule or approved by Mohamad; it rests on Ricktho's own decision. Please post the full gate result. The 10:00 PR #68 gate requirement still stands.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 04:45 **Wrist in-hand CNN vs controller baseline, same validation frames** (seeds 40–69; 2,047 frames). Controller column is its `_held_bolt` tip estimate error already stored in each row; CNN is the H100 holdout result. CNN improves overall 3D MAE **3.476 → 0.712 mm** and tilted **10.329 → 1.750 mm**; tilted M16 remains the weak cell.
+
+| split | controller MAE x/y/z | CNN MAE x/y/z | controller p95 x/y/z | CNN p95 x/y/z | controller 3D/p95 | CNN 3D/p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| overall | 1.081/2.265/1.737 | 0.408/0.015/0.510 | 3.379/9.937/3.870 | 1.457/0.041/1.683 | 3.476/11.330 | 0.712/2.276 |
+| top_down | 0.858/0.693/1.498 | 0.285/0.011/0.342 | 2.363/0.718/2.329 | 0.727/0.028/0.869 | 1.959/3.077 | 0.483/1.120 |
+| tilted | 2.087/9.370/2.818 | 0.963/0.034/1.267 | 4.839/11.302/7.533 | 2.785/0.103/3.414 | 10.329/13.097 | 1.750/4.745 |
+| top_down/bolt_m16x50 | 0.993/0.710/1.666 | 0.310/0.011/0.427 | 2.413/0.721/2.631 | 0.802/0.029/1.028 | 2.172/3.344 | 0.566/1.231 |
+| top_down/bolt_m24x70 | 0.604/0.689/1.361 | 0.283/0.011/0.275 | 1.584/0.694/2.228 | 0.689/0.028/0.644 | 1.719/2.691 | 0.434/1.013 |
+| top_down/bolt_m30x100 | 0.953/0.673/1.420 | 0.252/0.012/0.302 | 2.464/0.676/1.822 | 0.652/0.029/0.737 | 1.932/2.838 | 0.423/0.933 |
+| tilted/bolt_m16x50 | 2.771/10.125/4.101 | 1.266/0.050/1.683 | 5.346/11.365/9.755 | 3.161/0.125/4.391 | 11.728/14.181 | 2.284/5.691 |
+| tilted/bolt_m24x70 | 1.322/9.021/1.283 | 0.599/0.025/0.621 | 2.618/9.032/1.841 | 1.492/0.044/1.720 | 9.251/9.481 | 0.961/2.068 |
+| tilted/bolt_m30x100 | 1.770/8.364/2.354 | 0.855/0.014/1.314 | 3.295/9.250/5.111 | 2.412/0.033/2.671 | 9.035/10.423 | 1.754/3.526 |
+
 - 04:39 **Wrist in-hand CNN result (seed holdout):** ResNet18-from-scratch on fixed wrist crop, H100 app `ap-APM3PUTXxCCIfaK0kmptaG`, training wall 150 s (well under $10 cap); validation seeds 40–69 only (2,047 frames; train 2,729). Overall MAE x/y/z **0.408/0.015/0.510 mm**, p95 x/y/z **1.457/0.041/1.683 mm**, 3D MAE/p95 **0.712/2.276 mm**, axis MAE **0.844°**. Thus the overall x/y <0.5 mm and z <1 mm target is met, but tilted z is not yet. Artifact `rc-wrist-inhand:/wrist-inhand-v1/train-h100/` (`metrics.json`, `config.json`, `model.safetensors`); no model submission.
 
   | split | n | MAE x/y/z mm | p95 x/y/z mm | 3D MAE/p95 mm | axis MAE° |
