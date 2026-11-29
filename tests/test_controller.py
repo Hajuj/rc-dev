@@ -657,6 +657,14 @@ def test_tilted_near_head_held_bolt_offset_is_gated(kin: Kinematics) -> None:
         [0.0, DEFAULT_PARAMS.bolt_held_tilted_offset_y_m, DEFAULT_PARAMS.bolt_held_tilted_offset_z_m])
     np.testing.assert_allclose(held, expected, atol=1e-9)
 
+    mirrored_rotation = down_rotation(0.3) @ np.array(
+        [[1.0, 0.0, 0.0], [0.0, np.cos(-a), -np.sin(-a)], [0.0, np.sin(-a), np.cos(-a)]])
+    controller.state.bolt_grasp_tcp = Pose(tcp.position, mirrored_rotation)
+    mirrored, _ = controller._held_bolt(scene, bolt, controller.state.bolt_grasp_tcp)  # noqa: SLF001
+    mirrored_expected = np.asarray(bolt.position) + mirrored_rotation @ np.array(
+        [0.0, -DEFAULT_PARAMS.bolt_held_tilted_offset_y_m, -DEFAULT_PARAMS.bolt_held_tilted_offset_z_m])
+    np.testing.assert_allclose(mirrored, mirrored_expected, atol=1e-9)
+
     controller.state.bolt_grasp_tcp = tcp
     controller.state.near_head_pick = False
     plain, _ = controller._held_bolt(scene, bolt, tcp)  # noqa: SLF001
