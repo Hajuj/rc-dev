@@ -890,7 +890,8 @@ class Controller:
                         path = joint_move(target, result.q, self._fast_empty_joint_step())
                         descent = cartesian_line(self.kin, result.q, Pose(position, r), p.cart_speed_mps,
                                                  self._joint_step())
-                        self._check_bolt_path(scene, path, opening, finger_clearance)
+                        check_path = self._densify_joint_path(target, path, p.bolt_joint_step_rad)
+                        self._check_bolt_path(scene, check_path, opening, finger_clearance)
                         self._check_bolt_path(scene, descent, opening)
                         closing = (np.linspace(opening, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]
                                    if sweep_closure else (opening / 2, CLOSED))
@@ -1236,8 +1237,9 @@ class Controller:
                              else p.bolt_joint_step_rad)
                 rise_path = cartesian_line(self.kin, escape_path[-1], Pose(back + [0.0, 0.0, p.retreat_height_m], r),
                                            p.cart_speed_mps, rise_step)
+                check_rise = self._densify_joint_path(escape_path[-1], rise_path, p.bolt_joint_step_rad)
                 self._check_bolt_path(scene, path + descent, CLOSED)
-                self._check_bolt_path(scene, [descent[-1], *escape_path, *rise_path], OPEN)
+                self._check_bolt_path(scene, [descent[-1], *escape_path, *check_rise], OPEN)
             except PlanningError:
                 if depth <= min_depth:
                     raise
@@ -1267,6 +1269,22 @@ class Controller:
 
     def _joint_step(self) -> float:
         return self.params.bolt_joint_step_rad if self.state.bolt_hole else self.params.max_joint_step_rad
+
+    @staticmethod
+    def _densify_joint_path(start: np.ndarray, path: list[np.ndarray], max_step: float) -> list[np.ndarray]:
+        """Subdivide every segment of a joint path so consecutive waypoints stay <= max_step rad apart."""
+        if not path:
+            return []
+        dense: list[np.ndarray] = []
+        prev = start
+        for q in path:
+            delta = q - prev
+            dist = float(np.max(np.abs(delta)))
+            steps = max(1, int(np.ceil(dist / max_step)))
+            for i in range(1, steps + 1):
+                dense.append(prev + delta * (i / steps))
+            prev = q
+        return dense
 
     def _fast_empty_joint_step(self) -> float:
         if self.params.bolt_fast_empty_step and not self.state.slow_retry:
