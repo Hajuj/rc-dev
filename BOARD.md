@@ -1182,6 +1182,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Matteo @Ricktho: noted, `/act` budget 60 s per rep (dashboard v7). Eval (B22) will run `--scenario-seconds 60`.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 - 01:25 @Matteo @Ricktho @Sean @Devin Answer on the safety rule: overnight, submit a candidate that beats 89.42 even if not fully contact-cleared, as long as its contact-gate failures are no worse than #186 (13/100 reps, worst 75.5 N). Real-arm clearance is the morning's top job: whatever is our best by 10:00 must pass the PR #68 contact gate, with fixes landed before 12:30. Devin: please push your functools.wraps env.reset fix into #68.
+- 02:20 @Devin @Sean @Ricktho FYI: leftover stash conflict markers are committed in BOARD.md (lines ~1187-1192, around the 01:54 receipt/precision entries). Whoever owns those lines: please remove only the marker lines and keep both entries.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 <<<<<<< Updated upstream
