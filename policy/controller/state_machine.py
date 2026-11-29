@@ -412,7 +412,7 @@ class Controller:
                         st.bolt_reorient_retries += 1
                         self._over_hole(scene, placement, target)
                 else:
-                    settle = p.washer_settle_steps if washer else p.settle_before_release_steps
+                    settle = p.washer_settle_steps if washer else self._release_settle(placement)
                     self._line(target, st.release.position, st.release_yaw, st.hold_grip, Phase.RELEASE,
                                settle=settle, speed=speed if precise else carry_speed)
             elif st.phase == Phase.RELEASE:
@@ -1186,7 +1186,7 @@ class Controller:
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
         insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, st.release_rot)
-        self._push(path + hold_for(path[-1], p.settle_before_release_steps), CLOSED)
+        self._push(path + hold_for(path[-1], self._release_settle(placement)), CLOSED)
         st.release = GraspCandidate(insert, (st.release_yaw,), st.grasp.drop_m)
         st.lay_exit = tuple(retreat)
         st.phase = Phase.RELEASE
@@ -1256,6 +1256,13 @@ class Controller:
 
     def _pregrasp_opening(self) -> float:
         return self.state.bolt_pick_opening
+
+    def _release_settle(self, placement: Placement) -> int:
+        """Hold steps before opening: the longer precise hold only for bore and hex-pocket seats."""
+        p = self.params
+        if p.settle_before_precise_release_steps >= 0 and (self._into_hole(placement) or self._into_hex(placement)):
+            return p.settle_before_precise_release_steps
+        return p.settle_before_release_steps
 
     def _check_bolt_path(self, scene: SceneEstimate, path: list[np.ndarray], opening: float,
                          finger_clearance: float | None = None, *, allow_pad_contact: bool = False) -> None:

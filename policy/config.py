@@ -133,6 +133,9 @@ class ControllerParams:
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
     settle_before_release_steps: int = 4
+    # Bore and hex-pocket releases only (-1: same as above). A longer hold there lets the arm stop before the
+    # fingers open, so the part does not drop off-centre; tray releases keep the short hold (no precision to gain).
+    settle_before_precise_release_steps: int = -1
     # Finger pads against the opening (policy/controller/pads.py): the fingertips move on an arc of this radius
     # about a point this far below the TCP and this far off the centre line; the command for a pad gap is a
     # quadratic in the gap (m).
