@@ -776,11 +776,16 @@ class ScenePolicy(Policy):
         baseline_tip = position + axis * bolt_axis_points(part.kit)["tip"]
         baseline_tip_tcp = tcp.rotation.T @ (baseline_tip - tcp.position)
         disagreement = float(np.linalg.norm(tip_tcp - baseline_tip_tcp))
+        baseline_axis_tcp = tcp.rotation.T @ axis
+        axis_disagreement = float(np.degrees(np.arccos(np.clip(
+            np.dot(axis_tcp, baseline_axis_tcp) /
+            max(1e-12, float(np.linalg.norm(axis_tcp) * np.linalg.norm(baseline_axis_tcp))), -1.0, 1.0))))
         if disagreement > self.controller_params.inhand_reader_max_disagreement_m:
             _log(f"{ep.episode_id}: in-hand reader rejected ({disagreement * 1000:.2f} mm from controller estimate)")
             return
         controller.set_inhand_measurement(tip_tcp, axis_tcp)
-        _log(f"{ep.episode_id}: in-hand reader accepted ({disagreement * 1000:.2f} mm from controller estimate)")
+        _log(f"{ep.episode_id}: in-hand reader accepted ({disagreement * 1000:.2f} mm, "
+             f"{axis_disagreement:.2f} deg from controller estimate)")
 
     def _plan(self, ep: Episode, observed_gripper: float | None) -> list[Action]:
         if ep.controller is None or ep.scene is None or ep.spec is None or not ep.spec.placements:
