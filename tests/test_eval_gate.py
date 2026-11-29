@@ -51,6 +51,8 @@ def test_reuse_runs_that_cover_the_request() -> None:
     assert not matches(payload, arm, ["t"], [0, 1], "eval", "f864e36a")
     assert not matches(payload, arm, ["t"], [0, 1], "public", "a4979fcf")
     assert not matches(payload, Arm("baseline", head, "b00000000"), ["t"], [0, 1], "public", "f864e36a")
+    enforced = {**payload, "config": {**payload["config"], "safety_stop": "enforce"}}
+    assert not matches(enforced, arm, ["t"], [0, 1], "public", "f864e36a")
     dirty = {**payload, "meta": {**payload["meta"], "commit": head[:7] + "+dirty"}}
     assert not matches(dirty, arm, ["t"], [0, 1], "public", "f864e36a")
     lost_two = {**payload, "errors": ["shard failed"], "episodes": episodes[2:]}  # 8 of 10: too many missing
