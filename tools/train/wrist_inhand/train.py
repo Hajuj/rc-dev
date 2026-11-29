@@ -155,6 +155,13 @@ def train(parquet_dir: str | Path, out_dir: str | Path, *, epochs: int = 30, bat
     train_rows, val_rows = split_rows(rows, val_seed_start)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = make_model().to(device)
+    # Adam's nearly constant step size would need hundreds of epochs to grow the final bias from zero to the
+    # bolt tip's ~130 mm TCP z offset. Start at the training target mean and learn the residual instead.
+    mean_target = np.mean([np.concatenate([np.array(row["gt_tip_tcp"], dtype=np.float32) * 1000.0,
+                                           np.array(row["gt_axis_tcp"], dtype=np.float32)])
+                           for row in train_rows], axis=0)
+    with torch.no_grad():
+        model.fc.bias.copy_(torch.tensor(mean_target, dtype=torch.float32, device=device))
     train_loader = DataLoader(WristDataset(train_rows, crop, train=True), batch_size=batch_size, shuffle=True,
                               num_workers=6, pin_memory=True, collate_fn=collate, drop_last=len(train_rows) >= batch_size)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
