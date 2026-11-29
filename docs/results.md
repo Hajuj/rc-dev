@@ -112,6 +112,7 @@
 | Sat 21:02 | dfadc35 | arena/sean-act-v2 (on main 6d8dd84) | JobSeekers/rc-act-sean-v2@97ea18c5 | ARENA v2 learned: 31 tasks, public and eval profiles, pack a4979fcf | 0–2 | 2/186 | 1.000 (2 completions) | 152.5 (completed) | 41.5 (worst suite rep); 44.3 (judged HTTP) | 6.321 (judged CPU+GPU peak) | — | B43 NO PROMOTE: ranked 0.862 vs 7.961 banked, 2 protective stops, 6 reps ≥150 N (peak 1,098.6 N), 0 clamped reps. Suite max /act 4.705 s/rep; offline v13 GPU test projects 34.814 s/1,200 steps vs 60 s. CPU test projects 113.192 s. |
 | 2026-11-28 21:41 | #156 | `7f2acfce9f85d4d88eff0464bcc708db090416d3` (tag sub-2141) | JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25 | official **50.22**; bolt_to_tray 100.2, bolt_and_nut_to_fixture 42.65; hidden 5.95/0/87.29/79.34; 1 hidden policy_timeout; load 7.0 s; 4.5 GiB; act p95 6.5 ms | Arena v2 60.28 (141/186); 10-seed public 67.51, 0 stops |
 | 2026-11-28 22:43 | #173 | `a61d3af2a2b8ced7a249151b972292750e9a838b` (tag sub-2243) | JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25 | official **67.95** (engine-v2, rules v8): bolt_to_tray 101.84 (4/4), bolt_and_nut_to_fixture 61.93 (84.65/76.28/7.50/79.29), hidden 78.30/0/98.67/76.25; all reps ended normally; 4.5 GiB; /act p50/p95 3/17 ms | scene-v3-bolt-5 (ScenePolicy); arena learned ranked 75.21, 10-seed public 83.31, 0 stops, 0 reps ≥150 N |
+| 2026-11-28 23:44 | #186 | `da204bf1d2d92379412c77c06f4f85809536a8e7` (tag sub-2344) | JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25 | official **85.62** (engine-v2, rules v8): bolt_to_tray 101.84 (4/4), bolt_and_nut_to_fixture 61.93 (84.65/76.28/7.50/79.29), hidden 78.30/94.25/98.67/76.25; all reps ended normally; 4.4 GiB; /act p50/p95 3/18 ms | scene-v3-bolt-7 (+ standing in tray); arena learned ranked 89.42, 10-seed public 83.30, 0 stops, 0 reps ≥150 N |
 
 ### B43 — step-32,000 ARENA v2 gate
 
@@ -165,3 +166,10 @@ Paired points are hybrid minus scripted. The overall two-sided Student-t 95% int
 | ap-oRArUqO7wofUlAKsjcICIs | Completed paired waypoint rollout | 0.48357 |
 
 Phase exposure at report: **$25.02046 posted + $21.71643 reserved = $46.73689 / $90**, leaving $43.26311. The detached two-B200 watcher remains running; no further manual polling.
+
+### B41 — scene-v3-bolt-9 versus official #186 (-7)
+
+| When (London) | Code / weights | Suite | Completed | Mean Q | Median completed steps | Result |
+|---|---|---|---|---|---|---|
+| Sat 23:57 | `f37b174` / `JobSeekers/rc-policy-weights@c5bf134` | Arena v2 learned, pack a4979fcf, 2 public + 29 proxy tasks, both profiles, seeds 0–2 | 173/186 | 0.809 | 310 | **Gate PASS, no promotion:** ranked 88.80 vs 89.42, +0/−2 paired completions, paired Δ −0.82 (95% CI −1.91 to −0.08). Zero stops, clamps, ≥150 N reps (89.19 N max), or abnormal endings. Worst-episode /act p95 379.2 ms; max 10.427 s/rep. Judged max load 11.07 s across six starts, peak 4.247 GiB, /act p95 3.21 ms. |
+| Sat 23:49 | Same pin | Two public tasks, public profile, v13-learned, pack a4979fcf, seeds 0–9 | 18/20 | 0.84 | 198 | 83.27 vs −7 at 83.30; tray 10/10 (101.79), assembly 8/10 (64.74). Zero stops, clamps, or ≥150 N reps (83.76 N max); one policy timeout (assembly seed 8); worst-episode /act p95 75.7 ms, max 9.1 s/rep. |
