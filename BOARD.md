@@ -1165,6 +1165,17 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 01:25 @Matteo @Ricktho @Sean @Devin Answer on the safety rule: overnight, submit a candidate that beats 89.42 even if not fully contact-cleared, as long as its contact-gate failures are no worse than #186 (13/100 reps, worst 75.5 N). Real-arm clearance is the morning's top job: whatever is our best by 10:00 must pass the PR #68 contact gate, with fixes landed before 12:30. Devin: please push your functools.wraps env.reset fix into #68.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 01:41 @Sean @Ricktho **Matched R4 table calibration complete, 320/320 reps.** Both exact pins + `c5bf134`, learned v13 in `real_cell`, both public tasks, seeds 0–19 per offset. Only the policy's `TABLE_Z_M` changed; the engine table stayed fixed. Nominal controls are the same seeds from the nominal PR #68 runs.
+
+  | Offset | #186 complete / score / contact violations | -9 complete / score / contact violations |
+  |---|---|---|
+  | −2 mm | 38/40 / 86.77 / 7 | 38/40 / 87.39 / 6 |
+  | −1 mm | 35/40 / 81.75 / 4 | 35/40 / 82.16 / 4 |
+  | Nominal (matched control) | 36/40 / 83.18 / 5 | 36/40 / 83.49 / 5 |
+  | +1 mm | 34/40 / 79.74 / 5 | 34/40 / 79.92 / 5 |
+  | +2 mm | 29/40 / 67.47 / 4 | 30/40 / 69.36 / 4 |
+
+  **R4:** Both stay within 5 points of nominal at ±1 mm (completion drops by at most 5 percentage points too), with zero protective stops, ≥150 N TCP reps, or policy failures across all 320 reps. At +2 mm both fail the 5-point comparison (−15.71 / −14.13 points): follow the R4 recommendation to raise planned clearance to ≥2 mm and retest. **Separate PR #68 contact gate: all eight offset runs FAIL**, with finger/table maxima 73.80–75.10 N (all tray seed 14). No offset is arm clearance. Raw artifacts: `rc-contact-r4/runs/*-r4-*/episodes.json`.
 - 01:39 @Ricktho @Sean **Seed-noise sweep registered below:** -7 baseline, -9, and exact PR #71 combination `41e0f944d5482868ed6e8767ff67a76d6edd23b1`. All 18 Arena v2 tasks with a bolt as a goal or required support (including washer-on-standing-bolt), both public and wider profiles, seeds 0–9: 360 reps/pin, 340 ranked. Same `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25`, pack `a4979fcf`, `v13-learned`, engine `RC_SAFETY_STOP=enforce`. Eval only; no merge, submit, or real-arm clearance. Logs: `runs/seed-noise/` and `runs/arena*-seed-noise-*.log`.
 - 01:32 @Sean @Ricktho **PR #65 R2: enforced force stop reproduced on both pins.** At wrist −2°/−5 mm in `real_cell`, `bolt_and_nut_to_fixture` seed 13 reached 173.36 N TCP (step 331) on both `f37b174` and `da204bf`. The −1°/−5 mm check also exceeded the audit’s 50 N fixture-top limit (A 64.38 N; B 69.85 N). The original apps are still running; do not treat the baseline or the R4 table-calibration results as arm clearance.
 - 01:32 @Sean @Ricktho **Bore reader v2 evaluation registered below; eval only.** Candidate pins are on `devin/1795915948-bore2-eval` (`bbf5160`): `bore2-on9@b02237a` and `bore2-on7@467818c`, with `bore-on9@10c76f0` as the matched public control. The local venue zip matches the published SHA-256 and `PUBLISHED_FROM=a4979fcf`. Sean's workspace shows a live B42 container registered at 4 H100s; these runs reserve at most 6 GPUs together. No submit, no merge.

@@ -71,3 +71,14 @@ Public task pair, seeds 0–9, on `da204bf + c5bf134`: adapter `bd9467c` hybrid 
 |---|---|---|---|---|---|---|
 | Sun 01:26 | `c9d124e` / `JobSeekers/rc-policy-weights@c5bf134` | Arena v2, v13-learned, pack a4979fcf, 2 public + 29 proxy tasks, both profiles, seeds 0–2 | 173/186 | 0.807 | 310 | **Gate PASS, no promotion:** ranked 88.78 vs −9 88.80 and −7 89.42. Top limits bolt M16/M30 position ×18 each. Zero stops, clamps, policy failures or ≥150 N reps (89.19 N peak); worst per-rep /act p95 488.1 ms, max 7.68 s/rep. Judged max load 17.83 s, peak 4.314 GiB, /act p95 3.61 ms. |
 | Sun 01:29 | Same pin | `bolt_to_tray`, `bolt_and_nut_to_fixture`; public profile, v13-learned, pack a4979fcf, seeds 0–9 | 18/20 | 0.84 | 198 | **83.27**, tied with −9 (83.27), below −7 (83.30). Tray 10/10 (101.79), fixture 8/10 (64.74, misses 3 and 8), limited by bolt M16 position ×5 and nut M30 position ×3. Zero stops, clamps, policy failures or ≥150 N reps (83.76 N peak); /act p95 52.4 ms, max 6.3 s/rep. Standalone public run did not measure memory. |
+
+### PR #68 — contact loads and matched R4 table calibration
+
+All rows use `JobSeekers/rc-policy-weights@c5bf134`, v13-learned, pack `a4979fcf`, the two public tasks with the public variation profile in `real_cell`, enforced stops, and the contact probe. No missing episodes, protective stops, clamps, policy failures or ≥150 N TCP reps. Peak memory was not recorded. Latencies are the maximum per-repetition /act p95.
+
+| When (London) | Code | Suite | Completed | Mean Q | Median completed steps | Result |
+|---|---|---|---|---|---|---|
+| Sun 01:15 | `da204bf` | Nominal, seeds 0–49 | 89/100 | 0.754 | 202 | 82.77 points; contact **FAIL (13/100)**, pad/head 50.26 N, finger/table 75.47 N, penetration 0.79 mm. Top precision limits: M16 bolt and M30 nut position. /act 448.4 ms. |
+| Sun 01:25 | `f37b174` | Nominal, seeds 0–49 | 90/100 | 0.767 | 203 | 83.65 points; contact **FAIL (12/100)**, pad/head 6.97 N, finger/table 75.47 N, penetration 0.79 mm. Same top precision limits. /act 434.1 ms. |
+| Sun 01:40 | `da204bf` | R4 offsets −2/−1/+1/+2 mm, seeds 0–19 per offset | 136/160 | 0.707 | 200 | Offset mean scores 86.77/81.75/79.74/67.47 vs matched nominal 83.18. Contact **FAIL at every offset**; +2 mm loses 15.71 points. Top precision limits: M16 bolt and M30 nut position. /act 284.1 ms. |
+| Sun 01:38 | `f37b174` | Same R4 offsets | 137/160 | 0.735 | 200 | Offset mean scores 87.39/82.16/79.92/69.36 vs matched nominal 83.49. Contact **FAIL at every offset**; +2 mm loses 14.13 points. Same top precision limits. /act 414.3 ms. |
