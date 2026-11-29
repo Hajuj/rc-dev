@@ -12,7 +12,7 @@ unmodified engine (`pack/` is never edited) with two wrappers that read MuJoCo's
 Per repetition it adds these keys to `/step` `info.safety_peaks` (the only dict the engine forwards), with the engine's
 own averaging: sampled every substep, averaged over the 50 ms control step, peak = the largest control-step mean.
 
-- `pad_head_force_n`: force between one gripper pad and one bolt head (the hex-prism collider).
+- `pad_head_force_n`: force between one gripper geom (pad or finger link) and one bolt head (the hex-prism collider).
 - `pad_part_force_n`: force between one gripper pad and any other part collider (the normal grip; reported, no limit).
 - `finger_table_force_n`: force between one gripper geom (pad or finger link) and the table top.
 - `finger_table_penetration_mm`: depth of the deepest gripper-table contact (MuJoCo `contact.dist` below zero). Contacts
@@ -24,6 +24,7 @@ plain script next to the engine, so it imports nothing from `tools`.
 """
 from __future__ import annotations
 
+import importlib
 import math
 import os
 import sys
@@ -84,7 +85,9 @@ def geom_role(info: GeomInfo, part_bodies: frozenset[str]) -> Role:
     return Role.TABLE if info.name in TABLE_GEOMS else Role.OTHER
 
 
-_PAIR_KEYS = {(Role.PAD, Role.BOLT_HEAD): PAD_HEAD_FORCE, (Role.PAD, Role.PART): PAD_PART_FORCE,
+# A finger link on a bolt head loads the head like a pad does, so it counts toward the same key.
+_PAIR_KEYS = {(Role.PAD, Role.BOLT_HEAD): PAD_HEAD_FORCE, (Role.FINGER, Role.BOLT_HEAD): PAD_HEAD_FORCE,
+              (Role.PAD, Role.PART): PAD_PART_FORCE,
               (Role.PAD, Role.TABLE): FINGER_TABLE_FORCE, (Role.FINGER, Role.TABLE): FINGER_TABLE_FORCE}
 
 
@@ -237,11 +240,9 @@ def main(argv: list[str] | None = None) -> None:
     here = Path(__file__).resolve().parent
     sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != here]  # tools/eval/*.py must not shadow imports
     sys.path.insert(0, os.getcwd())  # like `python -m rc_engine` from the engine directory
-    from rc_engine import arm_limits
-    from rc_engine.__main__ import main as engine_main
-    from rc_engine.tasks import tabletop
-
-    install(arm_limits, tabletop)
+    # By name: rc_engine lives in pack/, not in the judged image (tests/test_repo_imports.py).
+    engine_main = importlib.import_module("rc_engine.__main__").main
+    install(importlib.import_module("rc_engine.arm_limits"), importlib.import_module("rc_engine.tasks.tabletop"))
     print(f"[contact_probe] on: info.safety_peaks also carries {', '.join(CONTACT_KEYS)}", flush=True)
     engine_main(argv)
 

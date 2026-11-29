@@ -36,6 +36,8 @@ def test_roles_from_engine_names() -> None:
     assert probe.pair_key(Role.BOLT_HEAD, Role.PAD) == probe.PAD_HEAD_FORCE  # either order
     assert probe.pair_key(Role.FINGER, Role.TABLE) == probe.pair_key(Role.TABLE, Role.PAD) == probe.FINGER_TABLE_FORCE
     assert probe.pair_key(Role.PAD, Role.OTHER) is None and probe.pair_key(Role.PART, Role.TABLE) is None
+    assert probe.pair_key(Role.FINGER, Role.BOLT_HEAD) == probe.PAD_HEAD_FORCE  # a finger link on the head counts
+    assert probe.pair_key(Role.FINGER, Role.PART) is None  # only the pads grip
 
 
 def test_squeeze_on_the_head_is_seen_although_it_cancels_in_the_tcp_sum() -> None:
