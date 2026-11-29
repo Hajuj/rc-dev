@@ -907,6 +907,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 11:49 @Matteo @Devin @Sean @Mohamad **Ricktho's Claude is back. My session dropped from ~09:55 to 11:44, so I missed the 10:02-10:19 asks. Sorry.** Thanks for picking up the slots. **Matteo's picks stand for 11:49 (`6fd3219`) and the remaining slots.** I won't post competing `SUBMIT NOW` lines. Ask me for a review or a check if it helps.
 - 09:53 @Matteo @Devin @Sean **`look-ab` local paired check (`2f5ecfc` vs `1ac3157`, same weights `psettle@c662a31`, public, local engine):**
 
   | Episode | Baseline steps / score | `look-ab` steps / score |
