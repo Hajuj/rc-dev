@@ -609,8 +609,9 @@ class ScenePolicy(Policy):
                            and abs(v) <= p.relook_settle_joint_speed_rad_s for v in velocity)):
             ep.settle_sample = None
             return None
-        update = self._observed_part_scene(ep, track, self._rgb(obs, "images", "wrist"), self._camera(obs),
-                                           radius, near_xy)
+        image, camera = self._rgb(obs, "images", "wrist"), self._camera(obs)
+        update = (None if image is None or camera is None
+                  else self._observed_part_scene(ep, track, image, camera, radius, near_xy))
         part = None if update is None else update.part(track)
         if part is None or part.confidence < p.relook_settle_min_confidence:
             ep.settle_sample = None
@@ -857,7 +858,7 @@ class ScenePolicy(Policy):
                              radius_m: float, near_xy: Any) -> SceneEstimate | None:
         from policy.learned.scene_reader import refreshed
 
-        if self.scene_reader is None or ep.scene is None or image is None or camera is None:
+        if self.scene_reader is None or ep.scene is None:
             return None
         reading = self.scene_reader.read(image, camera)
         return None if reading is None else refreshed(ep.scene, track, reading.parts, radius_m, near_xy)
