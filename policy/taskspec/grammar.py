@@ -229,9 +229,13 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
                 swaps.append(len(clauses) - 1)     # "A, after B" / "A, but only once B"
             elif tok in _TRAILING_CONDITION and current:
                 swaps.append(len(clauses))         # "A after B", "A once B": B runs first
-            if tok == "first" and after_comma() and _has_until_placement(tokens, i + 1):
-                current = []
-                swaps.append(len(clauses) - 1)     # "A, but first B": B runs first
+            if tok == "first" and after_comma():
+                start = i + (2 if nxt == "," else 1)
+                boundary = _CLAUSE_SPLIT | _ORDER_SPLIT | C.ORDER_WORDS | _CONNECTIVES
+                if (_has_until_placement(tokens, i + 1)
+                        or ("but" in current and start < len(tokens) and tokens[start] not in boundary)):
+                    current = []
+                    swaps.append(len(clauses) - 1)  # "A, but first B": B runs first
             if tok == "until" and current:
                 start = i + (2 if nxt == "after" else 1)
                 if _has_until_placement(tokens, start):
