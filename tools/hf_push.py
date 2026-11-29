@@ -354,7 +354,7 @@ def record_on_board(result: PushResult, what: str, person: str | None = None, pu
 
 def push(kind: str, local_dir: str | Path, repo_name: str, message: str | None = None,
          private: bool = False, what: str | None = None, board: bool = True,
-         allow: Iterable[str] = ()) -> PushResult:
+         allow: Iterable[str] = (), delete_patterns: Iterable[str] = ()) -> PushResult:
     """Check, create the repo if missing, upload, and pin the result. Raises PushError."""
     if kind not in ("model", "dataset"):
         raise PushError(f"kind must be model or dataset, not {kind!r}", 2)
@@ -386,12 +386,14 @@ def push(kind: str, local_dir: str | Path, repo_name: str, message: str | None =
         ensure_repo(api, repo_id, kind, private, token)
         large = kind == "dataset" and (report.total_bytes > LARGE_DATASET_BYTES or len(report.files) > LARGE_DATASET_FILES)
         if large and hasattr(api, "upload_large_folder"):
+            if delete_patterns:
+                raise PushError("delete_patterns are not supported by upload_large_folder", 2)
             api.upload_large_folder(repo_id=repo_id, folder_path=str(folder), repo_type=kind,
                                     ignore_patterns=list(IGNORE_PATTERNS), private=private)
             sha = api.repo_info(repo_id, repo_type=kind, token=token).sha
         else:
             info = api.upload_folder(repo_id=repo_id, folder_path=str(folder), repo_type=kind,
-                                     commit_message=message, ignore_patterns=list(IGNORE_PATTERNS), token=token)
+                                     commit_message=message, ignore_patterns=list(IGNORE_PATTERNS), delete_patterns=list(delete_patterns), token=token)
             sha = info.oid
     except PushError:
         raise

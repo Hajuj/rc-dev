@@ -459,7 +459,8 @@ the TCP frame. `gt_axis_tcp` points along the bolt body +x axis (towards the hea
     DATA_VOLUME.commit()
 
     result = push("dataset", stage, "rc-wrist-inhand-v1", message=message, private=True, board=False,
-                  what=f"wrist in-hand bolt pose labels, {len(rows)} frames")
+                  what=f"wrist in-hand bolt pose labels, {len(rows)} frames",
+                  delete_patterns=["data/*.parquet"])
     return {**result.as_dict(), "frames": len(rows), "top_down_frames": top_down, "tilted_frames": tilted,
             "provenance": provenance, "parquet_files": files}
 
