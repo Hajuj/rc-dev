@@ -170,3 +170,16 @@ Weights `JobSeekers/rc-policy-weights-pptilt-fastempty3@7c4f8c54019863861bde5cef
 | Arena eval | `ap-ZEV9eOEKYi76HNZTE5EdIG` | 91/93 | 90.51 | .85 | 284 | 158.9 | M24×70 position ×10, M30×100 position ×9 |
 
 No clamps, protective stops, or infra errors in the candidate grids. The fast control's public means were 80.93 fixture and 103.83 tray, with all completions. Four fixture seeds took 23–40 extra steps, increasing the paired fixture mean by 6.2 steps; tray steps were identical. Arena shape-balanced ranked score was 93.844 vs 93.798 fast, both 177/180, paired task-bootstrap +0.047 [−0.086,+0.232] using rounded scores from control logs. No paired completion switched. The Arena-public `ex_bolt_and_nut_any_order` s0 miss (1,200 steps, 9.30) remained on both stacks; `6fd3219` with `pptilt@22766a7` completed it (397 steps, 90.96) and ranked 93.890, 178/180.
+
+### Jaw on guarded tilt + nut-c2 — `1c16cd65569672e2fe939b89ab620e65ef8143c1`
+
+Both candidate and `6fd3219` control use `JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`; learned v13, pack `a4979fcf`, NVIDIA L40S EGL, default room. Public s0–19 uses enforced safety stops; Arena uses measure mode, 31 tasks × s0–2 per profile. Q and median steps are for successful reps; p95 pools calls from all reps. Peak memory was not measured.
+
+| Gate | Candidate app (hajuj) | Complete | Points | Q | Median steps | /act p95 ms | Most common limits |
+|---|---|---:|---:|---:|---:|---:|---|
+| Public fixture | `ap-siay3nAsGFXLZufj64LF5K` | 20/20 | 80.32 | .79 | 666 | 162.6 | M16×50 position ×12, M30 nut position ×6 |
+| Public tray | same | 20/20 | 103.83 | 1.00 | 168 | 169.8 | – |
+| Arena public | `ap-NCG69XoodIikzr34FLCDja` | 93/93 | 92.69 | .88 | 287 | 196.1 | M24×70 position ×10, M30×100 position ×8 |
+| Arena eval | `ap-IwhOsoii7vPUtMbCdMepjn` | 91/93 | 90.35 | .84 | 290 | 174.7 | M30×100 position ×11, M24×70 position ×8 |
+
+Matched control apps: `ap-vPvq0bMo6FByX77DtOzM82`, `ap-TSolVabv0tIA19Mo5jMec9`, `ap-m54M0o9GJTviBpIkmbXn0z`. No candidate clamps, stops or infra errors. Public steps, completions and scores to 0.01 matched per seed. Arena public control 93/93, 92.67; eval control 91/93, 90.39. Arena shape-balanced ranked 93.909 vs 93.890, both 178/180; paired task-bootstrap +0.018 [−0.032,+0.064] using rounded control scores. No completion switches across 226 paired reps. Candidate files: `rc-m16-eval/runs/1203-jaw-on-6fd-public`, `1204-jaw-on-6fd-arena-public` and `1204-jaw-on-6fd-arena-eval`.
