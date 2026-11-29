@@ -43,6 +43,10 @@ class ControllerParams:
     topple_height_frac: float = 0.7           # push a standing nut at this fraction of its height
     topple_standoff_m: float = 0.03           # start this far outside the near face
     topple_overtravel_m: float = 0.02         # end this far past the far face
+    # A push the arm cannot reach is tried at this many TCP headings, then with the start moved this much further
+    # out and in, then from the other face (a nut on a flat tips over either way).
+    topple_headings: int = 8
+    topple_standoff_step_m: float = 0.01
     topple_speed_mps: float = 0.10
     settle_steps: int = 10                    # let a pushed part come to rest before re-reading the scene
     # A nut on edge that goes to the tray is gripped as it stands (policy/controller/nut_on_edge.py) once this

@@ -6,6 +6,7 @@ real commanded target. It emits at most 16 steps per call as deltas against the 
 """
 from __future__ import annotations
 
+import itertools
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
@@ -564,10 +565,14 @@ class Controller:
         st.topples += 1
         if st.topples > p.max_grasp_retries + 1:
             raise PlanningError(f"{part.track_id} still on edge after {st.topples - 1} pushes")
-        start, end, yaw = topple_push(part, part.kit, p)
-        above = start + np.array([0.0, 0.0, p.approach_height_m])
-        # The closed fingers push the same from any heading; try four for arm clearance.
-        for heading in (yaw, yaw + np.pi / 2, yaw + np.pi, yaw - np.pi / 2):
+        # The closed fingers push the same from any heading, so try several for arm clearance: the quarter turns
+        # first, then the ones between. Then move the start out and in, then push from the other face.
+        headings = sorted(range(p.topple_headings), key=lambda k: (k % 2, k))
+        standoffs = (0.0, p.topple_standoff_step_m, -p.topple_standoff_step_m)
+        for direction, extra_standoff, k in itertools.product((1.0, -1.0), standoffs, headings):
+            start, end, yaw = topple_push(part, part.kit, p, direction, extra_standoff)
+            above = start + np.array([0.0, 0.0, p.approach_height_m])
+            heading = yaw + 2 * np.pi * k / p.topple_headings
             result = self.kin.solve_ik(Pose(above, tcp_rotation(heading)), target, preserve_wrist_branch=True)
             if not result.ok:
                 continue

@@ -187,19 +187,21 @@ def pocket_release(fixture: FixtureEstimate, seat_xy_mm: tuple[float, float], fl
     return GraspCandidate(position, yaws, drop_m)
 
 
-def topple_push(part: PartEstimate, kit: KitPart, params: ControllerParams) -> tuple[np.ndarray, np.ndarray, float]:
+def topple_push(part: PartEstimate, kit: KitPart, params: ControllerParams, direction: float = 1.0,
+                extra_standoff_m: float = 0.0) -> tuple[np.ndarray, np.ndarray, float]:
     """Start and end TCP positions (gripper closed) that push a nut standing on a flat over onto its face.
 
     The push runs along the nut's axis at `topple_height_frac` of its height, from just outside one face to
-    past the other, so the nut tips onto the far face."""
+    past the other, so the nut tips onto the far face. `direction` -1 pushes from the other face, and
+    `extra_standoff_m` moves the start further out (or, negative, closer in)."""
     rot = quat_to_matrix(part.orientation)
-    axis = np.array([rot[0, 2], rot[1, 2], 0.0])
+    axis = direction * np.array([rot[0, 2], rot[1, 2], 0.0])
     axis /= max(np.linalg.norm(axis), 1e-9)
     height = kit.across_flats * MM  # standing on a flat
     bottom = part.position[2] - 0.5 * height
     tcp_z = bottom + params.topple_height_frac * height + params.fingertip_below_tcp_m
     centre = np.array([part.position[0], part.position[1], tcp_z])
-    reach = 0.5 * kit.height * MM + params.topple_standoff_m
+    reach = 0.5 * kit.height * MM + params.topple_standoff_m + extra_standoff_m
     start = centre - axis * reach
     end = centre + axis * (reach + params.topple_overtravel_m)
     return start, end, math.atan2(axis[1], axis[0])
