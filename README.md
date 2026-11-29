@@ -12,8 +12,8 @@ What makes it different:
   scene and the goal image; a scripted controller with exact MuJoCo kinematics moves the arm.
 - **Nothing ships without evidence.** Every candidate runs the same proxy suite of hidden-like tasks plus a safety
   gate before it can take a submission slot.
-- **Safety is a gate, not a bonus.** Flange speed, workspace box, joint ranges and contact force are enforced in the
-  planner and checked on every evaluated episode, because the best sim policy runs unchanged on a real arm.
+- **Safety is a gate, not a bonus.** The planner checks flange speed, workspace bounds and joint ranges.
+  Simulation gates measure contacts and protective stops separately; those are not proof of real-arm clearance.
 
 ## The challenge
 
@@ -253,12 +253,11 @@ Devin sessions ran evaluations, gates and submissions in parallel; people made t
 ## Known limits and next steps
 
 - **Hidden tasks are uneven:** #411 scored 100.50 on hidden task 3 and 77.38 on hidden task 4.
-- **The proxy over-predicts.** Arena gains on hidden-like tasks have not always transferred (#134: arena 23.11,
-  official 10.62), so a candidate must also not lose on the public tasks.
+- **Proxy scores are not official scores.** #411 improved the official result even though it lost one
+  Arena-public any-order start compared with #383 (177/180 vs 178/180 ranked completions).
 - **Hard starts remain:** a leaning bolt before insertion, and a nut standing on its edge after the bolt, still fail
   sometimes. The controller fails there even with ground-truth state, so these are skill limits, not perception.
 - **Real arm not yet cleared:** simulated success is not a substitute for the exact-pin enforced contact gate.
-- **Next:** standing bolts in the tray and washers on standing bolts (skipped today, scored 0), then precision and
-  speed.
+- **Next:** improve recovery on difficult starts, then validate precision and motion safety on matched starts.
 
 Part geometry: "SimReady Hardware" by projectsim, CC BY 4.0.
