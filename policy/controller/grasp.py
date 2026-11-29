@@ -254,6 +254,18 @@ def _fixture_outside(fixture: FixtureEstimate, xy: np.ndarray, wall_m: float) ->
     return frame @ (local - np.clip(local, -half, half))
 
 
+def bolt_fixture_gap(fixture: FixtureEstimate, xy: np.ndarray, params: ControllerParams) -> float:
+    return float(np.linalg.norm(_fixture_outside(fixture, xy, params.bolt_fixture_wall_m)))
+
+
+def leaning_bolt_needs_edge_grasp(part: PartEstimate, fixture: FixtureEstimate, axis: np.ndarray,
+                                  params: ControllerParams) -> bool:
+    """A head-down bolt lies close enough to the fixture to limit the fingers' approach."""
+    if axis[2] >= 0.0 or np.linalg.norm(axis[:2]) < params.bolt_lean_min_sin:
+        return False
+    return 0.0 < bolt_fixture_gap(fixture, np.asarray(part.position[:2]), params) < params.bolt_lean_finger_room_m
+
+
 def _leaning_shank_point(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate, params: ControllerParams,
                          axis: np.ndarray, offset: float, minimum_z: float) -> np.ndarray:
     center = np.asarray(part.position)
