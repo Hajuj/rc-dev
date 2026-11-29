@@ -1019,7 +1019,8 @@ class Controller:
             try:
                 self._check_bolt_path(scene, path, CLOSED)
                 st.bolt_tip_in_tcp = tip_in_tcp
-                self._plan_bolt_insert(scene, result.q, mouth - (above + r @ tip_in_tcp), r)
+                self._plan_bolt_insert(scene, result.q, mouth - (above + r @ tip_in_tcp), r,
+                                       allow_tilt=not placement.on)
             except PlanningError:
                 continue
             st.release_yaw, st.release_rot = yaw, r
@@ -1156,14 +1157,15 @@ class Controller:
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         st.bolt_tip_in_tcp = tcp.rotation.T @ (tip - tcp.position)
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
-        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, st.release_rot)
+        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, st.release_rot,
+                                                       allow_tilt=not placement.on)
         self._push(path + hold_for(path[-1], p.settle_before_release_steps), CLOSED)
         st.release = GraspCandidate(insert, (st.release_yaw,), st.grasp.drop_m)
         st.lay_exit = tuple(retreat)
         st.phase = Phase.RELEASE
 
     def _plan_bolt_insert(self, scene: SceneEstimate, target: np.ndarray, correction: np.ndarray,
-                          r: np.ndarray) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray]]:
+                          r: np.ndarray, *, allow_tilt: bool = True) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray]]:
         p = self.params
         tcp = self.kin.tcp(target)
         lowest_pad = min(0.0, p.fingertip_below_tcp_m * r[2, 2]) - p.pad_half_width_m * abs(r[2, 0])
@@ -1185,7 +1187,7 @@ class Controller:
         while True:
             insert = tcp.position + correction - [0.0, 0.0, depth]
             try:
-                if p.bolt_tilt_insert_enabled:
+                if p.bolt_tilt_insert_enabled and allow_tilt:
                     descent = self._tilt_insert_descent(path[-1], insert, r, depth)
                 else:
                     descent = cartesian_line(self.kin, path[-1], Pose(insert, r), p.insert_speed_mps,

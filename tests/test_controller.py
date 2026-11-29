@@ -723,3 +723,32 @@ def test_insert_bolt_refreshes_tip_before_planning(kin: Kinematics) -> None:
     tcp = kin.tcp(target)
     tip = np.asarray(bolt.position) + np.array([1.0, 0.0, 0.0]) * bolt_axis_points(bolt.kit)["tip"]
     np.testing.assert_allclose(seen[0], tcp.rotation.T @ (tip - tcp.position), atol=1e-9)
+
+
+def test_insert_bolt_refreshes_tip_and_gates_tilt_for_washer(kin: Kinematics) -> None:
+    from policy.controller.state_machine import Controller
+
+    bolt = PartEstimate("bolt", "bolt_m16x50", (0.6, -0.1, -0.1), (1.0, 0.0, 0.0, 0.0))
+    washer = PartEstimate("washer", "washer_m20", (0.6, -0.1, -0.18), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.6, -0.1, -0.187), 0.0), (bolt, washer), privileged=True)
+    controller = Controller(kin)
+    controller.state.grasp = GraspCandidate(np.zeros(3), (0.0,), 0.0)
+    controller.state.release_rot = np.eye(3)
+    target = np.asarray(HOME_Q)
+    calls = []
+
+    def fake_plan(scene, q, correction, rotation, *, allow_tilt=True):
+        calls.append((allow_tilt, np.asarray(controller.state.bolt_tip_in_tcp)))
+        return np.zeros(3), [np.asarray(q)], []
+
+    controller._plan_bolt_insert = fake_plan  # type: ignore[method-assign]
+    controller._insert_bolt(scene, Placement("bolt", "bore_m16"), target)  # noqa: SLF001
+    controller._insert_bolt(scene, Placement("bolt", "bore_m16", on="washer"), target)  # noqa: SLF001
+
+    tcp = kin.tcp(target)
+    axis = np.array([1.0, 0.0, 0.0])
+    tip = np.asarray(bolt.position) + axis * bolt_axis_points(bolt.kit)["tip"]
+    expected = tcp.rotation.T @ (tip - tcp.position)
+    assert [call[0] for call in calls] == [True, False]
+    np.testing.assert_allclose(calls[0][1], expected, atol=1e-9)
+    np.testing.assert_allclose(calls[1][1], expected, atol=1e-9)
