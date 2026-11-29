@@ -1185,6 +1185,10 @@ class Controller:
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
         if st.align_repeats and axis[2] >= p.bolt_align_axis_tolerance and (
                 np.linalg.norm(tip[:2] - mouth[:2]) <= p.bolt_align_tip_tolerance_m):
+            if p.inhand_reader_enabled and not st.inhand_reader_done:
+                # The policy reads the wrist frame before the next /act; without this barrier plan() would
+                # advance through insertion in the same call, before the measurement can run.
+                self._push(hold_for(target, 1), CLOSED)
             st.phase = Phase.INSERT
             return
         if st.align_repeats >= p.bolt_align_repeats:
