@@ -742,7 +742,7 @@ class ScenePolicy(Policy):
     # ------------------------------------------------------------- control
 
     def _maybe_read_inhand(self, ep: Episode, obs: Mapping[str, Any]) -> None:
-        """Measure the held bolt once when the arm first reaches ALIGN_BOLT with an empty queue."""
+        """Measure the held bolt once at the insertion point, matching the captured training frames."""
         controller = ep.controller
         if (self.inhand_reader is None or controller is None or ep.scene is None or controller._queue  # noqa: SLF001
                 or not self.controller_params.inhand_reader_enabled):
@@ -752,7 +752,7 @@ class ScenePolicy(Policy):
         from policy.controller.state_machine import Phase
 
         st = controller.state
-        if st.phase != Phase.ALIGN_BOLT or not st.bolt_hole or st.inhand_reader_done:
+        if st.phase != Phase.INSERT or not st.bolt_hole or st.inhand_reader_done:
             return
         st.inhand_reader_done = True
         placement, part = self._current(ep)
