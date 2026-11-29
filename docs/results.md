@@ -133,3 +133,14 @@ Frozen `e94cc054cc5628d6bbf7ded80c5dd378cc223187` vs `ff3a75b`, both `JobSeekers
 Arena v2 used the same pins, weights, pack and L40S learned-v13 image across 31 tasks with seeds 0–2 in each of the public and eval profiles. All 186 rows per pin were recovered from the run logs. The shape-balanced ranked score went from **92.151 to 92.258** (paired task bootstrap **+0.106 [0.028, 0.198]**). Both completed 171/180 ranked episodes with zero completion changes. Ranked Q estimated from rounded log scores went from 0.870 to 0.879. Both medians were 283 steps, with a mean paired change of −0.13 steps among joint completions. The wider profile completed 88/93 on each pin, with unweighted mean points 88.025 to 88.173. Public-profile extra tasks completed 83/87 on each, with unweighted mean points 89.467 to 89.636. Arena run logs did not provide /act, memory, clamp or force telemetry for this comparison.
 
 Arena apps were base public `ap-kZ4YLiSbwcTihwN8x47PAQ`, base eval `ap-WpwQML5sw6r9z2Rquf0RF4`, guarded public `ap-OFXBvs7KQuo4IqxelhGmVK` and guarded eval `ap-W8qIFJuYHMhh6BISzy1a09`.
+
+### Visual lying-bolt narrow-first retry (`9c59800`)
+
+Exact `d5bc907dc4428d926f292466637a9954a4efe7b6` versus `9c598000d8ba7ec20872d0517cab55c2acea28b8`; both `JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`. Learned v13, pack `a4979fcf`, public variation/default room, s0–19 per task, sim only. Matteo apps `ap-wjSbjirIgc8ViVEKxKeyNo` / `ap-TCwXmRxorx9DuySFpHjDoc`; both requested A10G, EGL reported A10 for baseline and A10/A10G for candidate.
+
+| Task | Completed | Mean points | Mean Q (completed) | Median steps (completed) | /act p95 |
+|---|---:|---:|---:|---:|---:|
+| Fixture | 19/20 → 20/20 | 77.208 → 80.254 | .850 → .802 | 627 → 665.5 | 160.8 → 160.4 ms |
+| Tray | 20/20 → 20/20 | 103.834 → 103.834 | 1.000 → 1.000 | 168 → 168 | 147.5 → 155.0 ms |
+
+Fixture s1 was the only completion change: 1,200/7.50 → 1,189/72.45. Steps were identical on all 39 jointly complete pairs; the fixture median moves because it includes s1. Joint fixture Q .850 → .819. Overall +1.523 points (paired episode bootstrap 95% CI [−0.237, +4.871]). Limiting measurements: M16 position ×11 → ×12, M30 nut position ×6 → ×6. No stops, clamps or infra errors; peak memory not measured. Data: `runs/1145-m16-s1-paired-public-{base,narrow}/episodes.json`. Exact-pin pytest 1092 passed, 8 skipped, 2 xfailed; learned v13 selftest 18 passed, ALL PASS. Hajuj repetitions and paired Arena public/eval pending.
