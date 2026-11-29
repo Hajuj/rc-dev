@@ -286,6 +286,32 @@ def test_guarded_first_pick_does_not_inherit_near_head_offset(kin: Kinematics, m
     assert not controller.state.near_head_pick
 
 
+def test_guarded_first_pick_uses_shank_clearance_not_bolt_centre(kin: Kinematics, monkeypatch) -> None:
+    from policy.controller.grasp import bolt_fixture_gap, bolt_standing_grasp
+
+    controller = Controller(kin, visual_recovery=True)
+    controller.state.bolt_hole = True
+    p = controller.params
+    fixture = FixtureEstimate((0.450, -0.300, -0.187), 0.0)
+    pitch = np.arccos(0.244)
+    part = PartEstimate("bolt", "bolt_m16x50", (0.609, -0.300, -0.160),
+                        (np.cos(pitch / 2), 0.0, np.sin(pitch / 2), 0.0))
+    nominal = bolt_standing_grasp(part, part.kit, fixture, p)
+    assert bolt_fixture_gap(fixture, np.asarray(part.position[:2]), p) * 1000 == pytest.approx(34.00)
+    assert bolt_fixture_gap(fixture, nominal.position[:2], p) * 1000 == pytest.approx(30.62, abs=0.005)
+    assert p.bolt_lean_finger_room_m == pytest.approx(0.032)
+    checks = []
+
+    def plan(*args, sweep_closure, **kwargs):
+        checks.append(sweep_closure)
+        return True
+
+    monkeypatch.setattr(controller, "_try_bolt_grasp", plan)
+    controller._pregrasp(SceneEstimate(fixture, (part,)), part, Placement(part.track_id, "bore_m16"),
+                         np.asarray(HOME_Q))
+    assert checks == [True]
+
+
 def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
     from policy.common.config import TABLE_Z_M
     from policy.common.types import FixtureEstimate

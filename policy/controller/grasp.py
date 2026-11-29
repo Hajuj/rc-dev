@@ -258,12 +258,19 @@ def bolt_fixture_gap(fixture: FixtureEstimate, xy: np.ndarray, params: Controlle
     return float(np.linalg.norm(_fixture_outside(fixture, xy, params.bolt_fixture_wall_m)))
 
 
+def _standing_shank_offset(kit: KitPart, axis: np.ndarray, params: ControllerParams) -> float:
+    return bolt_axis_points(kit)["under_head"] - kit.length * MM * (
+        params.bolt_standing_grasp_fraction * axis[2] ** 2)
+
+
 def leaning_bolt_needs_edge_grasp(part: PartEstimate, fixture: FixtureEstimate, axis: np.ndarray,
                                   params: ControllerParams) -> bool:
     """A head-down bolt lies close enough to the fixture to limit the fingers' approach."""
-    if axis[2] >= 0.0 or np.linalg.norm(axis[:2]) < params.bolt_lean_min_sin:
+    kit = part.kit
+    if kit is None or axis[2] >= 0.0 or np.linalg.norm(axis[:2]) < params.bolt_lean_min_sin:
         return False
-    return 0.0 < bolt_fixture_gap(fixture, np.asarray(part.position[:2]), params) < params.bolt_lean_finger_room_m
+    grip_xy = np.asarray(part.position[:2]) + axis[:2] * _standing_shank_offset(kit, axis, params)
+    return 0.0 < bolt_fixture_gap(fixture, grip_xy, params) < params.bolt_lean_finger_room_m
 
 
 def _leaning_shank_point(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate, params: ControllerParams,
@@ -297,8 +304,7 @@ def bolt_standing_grasp(part: PartEstimate, kit: KitPart, fixture: FixtureEstima
                         params: ControllerParams, *, beside_fixture: bool = False) -> GraspCandidate:
     """Lift by the exposed shank before regrasping, opening the fingers along the fixture edge."""
     axis = quat_to_matrix(part.orientation)[:, 0]
-    offset = bolt_axis_points(kit)["under_head"] - kit.length * MM * (
-        params.bolt_standing_grasp_fraction * axis[2] ** 2)
+    offset = _standing_shank_offset(kit, axis, params)
     minimum_z = max(TABLE_Z_M + params.fingertip_clear_tcp_m, head_clear_tcp_z(part, kit, params))
     point = (_leaning_shank_point(part, kit, fixture, params, axis, offset, minimum_z) if beside_fixture
              else np.asarray(part.position) + axis * offset)
