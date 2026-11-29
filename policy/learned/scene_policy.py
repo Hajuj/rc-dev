@@ -758,6 +758,11 @@ class ScenePolicy(Policy):
         placement, part = self._current(ep)
         if placement is None or part is None or part.kit is None or part.kit.kind != PartKind.BOLT:
             return
+        grasp_tcp = st.bolt_grasp_tcp
+        tilted = grasp_tcp is not None and grasp_tcp.rotation[2, 2] >= -0.99
+        if tilted and part.part_id not in self.controller_params.inhand_reader_tilted_kits:
+            _log(f"{ep.episode_id}: in-hand reader skipped for tilted {part.part_id}")
+            return
         image = self._rgb(obs, "images", "wrist")
         q = _joint_pos(obs)
         if image is None or q is None:

@@ -140,6 +140,8 @@ class ControllerParams:
     inhand_reader_enabled: int = 0
     # Reject a reader tip more than this far from the controller's rigid-grasp tip estimate in the TCP frame.
     inhand_reader_max_disagreement_m: float = 0.005
+    # Tilted near-head picks the wrist reader is reliable for; top-down picks of every bolt kit use it.
+    inhand_reader_tilted_kits: tuple[str, ...] = ("bolt_m24x70", "bolt_m30x100")
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
@@ -218,7 +220,19 @@ def load_params(path: str | Path | None) -> ControllerParams:
         return DEFAULT_PARAMS
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     known = {f.name: f.type for f in fields(ControllerParams)}
-    updates = {k: (int(v) if known[k] in ("int", int) else float(v)) for k, v in data.items() if k in known}
+    updates = {}
+    for key, value in data.items():
+        if key not in known:
+            continue
+        default = getattr(DEFAULT_PARAMS, key)
+        if known[key] in ("int", int):
+            updates[key] = int(value)
+        elif isinstance(default, tuple) and all(isinstance(v, str) for v in default):
+            updates[key] = tuple(str(v) for v in value)
+        elif isinstance(default, tuple):
+            updates[key] = tuple(float(v) for v in value)
+        else:
+            updates[key] = float(value)
     return replace(DEFAULT_PARAMS, **updates)
 
 

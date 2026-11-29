@@ -201,9 +201,10 @@ def test_tray_release_clears_fixture_with_gripper_and_part(drop_m: float) -> Non
 
 def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
-    path.write_text('{"carry_height_m": 0.3, "grasp_wait_steps": 12, "unknown": 1}', encoding="utf-8")
+    path.write_text('{"carry_height_m": 0.3, "grasp_wait_steps": 12, "inhand_reader_tilted_kits": ["bolt_m24x70"], "unknown": 1}', encoding="utf-8")
     params = load_params(path)
     assert params.carry_height_m == 0.3 and params.grasp_wait_steps == 12
+    assert params.inhand_reader_tilted_kits == ("bolt_m24x70",)
     assert load_params(tmp_path / "missing.json") == DEFAULT_PARAMS
 
 
