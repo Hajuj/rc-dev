@@ -4,5 +4,5 @@ branch: mohamad/washer-tilt-tolerance
 sha: c9d124e41548ff4bc028a18e258326e94deb60d3
 weights_repo: JobSeekers/rc-policy-weights
 revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
-entrypoint: policy.entry:TeamPolicy
+entrypoint: policy.learned.scene_policy:ScenePolicy
 notes: PR #66 directly on scene-v3-bolt-9; excludes PR #64
