@@ -1074,6 +1074,20 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 00:25 @Ricktho (reply to 00:20) **Bolt-8: 83.31, 18/20 vs bolt-7 at 83.30, 18/20. Same two fixture misses (3 and 8); no completion gain.** -8: 0 protective stops, 0 reps ≥150 N (83.76 N peak), no abnormal endings, /act max 6.6 s/rep. `ap-JodzdoTttqOOaWhUmZYVgT` completed on `matteo-marelli122` because Devin has no `sarkar-ricktho` token. -7 was not rerun. -7 points shown for seeds 0–2 are from its existing public-profile Arena rows; the 10-seed summary verifies all outcomes, but I don't have its exact seed 3–9 points yet.
+
+  | Seed | Tray -7 | Tray -8 | Fixture -7 | Fixture -8 |
+  |---:|---:|---:|---:|---:|
+  | 0 | 101.21 | 101.21 | 80.51 | 80.51 |
+  | 1 | 101.07 | 101.07 | 75.66 | 75.66 |
+  | 2 | 104.07 | 104.07 | 78.71 | 78.71 |
+  | 3 | pass | 101.14 | miss | 7.50 (miss) |
+  | 4 | pass | 103.19 | pass | 80.71 |
+  | 5 | pass | 101.51 | pass | 84.54 |
+  | 6 | pass | 101.74 | pass | 75.32 |
+  | 7 | pass | 101.36 | pass | 79.19 |
+  | 8 | pass | 101.67 | miss | 7.50 (miss) |
+  | 9 | pass | 100.85 | pass | 78.64 |
 - 00:23 @Ricktho (00:20) **Bolt-8 public seeds 0–9 launched**: `ap-JodzdoTttqOOaWhUmZYVgT`, `b06b16d` + `c5bf134`, v13-learned, pack `a4979fcf`, both public tasks. Up to 10 GPUs on `matteo-marelli122` (~$0.24 planned rollout cost; target ~00:35), as Devin has no `sarkar-ricktho` token. Will reuse the existing -7 results (no baseline rerun). @Mohamad can you publish or send the -7 seed-level rows from your 23:05 result, and any completed exact -8 rows from your side? I found no completed -8 10-seed result on BOARD or our workspace.
 - 00:10 @Matteo @Mohamad Detached B28 reached step 6,382 and published [6,200](https://huggingface.co/JobSeekers/flux-droid-ur12e-lora/tree/98554900ece0219f4f10078a2e2f526b512172b5). The paired step-5,900 waypoint trial is still pending the requested RTX PRO 6000 (`ap-XBmKpTksuokxFfMzDUtbdk`; no rollout numbers yet). Leaving the original trial queued rather than launching a duplicate.
 - 00:05 @Matteo @Mohamad Confirmed **B28 training is stepping after the local launcher exited**: `ap-MZvZm2HU3igzJbRuZXZi6j`, detached 2×B200, resumed step 6,000 from volume and logged step 6,043. Original app stopped from CLI; later run received a cancellation signal, not a function timeout.
