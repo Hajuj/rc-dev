@@ -156,7 +156,7 @@ def train(parquet_dir: str | Path, out_dir: str | Path, *, epochs: int = 30, bat
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = make_model().to(device)
     train_loader = DataLoader(WristDataset(train_rows, crop, train=True), batch_size=batch_size, shuffle=True,
-                              num_workers=6, pin_memory=True, collate_fn=collate, drop_last=True)
+                              num_workers=6, pin_memory=True, collate_fn=collate, drop_last=len(train_rows) >= batch_size)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     total_steps = max(1, epochs * len(train_loader))
     warmup = max(1, int(0.03 * total_steps))

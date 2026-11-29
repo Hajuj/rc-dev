@@ -25,6 +25,9 @@ DATA_VOLUME = modal.Volume.from_name("rc-wrist-inhand", create_if_missing=True)
 RUN_ROOT = "/out/wrist-inhand-v1"
 PARQUET_ROOT = f"{RUN_ROOT}/parquet"
 TRAIN_OUT = f"{RUN_ROOT}/train-h100"
+# Conservative one-hour ceiling: the remote function is hard-capped at one hour, so this bound makes the
+# user budget meaningful even if the fit exits sooner.
+H100_HOURLY_CEILING_USD = 8.0
 
 train_image = (
     modal.Image.debian_slim(python_version="3.12")
@@ -69,7 +72,9 @@ def train_h100(epochs: int = 30, batch_size: int = 64, val_seed_start: int = 40)
 @app.local_entrypoint()
 def main(epochs: int = 30, batch_size: int = 64, val_seed_start: int = 40, budget_usd: float = 10.0) -> None:
     # One hard-capped hour on one H100. Modal list prices fluctuate; the job is expected to take far less.
-    print(f"[wrist-train] one H100, timeout 1 h, user cap ${budget_usd:.2f}; epochs={epochs}, batch={batch_size}",
-          flush=True)
+    if budget_usd < H100_HOURLY_CEILING_USD:
+        raise SystemExit(f"budget ${budget_usd:.2f} is below the one-hour H100 ceiling ${H100_HOURLY_CEILING_USD:.2f}")
+    print(f"[wrist-train] one H100, timeout 1 h, worst-case ceiling ${H100_HOURLY_CEILING_USD:.2f} within user cap "
+          f"${budget_usd:.2f}; epochs={epochs}, batch={batch_size}", flush=True)
     result = train_h100.remote(epochs=epochs, batch_size=batch_size, val_seed_start=val_seed_start)
     print(json.dumps(result, indent=1), flush=True)
