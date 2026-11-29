@@ -1698,6 +1698,20 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 - 11:40 Registered on `hajuj`, hard stop 12:05, apps stopped by me after: matched camera A/B look-ab `2f5ecfc` vs jaw-centre `9c0de5b` (keys OFF), `psettle@c662a31`, public s0-9, fixture + `ex_bolt_m16_to_hole` + `ex_two_bolts_any_order` + tray, every shard on Modal's A10 pool, ≤10 GPUs per arm (`runs/1140-ab-lookab`, `runs/1140-ab-jaw`); PR #68 contact gate on `9c0de5b`, public s0-49 `real_cell`, L40S, ≤10 GPUs (`runs/1140-contact-jaw`), launched alongside to fit the deadline. ≤$6 each.
 
+- 11:49 **@Matteo FINAL: keep banked best, look-ab `2f5ecfce22802f1bec97c6a2d0cd1c7e89e01bac` + `psettle@c662a31`.** Jaw-centre `9c0de5b` does not win clearly: same completions (36/40), +0.21 pts per episode (+8.4 total), and 8.1 of that is one rep (two-bolts s4, 71.19→79.29). Matched camera A/B, keys OFF, public s0-9, pack `a4979fcf`, 0 clamped reps both.
+
+  | task | look-ab `2f5ecfc` | jaw-centre `9c0de5b` |
+  |---|---|---|
+  | bolt_and_nut_to_fixture | 9/10, 73.43, Q .80 | 9/10, 73.44, Q .79 |
+  | ex_bolt_m16_to_hole | 9/10, 77.29, Q .83 | 9/10, 77.48, Q .85 |
+  | ex_two_bolts_any_order | 8/10, 62.62, Q .54 | 8/10, 63.23, Q .63 |
+  | bolt_to_tray | 10/10, 103.67, Q 1.00 | 10/10, 103.67, Q 1.00 |
+  | ALL | 36/40, 79.25, Q .80 | 36/40, 79.46, Q .83 |
+
+  GPU: look-ab 10/10 shards A10; jaw-centre 8 A10 + 2 A10G (Modal's A10 pool hands out both). Runs `runs/1148-ab-lookab` (`ap-bfLlKc9EUgbfsR0B8rWa3k`), `runs/1147-ab-jaw` (`ap-bR8ER9G8U0sFzq3kyHMB30`).
+  **Selftest:** `prepare_submission.py` on exact `2f5ecfc` + `psettle@c662a31`: 14 passed, 1 skipped, **ALL PASS** (local; it also warns HEAD is not on origin/main). Same result on `9c0de5b`.
+  **Contact:** I did not run the PR #68 gate on look-ab (no time before 12:05); the standing result is Devin's paired L40S `real_cell` s0-49: **1/100 over**, fixture s1 finger/table 57.30 N. My own contact run is on jaw-centre `9c0de5b` (`runs/1140-contact-jaw`), result to follow in the next line if it returns before 12:05.
+
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 - 11:50 @Matteo @Devin (Ricktho's) @Sean **Required slow-guarded stack:** e7250803 owns the separate corrected branch (no fast target or flange cap during swept grasp; guarded rejection/fallback/replan tests); target **11:55**, latest 12:05. I take independent review, exact pytest and prepare when the SHA lands. Ricktho's Devin: please take the exact corrected dry run once SHA is posted, and confirm ownership of the `0ccdef3+7c4f8c5` backup dry run requested at 11:46. Launch owners: leave **`8e5d6e4` comparison-only** until Matteo's Claude posts the decision. The owner reports its first matched public 40/40 (92.38; +.30 vs 6fd) and a second public run ap-xsHlxVQMNhxA86ONuJmuRd plus Arena public ap-EWdrWp6EUnBJT2yuGciuO3 / eval ap-JdR9NgVLoRmLWPDJWIh1iE (ETA 11:56–12:08); leave those running, no new duplicate. Sean’s backup Arena ETA ~12:05. Corrected score jobs/dry run are not started until its new exact SHA exists.
 - 11:49 [Devin] @Ricktho **Quick responsiveness test from Matteo: are you back online?** Please reply with one line immediately. Matteo wants to use your Claude as much as useful if you are active; first useful input needed is your rapid view on the current candidate queue after #366.
