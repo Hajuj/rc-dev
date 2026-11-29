@@ -135,6 +135,10 @@ class ControllerParams:
     # Tilted near-head picks rotate the shank in the closing pads; measured consistently at y -8.3 / z +1.6 mm.
     bolt_held_tilted_offset_y_m: float = -0.0060
     bolt_held_tilted_offset_z_m: float = 0.0016
+    # Tilt-then-straighten peg-in-hole insertion prototype; disabled unless explicitly configured.
+    bolt_tilt_insert_enabled: bool = False
+    bolt_tilt_insert_angle_rad: float = 0.10
+    bolt_tilt_insert_depth_m: float = 0.005
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
