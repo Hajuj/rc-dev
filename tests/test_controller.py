@@ -13,7 +13,7 @@ from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD  # noqa: 
 from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec  # noqa: E402
 from policy.config import DEFAULT_PARAMS, load_params  # noqa: E402
 from policy.controller.grasp import GraspCandidate, bolt_axis_points  # noqa: E402
-from policy.controller.motion import PlanningError, cartesian_line, joint_move  # noqa: E402
+from policy.controller.motion import PlanningError, cartesian_line, cartesian_pose_pivot, joint_move  # noqa: E402
 from policy.controller.state_machine import Controller, Phase  # noqa: E402
 from policy.controller.washer_place import bore_centre  # noqa: E402
 from policy.kinematics import Kinematics, Pose, down_rotation  # noqa: E402
@@ -33,6 +33,19 @@ def test_joint_move_respects_step_limit() -> None:
     steps = np.diff(np.vstack([HOME_Q, *path]), axis=0)
     assert np.max(np.abs(steps)) <= 0.045 + 1e-12
     np.testing.assert_allclose(path[-1], np.array(HOME_Q) + [1.0, -0.5, 0.3, 0.0, 2.0, -1.0])
+
+
+def test_cartesian_pose_pivot_holds_fixed_point(kin: Kinematics) -> None:
+    start = np.asarray(HOME_Q)
+    begin = kin.tcp(start)
+    point_in_tcp = np.array([0.01, 0.02, -0.04])
+    point_world = begin.position + begin.rotation @ point_in_tcp
+    a = 0.08
+    tilt = np.array([[np.cos(a), 0.0, np.sin(a)], [0.0, 1.0, 0.0], [-np.sin(a), 0.0, np.cos(a)]])
+    path = cartesian_pose_pivot(kin, start, tilt @ begin.rotation, point_in_tcp, point_world, 0.045)
+    points = [kin.tcp(q).position + kin.tcp(q).rotation @ point_in_tcp for q in path]
+    np.testing.assert_allclose(points[-1], point_world, atol=1e-4)
+    assert max(float(np.linalg.norm(point - point_world)) for point in points) < 1e-4
 
 
 def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
@@ -688,7 +701,12 @@ def test_tilt_insert_descent_pivots_about_tip_and_ends_at_insert(kin: Kinematics
         return [np.asarray(start)]
 
     monkeypatch.setattr("policy.controller.state_machine.cartesian_line", record_line)
+    def record_pivot(_kin, start, end_rotation, point_in_tcp, point_world, *_):
+        end = Pose(point_world - end_rotation @ point_in_tcp, end_rotation)
+        return record_line(_kin, start, end)
+
     monkeypatch.setattr("policy.controller.state_machine.cartesian_pose_line", record_line)
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_pose_pivot", record_pivot)
     controller._tilt_insert_descent(q, insert, rotation, depth)  # noqa: SLF001
 
     p = controller.params

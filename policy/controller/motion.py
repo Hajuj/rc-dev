@@ -75,6 +75,29 @@ def cartesian_pose_line(kin: Kinematics, start_q: Sequence[float], end: Pose, sp
     return path
 
 
+def cartesian_pose_pivot(kin: Kinematics, start_q: Sequence[float], end_rotation: np.ndarray,
+                         point_in_tcp: np.ndarray, point_world: np.ndarray,
+                         max_step: float) -> list[np.ndarray]:
+    """Rotate while holding one TCP-fixed point stationary in the world."""
+    start_q = np.asarray(start_q, float)
+    begin = kin.tcp(start_q)
+    qa, qb = _quat(begin.rotation), _quat(end_rotation)
+    rotation = math.acos(min(1.0, max(-1.0, abs(float(np.dot(qa, qb)))))) * 2.0
+    n = max(1, math.ceil(rotation / max_step))
+    path: list[np.ndarray] = []
+    q = start_q
+    for i in range(1, n + 1):
+        rotation_matrix = _matrix(_slerp(qa, qb, i / n))
+        position = point_world - rotation_matrix @ point_in_tcp
+        result = kin.solve_ik(Pose(position, rotation_matrix), q, local=True, preserve_wrist_branch=True)
+        if not result.ok:
+            raise PlanningError(f"pivot waypoint {i}/{n} unreachable (clearance {result.clearance_m:.3f} m, "
+                                f"pos err {result.pos_err_m:.4f} m)")
+        path.extend(joint_move(q, result.q, max_step))
+        q = result.q
+    return path
+
+
 def cartesian_line(kin: Kinematics, start_q: Sequence[float], end: Pose, speed: float,
                    max_step: float) -> list[np.ndarray]:
     """Targets moving the TCP in a straight line from its pose at `start_q` to `end` (same orientation)."""

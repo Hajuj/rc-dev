@@ -23,7 +23,7 @@ from policy.controller.grasp import (
     grasp_candidate, head_clear_tcp_z, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, retry_grasp, rotation_for_axis,
     tcp_rotation,
     topple_push, tray_release)
-from policy.controller.motion import PlanningError, cartesian_line, cartesian_pose_line, hold_for, joint_move, limit_flange_speed
+from policy.controller.motion import PlanningError, cartesian_line, cartesian_pose_line, cartesian_pose_pivot, hold_for, joint_move, limit_flange_speed
 from policy.controller.nut_on_edge import nut_edge_grasp, tray_slot_offset
 from policy.controller.pads import fingertip_depth, fingertip_low_point, opening_for_gap
 from policy.controller.standing_tray import (bolt_near_tip_grasp, standing_bolt_grasp, standing_in_tray,
@@ -1240,8 +1240,8 @@ class Controller:
                                p.bolt_joint_step_rad)
         tip_low = tip_hover - [0.0, 0.0, tilt_depth]
         upright_low = tip_low - r @ tip_in_tcp
-        path += cartesian_pose_line(self.kin, path[-1], Pose(upright_low, r), p.insert_speed_mps,
-                                    p.bolt_joint_step_rad)
+        path += cartesian_pose_pivot(self.kin, path[-1], r, tip_in_tcp, tip_low,
+                                     p.bolt_joint_step_rad)
         path += cartesian_line(self.kin, path[-1], Pose(insert, r), p.insert_speed_mps,
                                p.bolt_joint_step_rad)
         return path
