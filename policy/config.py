@@ -136,6 +136,8 @@ class ControllerParams:
     # The same for near-head picks tilted by `bolt_pick_tilt_rad` (thick bolts): measured y +8.3 / z -1.6 mm off.
     bolt_held_tilted_offset_y_m: float = 0.0
     bolt_held_tilted_offset_z_m: float = 0.0
+    # TCP-frame y where evenly closed fingers centre the shank at the grip point.
+    bolt_held_grip_y_m: float = 0.00065
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
