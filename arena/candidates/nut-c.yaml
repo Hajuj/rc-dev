@@ -1,0 +1,8 @@
+name: nut-c
+owner: Matteo
+branch: matteo/nut-c
+sha: c326b4bf03dc33ab118fdcd35595f45393e469d1
+weights_repo: JobSeekers/rc-policy-weights-psettle
+revision: c662a31969a636f4b6c25005372ab9a9d9418720
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "look-ab + nut topple: close the empty gripper on the way when clear, and let the look cover the settle after the push (camera only)."

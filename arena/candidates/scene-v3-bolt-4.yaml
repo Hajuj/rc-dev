@@ -1,0 +1,8 @@
+name: scene-v3-bolt-4
+owner: Mohamad
+branch: arch/scene-cand
+sha: 2aa5fd7dc572d2011785c3b7a6310dad0b0c4a25
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: scene-v3-bolt-3 + B44 (next independent placement still attempted after a failed bolt; controller notes logged): lane suite camera 193/220 public, 190/220 eval, 0 stops, max 125 N; 80 assembly episodes (4 tasks x seeds 0-9 x 2 profiles) 0 stops

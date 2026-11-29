@@ -1,0 +1,8 @@
+name: main-6042943
+owner: Matteo
+branch: main
+sha: 6042943
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: main after #48 (gripper mask, brightness, nut sizing), fixed eval image

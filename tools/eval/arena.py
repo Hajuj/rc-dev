@@ -2,17 +2,18 @@
 
     python -m tools.eval.arena list                      # registered candidates and their state on the current suite
     python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--merge-main]
-    MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 20]   # score on the fixed suite
-    python -m tools.eval.arena gate NAME [--skip-tests]  # pytest + prepare_submission (selftest) + ee probe + safety
+    MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 10] [--image v13-learned]
+    python -m tools.eval.arena gate NAME [--skip-tests] [--image IMAGE]  # pytest + selftest + ee probe + safety
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
-    python -m tools.eval.arena select                    # best gated candidate vs banked, CI, handoff (auto after gate PASS)
-    python -m tools.eval.arena official NAME --score S --id ID   # record an official result; may re-bank
-    python -m tools.eval.arena cycle [--gpus 20]         # eval every new registration, then board
+    python -m tools.eval.arena select [--image IMAGE]  # best gated candidate vs banked (auto after gate PASS)
+    python -m tools.eval.arena official NAME --score S --id ID [--image IMAGE]  # record an official result
+    python -m tools.eval.arena cycle [--gpus 10]         # eval every new registration, then board
 
 Candidates are `arena/candidates/<name>.yaml` (flat `key: value` lines). Each is scored with `tools.eval.modal_eval`
 (the candidate commit's policy/ + rc_sdk/ + manifest.json, its HF weights) on the suite in SUITE; runs reuse
-`tools.eval.gate`'s cache, so a (commit, weights, pack, tasks, seeds, profile) is never scored twice. Results go to
-`arena/results/<name>.json` (committed, compact), the leaderboard to `arena/ARCH_LEADERBOARD.md`.
+`tools.eval.gate`'s cache by commit, weights, pack, tasks, seeds, profile and image. Results go to
+`arena/results/<name>.json` for scripted and `arena/results/v13-learned/<name>.json` for learned runs.
+The leaderboard is `arena/ARCH_LEADERBOARD.md`.
 
 Ranking is by mean judged points over the proxy and wider splits (public is reported, not ranked). Promotion needs
 the paired bootstrap 95% CI of (candidate - banked) points over shared episodes to be above 0 and the gate to PASS.
@@ -43,6 +44,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ARENA = REPO_ROOT / "arena"
 CANDIDATES = ARENA / "candidates"
 RESULTS = ARENA / "results"
+IMAGES = ("scripted", "v13-learned")
+MAX_ARENA_GPUS = 10
 LEADERBOARD = ARENA / "ARCH_LEADERBOARD.md"
 BANKED = ARENA / "banked.json"
 NEXT = ARENA / "NEXT_SUBMISSION.json"
@@ -50,7 +53,9 @@ RUNS = REPO_ROOT / "runs"
 
 # The fixed suite. Changing anything here bumps `version`; scores are only compared within one version.
 SUITE: dict[str, Any] = {
-    "version": 1,
+    # v2 (17:50): same tasks/seeds/profiles as v1, ranked shape-balanced. EE #114 scored public 48.5 (proxy 48.4) but
+    # hidden 0.00 vs proxy 23.2: tasks_extra is 38% tray tasks, so a plain task mean over-rewards tray skill.
+    "version": 2,
     "pack": "a4979fcf",
     "public_tasks": ["bolt_to_tray", "bolt_and_nut_to_fixture"],
     "proxy_tasks": [
@@ -63,9 +68,15 @@ SUITE: dict[str, Any] = {
         "ex_two_nuts_ordered", "ex_washer_and_nut_to_tray", "ex_washer_on_standing_bolt", "ex_washer_over_bore_m30",
         "ex_washer_to_tray"],
     "seeds": [0, 1, 2],
+    # EE #114: proxy hidden 7.96 (v2) vs official hidden 0.00. True until a version reproduces that (v3).
+    "hidden_proxy_uncalibrated": True,
+    # Runs before this (London) used an eval image without torchvision: anything importing it (learned fixture,
+    # scene/goal readers) silently ran its fallback. Cached runs older than this are never reused (b1ec584).
+    "runs_after": "2026-11-28 21:27",
     "profiles": ["public", "eval"],
 }
 SPLITS = ("public", "proxy", "wider")
+TASK_DIRS = (REPO_ROOT / "tools" / "tasks_extra", REPO_ROOT / "pack" / "engine" / "rc_engine" / "assets" / "tasks")
 RANKED_SPLITS = ("proxy", "wider")
 MAX_STEPS = 1200
 ACT_BUDGET_S = 60.0  # the judge's cumulative /act seconds per repetition (EngineExchange dashboard, BOARD 16:10)
@@ -74,6 +85,7 @@ MEMORY_MARGIN = 0.85
 FAILURE_P = 0.05  # policy-failure excess over banked must be this significant to fail the gate
 ACT_GATE_S = 54.0  # gate: max /act seconds per rep, 10% under the limit (the judge's CPU may be slower than Modal's)
 BOOTSTRAP_ROUNDS = 4000
+MIN_GAIN = 1.0  # ranked points: identical completions with slightly better Q/steps give a tight CI but no real gain
 CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
 # Rep-ending failures on the policy's side (the judge shows them per hidden task: EE #38/#93 had policy_timeout).
@@ -163,6 +175,47 @@ def split_of(task: str, profile: str, suite: dict[str, Any] = SUITE) -> str:
     return "public" if task in suite["public_tasks"] else "proxy"
 
 
+def goal_kind(goal: dict[str, Any]) -> str:
+    seat, part = str(goal.get("seat", "")), str(goal.get("part", ""))
+    if goal.get("on"):
+        return "through_washer" if seat.startswith("bore") else "on_bolt"
+    if goal.get("pose") == "standing":
+        return "standing"
+    if seat == "tray":
+        return "tray"
+    if seat.startswith("bore"):
+        return "washer_hole" if part == "washer" else "hole"
+    return "pocket" if seat.startswith("hex") else "other"
+
+
+_SHAPES: dict[str, str] = {}
+
+
+def task_shape(task: str) -> str:
+    """The task's goal shape: its single goal's kind (tray, hole, pocket, washer_hole, standing, on_bolt), or "multi"
+    for two or more goals. Every shape weighs the same in the ranking: the hidden tasks' shapes are unknown."""
+    if task not in _SHAPES:
+        goals: list[dict[str, Any]] = []
+        for folder in TASK_DIRS:
+            path = folder / f"{task}.json"
+            if path.is_file():
+                data = json.loads(path.read_text())
+                goals = data.get("goals") or (data.get("variants") or [{}])[0].get("goals") or []
+                break
+        _SHAPES[task] = "multi" if len(goals) > 1 else (goal_kind(goals[0]) if goals else "unknown")
+    return _SHAPES[task]
+
+
+def shape_balanced(rows: list[dict[str, Any]]) -> tuple[float, dict[str, dict[str, Any]]]:
+    """Mean over goal shapes of each shape's mean points, and the per-shape table."""
+    by: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by.setdefault(task_shape(r["task"]), []).append(r)
+    table = {s: {"n": len(rs), "completed": sum(1 for r in rs if r["success"]),
+                 "mean_points": statistics.fmean(r["points"] for r in rs)} for s, rs in sorted(by.items())}
+    return (statistics.fmean(v["mean_points"] for v in table.values()) if table else 0.0), table
+
+
 def estimated_points(row: dict[str, Any]) -> float:
     """The judged per-rep points: 70 + Q * (5 + 10 * log2(1200 / steps)) when completed; else the runner's partial
     credit (< 15). The runner's own `score` wins when present (it is the judged number); this is the cross-check."""
@@ -242,6 +295,8 @@ def summarize(episodes: list[dict[str, Any]], suite: dict[str, Any] = SUITE) -> 
     out = {s: split_metrics(rows) for s, rows in groups.items()}
     ranked = [r for s in RANKED_SPLITS for r in groups[s]]
     out["ranked"] = split_metrics(ranked)
+    out["ranked"]["raw_mean_points"] = out["ranked"]["mean_points"]
+    out["ranked"]["mean_points"], out["shapes"] = shape_balanced(ranked)  # the ranking number
     out["all"] = split_metrics(episodes)
     return out
 
@@ -265,12 +320,18 @@ def paired_bootstrap(cand: dict[Key, dict[str, Any]], base: dict[Key, dict[str, 
     for k in shared:
         by_task.setdefault(k[0], []).append(cand[k]["points"] - base[k]["points"])
     tasks = sorted(by_task)
-    delta = statistics.fmean(d for t in tasks for d in by_task[t])
+    strata: dict[str, list[float]] = {}  # shape -> per-task mean deltas
+    for task in tasks:
+        strata.setdefault(task_shape(task), []).append(statistics.fmean(by_task[task]))
+
+    def balanced(groups: dict[str, list[float]]) -> float:
+        return statistics.fmean(statistics.fmean(v) for v in groups.values())
+
+    delta = balanced(strata)
     rng = random.Random(seed)
     means = []
     for _ in range(rounds):
-        sample = [d for t in rng.choices(tasks, k=len(tasks)) for d in by_task[t]]
-        means.append(statistics.fmean(sample))
+        means.append(balanced({s: rng.choices(v, k=len(v)) for s, v in strata.items()}))
     means.sort()
     tail = (1 - level) / 2
     lo = means[int(tail * rounds)]
@@ -280,23 +341,30 @@ def paired_bootstrap(cand: dict[Key, dict[str, Any]], base: dict[Key, dict[str, 
 
 # ---------------------------------------------------------------- results files
 
-def result_path(cand: Candidate) -> Path:
-    return RESULTS / f"{cand.name}.json"
+def result_path(cand: Candidate, image: str = "scripted") -> Path:
+    root = RESULTS if image == "scripted" else RESULTS / image
+    return root / f"{cand.name}.json"
 
 
-def load_result(cand: Candidate) -> dict[str, Any] | None:
-    path = result_path(cand)
-    if not path.is_file():
-        return None
-    data = json.loads(path.read_text())
-    same = (data.get("sha", "")[:7] == cand.sha[:7] and data.get("revision", "")[:7] == cand.revision[:7]
-            and data.get("suite_version") == SUITE["version"])
-    return data if same else None
+def load_result(cand: Candidate, image: str | None = None) -> dict[str, Any] | None:
+    for mode in IMAGES if image is None else (image,):
+        path = result_path(cand, mode)
+        if not path.is_file():
+            continue
+        data = json.loads(path.read_text())
+        if (data.get("sha", "")[:7] == cand.sha[:7] and data.get("revision", "")[:7] == cand.revision[:7]
+                and data.get("suite_version") == SUITE["version"] and data.get("image", "scripted") == mode):
+            return data
+    return None
 
 
 def save_result(cand: Candidate, data: dict[str, Any]) -> None:
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    result_path(cand).write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+    image = data.get("image", "scripted")
+    previous = load_result(cand, image) or {}
+    official = {k: previous[k] for k in ("official", "official_id", "official_public") if k in previous}
+    path = result_path(cand, image)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**official, **data}, indent=1, sort_keys=True) + "\n")
 
 
 def load_banked() -> dict[str, Any] | None:
@@ -384,8 +452,9 @@ def on_origin(sha: str) -> list[str]:
 
 # ---------------------------------------------------------------- eval
 
-def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) -> dict[str, Any]:
-    """Score the candidate on every suite profile (cached runs reused), save arena/results/<name>.json."""
+def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
+             image: str = "scripted") -> dict[str, Any]:
+    """Score the candidate on every suite profile (cached runs reused), save the result for this image."""
     from concurrent.futures import ThreadPoolExecutor
 
     from tools.eval.gate import LAUNCH_GAP_S, Arm, cached_run, run_arm
@@ -396,26 +465,35 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) ->
         raise SystemExit(f"[arena] local pack is {pack}, suite v{SUITE['version']} needs {SUITE['pack']}")
     sha = full_sha(cand)
     check_manifest(cand, sha)
-    arm = Arm(cand.name, sha, cand.revision)
+    arm = Arm(cand.name, sha, cand.revision, image)
     tasks, seeds = all_tasks(), SUITE["seeds"]
     sources: dict[str, Path] = {}
     todo = []
     for profile in SUITE["profiles"]:
-        hit = cached_run(arm, tasks, seeds, profile, pack) or same_tree_run(sha, cand, tasks, seeds, profile, pack)
+        hit = cached_run(arm, tasks, seeds, profile, pack) or same_tree_run(sha, cand, tasks, seeds, profile, pack, image)
+        if hit is not None and not fresh_enough(hit, image):
+            print(f"[arena] {cand.name}/{profile}: ignoring {hit.name} (before the eval-image fix)", flush=True)
+            hit = None
         if hit is not None and _same_weights_repo(hit, cand):
             sources[profile] = hit
             print(f"[arena] {cand.name}/{profile}: reusing {hit.relative_to(REPO_ROOT)}", flush=True)
         else:
             todo.append(profile)
     if todo:
-        per_arm = max(1, gpus // len(todo))
+        if image == "v13-learned":
+            pairs = 1
+        gpus = min(gpus, MAX_ARENA_GPUS, max_gpus(MAX_ARENA_GPUS))
+        if gpus < 1:
+            raise SystemExit("[arena] --gpus must be at least 1")
+        workers = min(gpus, len(todo))
+        per_arm = gpus // workers
         args = argparse.Namespace(per_arm_gpus=per_arm, weights_repo=cand.weights_repo, tasks=",".join(tasks),
                                   seeds=",".join(map(str, seeds)), pairs=pairs, shard_size=shard_size)
         stamp = time.strftime("%H%M%S")
         print(f"[arena] {cand.tag}: running {', '.join(todo)} ({len(tasks) * len(seeds)} episodes each, "
               f"{per_arm} GPUs each)", flush=True)
         RUNS.mkdir(exist_ok=True)
-        with ThreadPoolExecutor(max_workers=len(todo)) as pool:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {p: pool.submit(run_arm, arm, p, f"arena{stamp}-{cand.name}-{p}", args, i * LAUNCH_GAP_S)
                        for i, p in enumerate(todo)}
             for profile, future in futures.items():
@@ -435,10 +513,10 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8) ->
                           "renderers": payload.get("renderers"), "wall_seconds": payload.get("wall_seconds")}
     expected = len(tasks) * len(seeds) * len(SUITE["profiles"])
     data = {"name": cand.name, "owner": cand.owner, "branch": cand.branch, "sha": sha, "weights_repo":
-            cand.weights_repo, "revision": cand.revision, "suite_version": SUITE["version"], "pack": pack,
+            cand.weights_repo, "revision": cand.revision, "suite_version": SUITE["version"], "pack": pack, "image": image,
             "evaluated": time.strftime("%a %H:%M"), "expected": expected, "complete": len(episodes) >= 0.95 * expected,
             "runs": infra, "metrics": summarize(episodes), "episodes": episodes,
-            "gate": (load_result(cand) or {}).get("gate")}
+            "gate": (load_result(cand, image) or {}).get("gate")}
     save_result(cand, data)
     m = data["metrics"]["ranked"]
     print(f"[arena] {cand.name}: ranked {m['mean_points']:.2f} pts, {m['completed']}/{m['n']} done, "
@@ -453,7 +531,7 @@ def policy_tree(ref: str) -> str:
 
 
 def same_tree_run(sha: str, cand: Candidate, tasks: list[str], seeds: list[int], profile: str,
-                  pack: str) -> Path | None:
+                  pack: str, image: str = "scripted") -> Path | None:
     """A complete earlier run of a different commit with the identical policy tree (e.g. a BOARD-only commit)."""
     from dataclasses import replace
 
@@ -471,9 +549,20 @@ def same_tree_run(sha: str, cand: Candidate, tasks: list[str], seeds: list[int],
         if not commit or commit.endswith("+dirty") or policy_tree(commit) != want:
             continue
         other = git("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", check=False)
-        if other and matches(payload, replace(Arm(cand.name, other, cand.revision)), tasks, seeds, profile, pack):
+        if other and matches(payload, replace(Arm(cand.name, other, cand.revision, image)), tasks, seeds, profile, pack):
             return path.parent
     return None
+
+
+def fresh_enough(run: Path, image: str = "scripted") -> bool:
+    """Only scripted runs made with the fixed eval image count (SUITE["runs_after"]). The judged v13 image always had
+    torchvision, so v13-learned runs are valid whenever they were made."""
+    if image != "scripted":
+        return True
+    import datetime as dt
+
+    cutoff = dt.datetime.strptime(SUITE["runs_after"], "%Y-%m-%d %H:%M").timestamp()
+    return (run / "episodes.json").stat().st_mtime >= cutoff
 
 
 def _same_weights_repo(run: Path, cand: Candidate) -> bool:
@@ -494,11 +583,11 @@ def check_renderer(payload: dict[str, Any], run: Path) -> None:
 
 # ---------------------------------------------------------------- gate
 
-def gate(cand: Candidate, skip_tests: bool = False) -> dict[str, Any]:
-    """Pass/fail checks required for submission. Writes the verdict into arena/results/<name>.json."""
-    result = load_result(cand)
+def gate(cand: Candidate, skip_tests: bool = False, image: str = "scripted") -> dict[str, Any]:
+    """Pass/fail checks required for submission. Writes the verdict into the selected result."""
+    result = load_result(cand, image)
     if result is None:
-        raise SystemExit(f"[arena] {cand.name}: evaluate it on suite v{SUITE['version']} first")
+        raise SystemExit(f"[arena] {cand.name}: evaluate it on suite v{SUITE['version']} with --image {image} first")
     sha = full_sha(cand)
     checks: dict[str, dict[str, Any]] = {}
     tree = worktree(sha)
@@ -535,7 +624,7 @@ def worktree(sha: str) -> Path:
 UV_TEST = ["uv", "run", "--no-project", "--python", "3.12", "--with", "pytest", "--with", "huggingface_hub>=1.0,<2",
            "--with", "numpy", "--with", "safetensors", "--with", "opencv-python-headless", "--with", "scipy",
            "--with", "mujoco==4.0.1", "--with", "pillow==13.0.0", "--with", "mink", "--with", "daqp",
-           "--with", "qpsolvers", "--with", "torch", "--with", "httpx==0.28.1"]
+           "--with", "qpsolvers", "--with", "torch", "--with", "torchvision", "--with", "httpx==0.28.1"]
 
 
 NOISE = ("Fetching ", "it/s]", "Installed ", "Downloading", "Resolved ")
@@ -720,13 +809,18 @@ def board() -> str:
         f"{len(SUITE['proxy_tasks'])} tasks_extra tasks × seeds {SUITE['seeds']} × profiles "
         f"{' + '.join(SUITE['profiles'])}, judged mode (1,200 steps, {ACT_BUDGET_S:.0f} s /act budget, as judged). Splits: public = "
         "public tasks, public profile; proxy = tasks_extra, public profile; wider = every task, our `eval` profile. "
-        "**Ranked by mean judged points over proxy + wider.** Points per rep = 70 + Q·(5 + 10·log2(1200/steps)) when "
-        "completed, < 15 otherwise. Δ = paired, task-resampled bootstrap vs the banked best (promotion needs the CI "
+        "**Ranked by shape-balanced mean judged points over proxy + wider** (each goal shape: tray, hole, pocket, "
+        "washer_hole, standing, on_bolt, multi, weighs the same; v1 ranked the plain mean and over-rewarded tray). Points per rep = 70 + Q·(5 + 10·log2(1200/steps)) when "
+        "completed, < 15 otherwise. Δ = paired, shape-stratified task bootstrap vs the banked best (promotion needs the CI "
         "above 0 and gate PASS).",
         "",
         f"**Banked best:** {banked_line}",
         "",
         *head, *lines,
+        "",
+        "## Per goal shape (proxy + wider: completed/n · mean pts)",
+        "",
+        *shape_lines(),
         "",
         "## Proxy vs official",
         "",
@@ -737,53 +831,119 @@ def board() -> str:
     return text
 
 
+def shape_lines() -> list[str]:
+    rows = [(c, load_result(c)) for c in candidates()]
+    rows = [(c, r) for c, r in rows if r and r["metrics"].get("shapes")]
+    shapes = sorted({s for _, r in rows for s in r["metrics"]["shapes"]})
+    if not rows:
+        return ["–"]
+    out = ["| candidate | " + " | ".join(shapes) + " |", "|---|" + "---|" * len(shapes)]
+    for cand, res in sorted(rows, key=lambda cr: -cr[1]["metrics"]["ranked"]["mean_points"]):
+        cells = []
+        for s in shapes:
+            v = res["metrics"]["shapes"].get(s)
+            cells.append("–" if v is None else f"{v['completed']}/{v['n']} · {v['mean_points']:.1f}")
+        out.append(f"| {cand.name} | " + " | ".join(cells) + " |")
+    return out
+
+
+def predicted_official(metrics: dict[str, Any]) -> float:
+    """The judged total from the suite: 2 public tasks (weight 1) at the public split's mean, 4 hidden (weight 1.5)
+    at the shape-balanced proxy + wider mean."""
+    return (2 * metrics["public"]["mean_points"] + 6 * metrics["ranked"]["mean_points"]) / 8
+
+
 def proxy_gap_lines() -> list[str]:
-    rows = ["| candidate | ranked proxy pts | public split pts | official total | official public | gap (official - "
-            "proxy) | submission id |", "|---|---|---|---|---|---|---|"]
+    rows = ["| candidate | ranked proxy pts | public split pts | predicted official | official total | official public | "
+            "gap (official - predicted) | submission id |", "|---|---|---|---|---|---|---|---|"]
     for cand in candidates():
-        res = load_result(cand)
-        if not res or res.get("official") is None:
-            continue
-        o = res["official"]
-        proxy = res["metrics"]["ranked"]["mean_points"]
-        rows.append(f"| {cand.name} | {proxy:.2f} | {res['metrics']['public']['mean_points']:.2f} | {o} | "
-                    f"{res.get('official_public', '–')} | {float(o) - proxy:+.2f} | {res.get('official_id', '–')} |")
+        for image in IMAGES:
+            res = load_result(cand, image)
+            if not res or res.get("official") is None:
+                continue
+            o = res["official"]
+            proxy = res["metrics"]["ranked"]["mean_points"]
+            pred = predicted_official(res["metrics"])
+            name = cand.name if image == "scripted" else f"{cand.name} ({image})"
+            rows.append(f"| {name} | {proxy:.2f} | {res['metrics']['public']['mean_points']:.2f} | {pred:.2f} | {o} | "
+                        f"{res.get('official_public', '–')} | {float(o) - pred:+.2f} | {res.get('official_id', '–')} |")
     return rows if len(rows) > 2 else ["No official results recorded yet (`python -m tools.eval.arena official`)."]
 
 
-def select() -> dict[str, Any]:
-    """Best gated candidate on this suite vs the banked best -> arena/NEXT_SUBMISSION.json. Run after every gate PASS
-    and hourly; Devin submits from it once the commit is on origin/main and the rolling 60-min cooldown is over."""
-    banked = load_banked()
-    base_rows = keyed(banked["episodes"]) if banked and banked.get("suite_version") == SUITE["version"] else {}
+def banked_baseline(banked: dict[str, Any] | None, mode: str) -> dict[str, Any] | None:
+    """The banked best measured on `mode`: banked.json itself when it was recorded on that image, else the banked
+    candidate's own result for that image (same commit + weights, e.g. re-scored on v13-learned), else None."""
+    if not banked or banked.get("suite_version") != SUITE["version"]:
+        return None
+    if banked.get("image", "scripted") == mode:
+        return banked
+    for cand in candidates():
+        if cand.sha[:7] == banked["sha"][:7] and cand.revision[:7] == banked["revision"][:7]:
+            res = load_result(cand, mode)
+            if res:
+                return res
+    return None
+
+
+def decide(mode: str, banked: dict[str, Any] | None) -> dict[str, Any]:
+    """One image's decision: its best gated candidate vs the banked best measured on the same image. Scripted and
+    v13-learned rows are different measurements, so a decision never compares across them."""
+    base = banked_baseline(banked, mode)
+    decision: dict[str, Any] = {"at": time.strftime("%a %H:%M"), "suite_version": SUITE["version"], "image": mode,
+                                "banked_image": (banked or {}).get("image", "scripted"),
+                                "cross_image": bool(banked) and base is None,
+                                "banked": banked and {k: banked[k] for k in ("name", "sha", "weights_repo", "revision")}}
     pool = []
     for cand in candidates():
-        res = load_result(cand)
+        res = load_result(cand, mode)
         if res and res.get("complete") and (res.get("gate") or {}).get("verdict") == "PASS":
             pool.append((res["metrics"]["ranked"]["mean_points"], cand, res))
-    decision: dict[str, Any] = {"at": time.strftime("%a %H:%M"), "suite_version": SUITE["version"],
-                                "banked": banked and {k: banked[k] for k in ("name", "sha", "weights_repo", "revision")}}
     if not pool:
-        decision.update(action="keep", reason="no evaluated candidate with gate PASS")
+        return {**decision, "action": "keep", "reason": f"no evaluated {mode} candidate with gate PASS"}
+    pool.sort(key=lambda entry: -entry[0])
+    score, cand, res = pool[0]
+    if banked and res["sha"][:7] == banked["sha"][:7] and res["revision"][:7] == banked["revision"][:7]:
+        return {**decision, "action": "keep", "reason": f"best gated {mode} candidate {cand.name} is the banked best"}
+    base_rows = keyed(base["episodes"]) if base else {}
+    ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
+    better = ci is None or (ci["lo"] is not None and ci["lo"] > 0 and ci["delta"] >= MIN_GAIN)
+    # Until the suite is calibrated against official hidden scores, hidden-proxy gains alone never promote:
+    # the public split (which matched official to 0.2 pts on #114) must not get worse either.
+    public_ok = (base is None or not SUITE.get("hidden_proxy_uncalibrated")
+                 or res["metrics"]["public"]["mean_points"] >= base["metrics"]["public"]["mean_points"] - 1e-9)
+    decision.update(candidate=cand.name, sha=res["sha"], weights_repo=cand.weights_repo, revision=cand.revision,
+                    ranked_points=score, banked_points=base["metrics"]["ranked"]["mean_points"] if base else None,
+                    ci=ci, on_origin=on_origin(res["sha"]))
+    if banked and base is None:
+        decision.update(action="blocked", reason=f"{cand.name} ({mode}): the banked best has no {mode} row; score it "
+                                                  f"on {mode} first (never compared across images)")
+    elif better and not public_ok:
+        decision.update(action="keep", reason=f"{cand.name}: hidden-proxy gain but public split "
+                        f"{res['metrics']['public']['mean_points']:.1f} < banked "
+                        f"{base['metrics']['public']['mean_points']:.1f} (proxy uncalibrated: #114 hidden 0.00)")
+    elif not better:
+        decision.update(action="keep", reason=f"{cand.name} not better than banked by ≥ {MIN_GAIN:g} pt beyond "
+                                               f"seed noise (Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, {ci['hi']:+.2f}])")
+    elif not decision["on_origin"]:
+        decision.update(action="blocked", reason=f"{cand.name} commit is on no origin branch")
     else:
-        pool.sort(key=lambda t: -t[0])
-        score, cand, res = pool[0]
-        if banked and res["sha"] == banked["sha"] and res["revision"][:7] == banked["revision"][:7]:
-            decision.update(action="keep", reason=f"best gated candidate {cand.name} is the banked best")
-        else:
-            ci = paired_bootstrap(keyed(res["episodes"]), base_rows) if base_rows else None
-            better = ci is None or (ci["lo"] is not None and ci["lo"] > 0)
-            decision.update(candidate=cand.name, sha=res["sha"], weights_repo=cand.weights_repo,
-                            revision=cand.revision, ranked_points=score,
-                            banked_points=banked["metrics"]["ranked"]["mean_points"] if banked else None, ci=ci,
-                            on_origin=on_origin(res["sha"]))
-            if not better:
-                decision.update(action="keep", reason=f"{cand.name} not better than banked beyond seed noise "
-                                                       f"(Δ {ci['delta']:+.2f}, CI [{ci['lo']:+.2f}, {ci['hi']:+.2f}])")
-            elif not decision["on_origin"]:
-                decision.update(action="blocked", reason=f"{cand.name} commit is on no origin branch")
-            else:
-                decision.update(action="submit", reason="beats banked beyond seed noise, gate PASS")
+        decision.update(action="submit", reason="beats banked beyond seed noise, gate PASS")
+    return decision
+
+
+def select(image: str | None = None) -> dict[str, Any]:
+    """Best gated candidate vs the banked best -> arena/NEXT_SUBMISSION.json, decided per image (each against the
+    banked best measured on that image). Run after every gate PASS and hourly; Devin submits from it once the commit
+    is on origin/main and the rolling 60-min cooldown is over."""
+    banked = load_banked()
+    decisions = [decide(mode, banked) for mode in ((image,) if image else IMAGES)]
+    submits = [d for d in decisions if d["action"] == "submit"]
+    if submits:  # the biggest gain over the banked best; with nothing banked, the highest ranked score
+        decision = max(submits, key=lambda d: ((d.get("ci") or {}).get("delta") or 0.0, d["ranked_points"]))
+    else:
+        banked_image = (banked or {}).get("image", "scripted")
+        decision = next((d for d in decisions if d["image"] == banked_image), decisions[0])
+    decision["other_images"] = {d["image"]: f"{d['action']}: {d['reason']}" for d in decisions if d is not decision}
     NEXT.write_text(json.dumps(decision, indent=1) + "\n")
     print(json.dumps(decision, indent=1), flush=True)
     if decision["action"] == "submit":
@@ -794,8 +954,22 @@ def select() -> dict[str, Any]:
     return decision
 
 
-def record_official(cand: Candidate, score: float, submission_id: str, public: float | None) -> None:
-    res = load_result(cand)
+def record_official(cand: Candidate, score: float, submission_id: str, public: float | None,
+                    image: str | None = None) -> None:
+    if image is None:
+        handoff = json.loads(NEXT.read_text()) if NEXT.is_file() else {}
+        if (handoff.get("action") == "submit" and handoff.get("candidate") == cand.name
+                and handoff.get("sha", "")[:7] == cand.sha[:7] and handoff.get("revision", "")[:7] == cand.revision[:7]
+                and handoff.get("weights_repo") == cand.weights_repo):
+            image = handoff.get("image", "scripted")
+    if image is None:
+        results = [res for mode in IMAGES if (res := load_result(cand, mode)) is not None]
+        if len(results) > 1:
+            raise SystemExit(f"[arena] {cand.name} has results for multiple images and no matching submission "
+                             "handoff; specify --image")
+        res = results[0] if results else None
+    else:
+        res = load_result(cand, image)
     if res is None:
         raise SystemExit(f"[arena] {cand.name} has no suite v{SUITE['version']} result")
     res.update(official=score, official_id=submission_id, official_public=public)
@@ -804,20 +978,30 @@ def record_official(cand: Candidate, score: float, submission_id: str, public: f
     if banked is None or score > float(banked.get("official") or -1):
         BANKED.write_text(json.dumps({**{k: res[k] for k in ("name", "sha", "weights_repo", "revision",
                                                               "suite_version", "metrics", "episodes")},
+                                      "image": res.get("image", "scripted"),
                                       "official": score, "official_id": submission_id}, indent=1) + "\n")
         print(f"[arena] banked best is now {cand.name} (official {score})", flush=True)
 
 
-def bank(cand: Candidate, official: float | None, submission_id: str) -> None:
-    """Set the banked best directly (bootstrap: the submission already scored before the arena existed)."""
-    res = load_result(cand)
+def bank(cand: Candidate, official: float | None, submission_id: str, image: str | None = None) -> None:
+    """Set the banked best directly (e.g. a submission scored on a path the arena didn't hand off). With results for
+    more than one image, `image` is required: the banked row is the measurement of what was submitted."""
+    if image is None:
+        results = [res for mode in IMAGES if (res := load_result(cand, mode)) is not None]
+        if len(results) > 1:
+            raise SystemExit(f"[arena] {cand.name} has results for {len(results)} images; specify --image")
+        res = results[0] if results else None
+    else:
+        res = load_result(cand, image)
     if res is None:
-        raise SystemExit(f"[arena] {cand.name} has no suite v{SUITE['version']} result")
+        raise SystemExit(f"[arena] {cand.name} has no suite v{SUITE['version']} result"
+                         + (f" for image {image}" if image else ""))
     if official is not None:
         res.update(official=official, official_id=submission_id)
         save_result(cand, res)
     BANKED.write_text(json.dumps({**{k: res[k] for k in ("name", "sha", "weights_repo", "revision", "suite_version",
                                                           "metrics", "episodes")},
+                                  "image": res.get("image", "scripted"),
                                   "official": official, "official_id": submission_id}, indent=1) + "\n")
 
 
@@ -875,23 +1059,29 @@ def main(argv: list[str] | None = None) -> int:
                      help="score the branch merged onto origin/main (pushed as arena/<name>): what would be submitted")
     ev = sub.add_parser("eval")
     ev.add_argument("names", nargs="*")
-    ev.add_argument("--gpus", type=int, default=max_gpus(20))
+    ev.add_argument("--gpus", type=int, default=min(MAX_ARENA_GPUS, max_gpus(MAX_ARENA_GPUS)))
+    ev.add_argument("--image", choices=IMAGES, default="scripted",
+                    help="v13-learned uses the judged v13 policy dependencies and one policy per GPU")
     gt = sub.add_parser("gate")
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
+    gt.add_argument("--image", choices=IMAGES, default="scripted")
     sub.add_parser("board")
-    sub.add_parser("select")
+    sel = sub.add_parser("select")
+    sel.add_argument("--image", choices=IMAGES, help="restrict selection to this image (default: all images)")
     of = sub.add_parser("official")
     of.add_argument("name")
     of.add_argument("--score", type=float, required=True)
     of.add_argument("--id", required=True)
     of.add_argument("--public", type=float, default=None)
+    of.add_argument("--image", choices=IMAGES)
     bk = sub.add_parser("bank")
     bk.add_argument("name")
     bk.add_argument("--official", type=float, default=None)
     bk.add_argument("--id", default="")
+    bk.add_argument("--image", choices=IMAGES, help="required when the candidate has results for several images")
     cy = sub.add_parser("cycle")
-    cy.add_argument("--gpus", type=int, default=max_gpus(20))
+    cy.add_argument("--gpus", type=int, default=min(MAX_ARENA_GPUS, max_gpus(MAX_ARENA_GPUS)))
     args = ap.parse_args(argv)
 
     if args.cmd == "list":
@@ -899,23 +1089,23 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "register":
         register(args)
     elif args.cmd == "eval":
-        for cand in [by_name(n) for n in args.names] or [c for c in candidates() if load_result(c) is None]:
-            evaluate(cand, args.gpus)
+        for cand in [by_name(n) for n in args.names] or [c for c in candidates() if load_result(c, args.image) is None]:
+            evaluate(cand, args.gpus, image=args.image)
         board()
     elif args.cmd == "gate":
-        verdict = gate(by_name(args.name), skip_tests=args.skip_tests)["verdict"]
+        verdict = gate(by_name(args.name), skip_tests=args.skip_tests, image=args.image)["verdict"]
         board()
         if verdict == "PASS":  # the cooldown is a rolling 60 min, so a gated winner is handed off at once
-            select()
+            select(image=args.image)
     elif args.cmd == "board":
         print(board())
     elif args.cmd == "select":
-        select()
+        select(image=args.image)
     elif args.cmd == "official":
-        record_official(by_name(args.name), args.score, args.id, args.public)
+        record_official(by_name(args.name), args.score, args.id, args.public, image=args.image)
         board()
     elif args.cmd == "bank":
-        bank(by_name(args.name), args.official, args.id)
+        bank(by_name(args.name), args.official, args.id, image=args.image)
         board()
     elif args.cmd == "cycle":
         fresh = [c for c in candidates() if load_result(c) is None]

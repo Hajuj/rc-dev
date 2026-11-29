@@ -35,8 +35,9 @@ except ImportError as exc:  # dev-only: Modal is not in the judged image, which 
     raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
 
 from tools.eval.modal_engine import GPU, EngineProcesses, gl_renderer
-from tools.eval.shards import (Job, by_task, judged_pins, lanes, parse_seeds, planned_cost_usd, resolve_tasks,
-                               shard_jobs)
+from tools.run_meta import app_tags, max_gpus
+from tools.eval.shards import (POLICY_PACKAGES, Job, by_task, judged_pins, lanes, parse_seeds, planned_cost_usd,
+                               resolve_tasks, shard_jobs)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACK_DIR = Path(os.environ.get("RC_PACK_DIR", REPO_ROOT / "pack"))
@@ -48,16 +49,18 @@ WARMUP_ACTS = 3
 ENGINE_READY_S = 90.0  # engines are ready in seconds, but ~1 start in 4 hangs in warm-up: restart it in place
 ENGINE_RESTARTS = 2
 SHARD_RETRIES = 2  # infra errors only: a shard that raises (engine never ready, container lost) runs again
-MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS", "10"))
+# RC_EVAL_MAX_CONTAINERS (set per arm by gate/arena) wins; else the workspace-wide RC_MODAL_MAX_GPUS; else 10.
+MAX_CONTAINERS = int(os.environ.get("RC_EVAL_MAX_CONTAINERS") or max_gpus(10))
+EVAL_IMAGE = os.environ.get("RC_EVAL_IMAGE", "scripted")
+V13_IMAGE = "ghcr.io/lucasucal/rc-policy@sha256:35798e9e7beb1bad67e375b3b8b6ad4173672dd4bd72c33e182bfba9ea3850f4"
+LEARNED = EVAL_IMAGE == "v13-learned"
 # GPU fallbacks in order: L4s alone queued 10-13 min, and any NVIDIA GPU renders through EGL. RC_ENGINE_GPU=none: CPU.
 GPUS: list[str] | None = None if GPU is None else [
-    g.strip() for g in os.environ.get("RC_EVAL_GPUS", f"{GPU},A10G,L40S").split(",") if g.strip()]
+    g.strip() for g in os.environ.get("RC_EVAL_GPUS", "L40S" if LEARNED else f"{GPU},A10G,L40S").split(",")
+    if g.strip()]
 # Score a committed policy (e.g. the last submission, for the pre-submit gate) instead of the working tree.
 SOURCE_COMMIT = os.environ.get("RC_EVAL_COMMIT", "")
 POLICY_PATHS = ("policy", "rc_sdk", "manifest.json")
-# What policy/ and the runner import, at the judged image's versions (the rest of the lock is not needed here).
-POLICY_PACKAGES = ("numpy", "scipy", "mujoco", "opencv-contrib-python-headless", "pillow", "torch", "safetensors",
-                   "mink", "daqp", "qpsolvers", "httpx", "huggingface-hub")
 SKIP = ["**/__pycache__", "**/.pytest_cache"]
 
 
@@ -77,10 +80,16 @@ def policy_source() -> Path:
 
 SOURCE = policy_source()
 
+base_image = (modal.Image.from_registry(V13_IMAGE, add_python=None).entrypoint([]).dockerfile_commands("USER root")
+              if LEARNED else modal.Image.debian_slim(python_version="3.12"))
+base_image = base_image.apt_install("libegl1", "libgl1", "libglx-mesa0", "libgl1-mesa-dri", "libosmesa6")
+if LEARNED:
+    base_image = base_image.env({"HF_HUB_OFFLINE": "0", "HF_DATASETS_OFFLINE": "0", "TRANSFORMERS_OFFLINE": "0"})
+else:
+    base_image = base_image.pip_install(*(judged_pins(LOCK, POLICY_PACKAGES) if modal.is_local() else []))
+
 eval_image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .apt_install("libegl1", "libgl1", "libglx-mesa0", "libgl1-mesa-dri", "libosmesa6")
-    .pip_install(*(judged_pins(LOCK, POLICY_PACKAGES) if modal.is_local() else []))
+    base_image
     .env({
         "NVIDIA_DRIVER_CAPABILITIES": "all",
         "PYTHONUNBUFFERED": "1",
@@ -97,7 +106,7 @@ eval_image = (
     .add_local_dir(REPO_ROOT / "tools", "/root/tools", ignore=SKIP)  # the harness itself: always this checkout
 )
 
-app = modal.App("rc-eval")
+app = modal.App("rc-eval", tags=app_tags("rc-eval"))
 
 
 def _run_lane(engine_url: str, policy_url: str, jobs: list[Job], settings: dict[str, Any]) -> tuple[list, list]:
@@ -154,7 +163,8 @@ def _local_meta(weights_repo: str, sha: str) -> dict[str, str]:
     from tools.eval.run_eval import _git_commit, _pack_revision
 
     commit = _git("rev-parse", "--short", SOURCE_COMMIT).decode().strip() if SOURCE_COMMIT else _git_commit()
-    return {"commit": commit, "pack": _pack_revision(), "weights": f"{weights_repo}@{sha[:7]}"}
+    return {"commit": commit, "pack": _pack_revision(), "weights": f"{weights_repo}@{sha[:7]}",
+            "image": EVAL_IMAGE}
 
 
 @app.local_entrypoint()
@@ -169,6 +179,8 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit("the engine refuses options.room with the eval profile")
     if profile not in ("public", "eval"):
         raise SystemExit(f"--profile must be public or eval, got {profile!r}")
+    if LEARNED and (pairs != 1 or not GPUS):
+        raise SystemExit("v13-learned requires one policy per GPU (--pairs 1) and a CUDA GPU")
     repo = resolve_repo_id(weights_repo)
     config = EvalConfig(resolve_tasks(tasks), parse_seeds(seeds), profile, room or None, act_budget, max_steps or None)
     shards = shard_jobs(config.tasks, config.seeds, shard_size)

@@ -1,0 +1,8 @@
+name: goal-reader-v2
+owner: Mohamad
+branch: arch/goal-reader
+sha: 9360c16eea2cc5bbca92478cc34f018f98c7676a
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: main c06ff85 with PR #31: goal-image reader wired into TeamPolicy (parser keeps order, confident reader fixes which parts move and where)

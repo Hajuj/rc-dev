@@ -1,0 +1,8 @@
+name: bolt7-fasta
+owner: Ricktho
+branch: arch/scene-cand
+sha: da204bf1d2d92379412c77c06f4f85809536a8e7
+weights_repo: JobSeekers/rc-policy-weights-fastA
+revision: ec4d10d9801320905ad09b2272c7632adfe0b31e
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: banked bolt-7 code unchanged + c5bf134 weights with config.json speed only (cart_speed_mps 0.40, bolt_motion_speed_mps 0.40, bolt_joint_step_rad 0.035). Local 5-scene A/B public: 5/5 done, mean 94.1 vs 91.3 pts.

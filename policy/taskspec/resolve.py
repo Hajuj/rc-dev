@@ -162,10 +162,12 @@ def resolve(program: Program, scene: SceneEstimate) -> TaskSpec:
     notes: list[str] = []
     confidence = 1.0 if program.steps else 0.0
     used: set[str] = set()
+    excluded: list[str] = []
     for ref in program.avoid:                  # "the nut stays put": never pick it
         avoided = _pick(ref, scene, used, avoid=True)
         if avoided.part is not None and avoided.confidence >= 1.0:
             used.add(avoided.part.track_id)
+            excluded.append(avoided.part.track_id)
     previous: list[PartEstimate] = []
     for step in program.steps:
         picks = _expand(step.part, scene, used, previous)
@@ -190,5 +192,19 @@ def resolve(program: Program, scene: SceneEstimate) -> TaskSpec:
             confidence = min(confidence, pick.confidence, seat_conf)
             pose = POSE_STANDING if step.pose == POSE_STANDING else ""
             placements.append(Placement(part.track_id if part else "", seat_id, seat_kind, on=on_id, pose=pose))
-    return TaskSpec(tuple(placements), ordered=program.ordered, instruction=program.text,
-                    confidence=confidence, notes=tuple(notes))
+    return TaskSpec(washers_first(placements), ordered=program.ordered, instruction=program.text,
+                    confidence=confidence, notes=tuple(notes), excluded=tuple(excluded))
+
+
+def washers_first(placements: list[Placement]) -> tuple[Placement, ...]:
+    """A washer always goes down before the bolt pushed through it into a hole, whatever the sentence order
+    ("Insert the bolt through the washer, but first lay the washer over the hole")."""
+    out = list(placements)
+    for placement in list(out):
+        if not (placement.on and placement.seat and placement.part_track_id):
+            continue
+        washer = next((p for p in out if p.part_track_id == placement.on and not p.on), None)
+        if washer is not None and out.index(washer) > out.index(placement):
+            out.remove(washer)
+            out.insert(out.index(placement), washer)
+    return tuple(out)

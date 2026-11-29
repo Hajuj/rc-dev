@@ -12,8 +12,10 @@ import importlib
 import json
 import math
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import mean, median
 from typing import Any, Callable
 
 import numpy as np
@@ -35,9 +37,7 @@ def make_task_env(task_id: str) -> Any:
     """An engine env (rendering off) for a public task or one of tools/tasks_extra (`ex_*`)."""
     global _CATALOG
     if _CATALOG is None:
-        tasks = importlib.import_module("rc_engine.tasks")
-        _CATALOG = tasks.builtin_catalog()
-        importlib.import_module("rc_engine.packs").load_packs(EXTRA_PACK, _CATALOG)
+        _CATALOG = pack_catalog(EXTRA_PACK)
     env = _CATALOG.make(task_id)
     env.render = False
     return env
@@ -91,24 +91,22 @@ class EpisodeResult:
     protective_stop: dict[str, str | int | float] | None = None
 
 
-def run_episode(
-    task_id: str, seed: int, controller: Controller, max_steps: int = 1200,
-    *, env_factory: Callable[[str], Any] | None = None,
-) -> EpisodeResult:
+def run_episode(task_id: str, seed: int, controller: Controller, max_steps: int = 1200, *,
+                profile: str = "public", make_env: Callable[[str], Any] = make_task_env) -> EpisodeResult:
     """One episode: the controller drives the engine through EpisodeState, exactly as the policy would."""
     from policy.safety import validate_action
 
     # Dev-only engine (pack/engine on PYTHONPATH), never in the judged image: import by name.
     JointDelta = importlib.import_module("rc_engine.schema").JointDelta
 
-    env = env_factory(task_id) if env_factory else make_task_env(task_id)
+    env = make_env(task_id)
     env.render = False
-    obs = env.reset(seed=seed)
+    obs = env.reset(seed=seed, options={"profile": profile})
     controller.reset()
     state = EpisodeState(controller.kin)
     spec = task_spec_from_engine(env.task)
     started, step, result = time.perf_counter(), 0, None
-    clamps: dict[str, int] = {}
+    clamps: Counter[str] = Counter()
     protective_stop = None
     while step < max_steps:
         state.begin_step("expert", step)
@@ -119,8 +117,7 @@ def run_episode(
         for values, gripper in validate_action(sent):
             result = env.step(JointDelta(tuple(values), gripper))
             limits = result.limits or {}
-            for name, hits in limits.get("speed_scaled", {}).items():
-                clamps[name] = clamps.get(name, 0) + hits
+            clamps.update(limits.get("speed_scaled", {}))
             protective_stop = limits.get("protective_stop")
             obs, step = result.obs, step + 1
             if protective_stop is not None or result.done or step >= max_steps:
@@ -131,7 +128,13 @@ def run_episode(
     quality = None if result is None else result.quality
     return EpisodeResult(seed, success, step, quality, list(controller.state.notes),
                          round(time.perf_counter() - started, 2),
-                         result.quality_limit if success else None, clamps, protective_stop)
+                         None if result is None else result.quality_limit, dict(clamps), protective_stop)
+
+
+def pack_catalog(directory: Path) -> Any:
+    catalog = importlib.import_module("rc_engine.tasks").builtin_catalog()
+    importlib.import_module("rc_engine.packs").load_packs(directory, catalog)
+    return catalog
 
 
 def _seeds(text: str) -> list[int]:
@@ -146,18 +149,26 @@ def main() -> int:
     parser.add_argument("--task", default="bolt_to_tray")
     parser.add_argument("--seeds", default="0-9")
     parser.add_argument("--params", default=None, help="ControllerParams JSON")
+    parser.add_argument("--task-packs", type=Path, help="Directory of extra engine task definitions")
+    parser.add_argument("--profile", choices=("public", "eval"), default="public")
     args = parser.parse_args()
     importlib.import_module("rc_engine")  # fail early without PYTHONPATH=pack/engine
     from policy.config import load_params
 
     controller = Controller(Kinematics(), load_params(args.params))
-    results = [run_episode(args.task, s, controller) for s in _seeds(args.seeds)]
+    make_env = make_task_env if args.task_packs is None else pack_catalog(args.task_packs).make
+    results = [run_episode(args.task, s, controller, profile=args.profile, make_env=make_env)
+               for s in _seeds(args.seeds)]
     for r in results:
         print(json.dumps(r.__dict__))
     done = [r for r in results if r.success]
-    steps = sorted(r.steps for r in done)
-    print(f"{args.task}: {len(done)}/{len(results)} complete; median steps "
-          f"{steps[len(steps) // 2] if steps else '-'}")
+    steps = median(r.steps for r in done) if done else "-"
+    quality = f"{mean(r.quality for r in done if r.quality is not None):.3f}" if done else "-"
+    clamps: Counter[str] = Counter()
+    for result in results:
+        clamps.update(result.clamps)
+    print(f"{args.task} ({args.profile}): {len(done)}/{len(results)} complete; "
+          f"median steps {steps}; mean Q {quality}; clamps {dict(clamps)}")
     return 0
 
 

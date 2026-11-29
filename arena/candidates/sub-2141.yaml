@@ -1,0 +1,8 @@
+name: sub-2141
+owner: Devin
+branch: arena/scene-b08-upright-recovery
+sha: 7f2acfce9f85d4d88eff0464bcc708db090416d3
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: EE #156 (official 50.22, banked best, tag sub-2141): Scene-B08 upright reach + #58 recovery; scored on the learned v13 arm for the banked row

@@ -81,9 +81,8 @@ def evaluate(job: Job) -> Batch:
     controller = Controller(params=job.params)
     task = job.scenarios[0].task
     env = _catalog().make(task)
-    env.profile = PROFILE
     try:
-        rows = [run_episode(task, case.seed, controller, env_factory=lambda _: env)
+        rows = [run_episode(task, case.seed, controller, profile=PROFILE, make_env=lambda _: env)
                 for case in job.scenarios]
     finally:
         env.close()

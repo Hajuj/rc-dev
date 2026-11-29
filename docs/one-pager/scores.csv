@@ -1,0 +1,21 @@
+sub,scored,score,change
+B01,Sat 13:59,0.00,Starter example (pipeline test)
+93,Sat 16:40,0.00,Memory probe (0 by design)
+114,Sat 17:39,12.13,First real policy: parser + scripted controller
+134,Sat 19:11,10.62,Contact-force fixes; goal-image reader
+145,Sat 20:46,30.30,Learned scene reader
+156,Sat 21:47,50.22,Upright reach for bolt into bore
+173,Sat 22:48,67.95,Skip failed bolt; drop recovery; washer grasp
+186,Sat 23:47,85.62,Standing bolt in tray from a lying start
+213,Sun 01:48,87.98,Leaning-bolt fixture pick; tray release recovery
+238,Sun 03:31,87.70,Held-bolt half offset
+263,Sun 05:55,87.77,Tilted held-bolt correction
+274,Sun 07:01,85.65,Long settle on all releases
+289,Sun 08:01,88.21,Release settle at bores and pockets only
+307,Sun 09:03,88.20,Tray clearance; order-wording fixes
+334,Sun 10:34,88.75,Opening-look step cut (look-ab)
+349,Sun 10:51,86.10,look-a only
+366,Sun 11:23,88.84,look-ab + tilted held-bolt offset
+383,Sun 11:53,88.98,Guarded pickup fix
+396,Sun 12:23,88.98,Staged hex-pocket nut release (tie with #383)
+411,Sun 12:52 (submitted),89.86,Faster empty-gripper moves

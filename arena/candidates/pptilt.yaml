@@ -1,0 +1,8 @@
+name: pptilt
+owner: Ricktho
+branch: ricktho/psettle-arm-prec
+sha: ae7f4def0b68086b06ff980d324f8486e074d76d
+weights_repo: JobSeekers/rc-policy-weights-pptilt
+revision: 22766a79674023883e3a463ee521e66f30ae99b6
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "Matteo 08:08 tilt-only: psettle-arm-prec code, straight-down held offsets 0, tilted -8.3/+1.6 mm, precise settle 15."

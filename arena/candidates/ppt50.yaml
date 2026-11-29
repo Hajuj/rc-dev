@@ -1,0 +1,8 @@
+name: ppt50
+owner: Ricktho
+branch: ricktho/psettle-arm-prec
+sha: ae7f4def0b68086b06ff980d324f8486e074d76d
+weights_repo: JobSeekers/rc-policy-weights-ppt50
+revision: 2e912f6d93414bd88ccbe7029c27311184e9787a
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "psettle-arm-prec code, config sweep: tilted held offset 50% (base 100%); everything else = psettleprec@2f0f83f."

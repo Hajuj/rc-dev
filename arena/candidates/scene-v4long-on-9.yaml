@@ -1,0 +1,8 @@
+name: scene-v4long-on-9
+owner: Ricktho
+branch: arch/scene-cand
+sha: f37b1744f8a46ce81014c737bcb9b8d35e50c233
+weights_repo: JobSeekers/rc-policy-weights
+revision: beb7391552332a7ede6ef180ed31a38cb2b758df
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: -9 code unchanged (safe grip) + scene-v4-long reader (ap-75B07Nau6P1JeD7TPMnPuG on sarkar-ricktho, resumed v4 for 22 ep on 133,525 views, finished 22:25, pushed beb7391). Holdout eval recall 0.985 / px 0.23 / dir 1.34 deg; proxy eval recall 0.992 / px 0.27. Reader-only swap vs scene-v3-bolt-9 to test whether lower position error now converts into completions/Q (bolt position is the limiting measurement).

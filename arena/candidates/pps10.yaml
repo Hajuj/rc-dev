@@ -1,0 +1,8 @@
+name: pps10
+owner: Ricktho
+branch: ricktho/psettle-arm-prec
+sha: ae7f4def0b68086b06ff980d324f8486e074d76d
+weights_repo: JobSeekers/rc-policy-weights-pps10
+revision: f5fa048cc768bf42a9bf9689a9dbd4ee0e09e2db
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "psettle-arm-prec code, config sweep: precise settle 10 (base 15); everything else = psettleprec@2f0f83f."

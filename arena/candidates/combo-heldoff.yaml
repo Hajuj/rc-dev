@@ -1,0 +1,8 @@
+name: combo-heldoff
+owner: Ricktho
+branch: ricktho/hole-precise-look
+sha: a4fbe52211e321de9350aebef0dee4c53393dbc2
+weights_repo: JobSeekers/rc-policy-weights-heldoff
+revision: 69bc5b956bccf70feb51d8e23a72fcbd058ab7f6
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "#213 combo 41e0f94 + held-bolt offset calibration (TCP y +0.7 mm, z +1.5 mm) for top-down near-head picks only; weights = c5bf134 + those two keys. Local hole Q M24 s0/s2 0.48/0.28 -> 1.0; the bore estimate itself is within 0.15 mm."

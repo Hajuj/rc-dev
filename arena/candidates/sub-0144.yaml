@@ -1,0 +1,8 @@
+name: sub-0144
+owner: Sean
+branch: devin/1795914623-combo-69-67
+sha: 41e0f944d5482868ed6e8767ff67a76d6edd23b1
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: EE #213 (official 87.98): Sean's #69+#67 combo on -9 (leaning-bolt fixture pick + tray release recovery)

@@ -1,0 +1,8 @@
+name: combo-heldtilt
+owner: Ricktho
+branch: ricktho/hole-precise-look
+sha: 4d4e109ee4c30109e5d1b90f27978df6e189b085
+weights_repo: JobSeekers/rc-policy-weights-heldtilt
+revision: e9c534d014d68f61d0463d32129d1037abba3852
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "combo-heldoff + a second held-bolt offset for near-head picks tilted by bolt_pick_tilt_rad (thick bolts): y -8.3 / z +1.6 mm, measured consistent over 4 scenes / 3 tasks. Local: M30 s1 Q 0.22 -> 1.00, ex_longer_bolt_to_hole s1 fail -> 0.94, bolt_then_nut s1 0.79 -> 0.81."

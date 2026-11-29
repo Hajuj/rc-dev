@@ -1,0 +1,8 @@
+name: scene-v3-bolt-8
+owner: Mohamad
+branch: arch/scene-cand
+sha: b06b16d627d98d6594dfb6a7dd6bbb6693581e45
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: bolt-7 + grasp contact forces: bolt grasp raised so closed fingertips stay out of the table (fix C) + light hold on thin washers (<= 4 mm). Lane suite camera 205/220 public, 209/220 eval, 0 stops, 0 reps >=100 N (max 98 N). Simulation score only: M16 grip still 11 mm

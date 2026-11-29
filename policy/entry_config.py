@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
@@ -19,6 +20,9 @@ LOOK_JOINT_STEP_RAD = 0.025
 LOOK_SETTLE_STEPS = 8
 LOOK_ASSOCIATION_M = 0.035
 FIXTURE_RETRY_STEPS = 12
+FIXTURE_DISAGREEMENT_M = 0.01
+FIXTURE_DISAGREEMENT_RAD = math.radians(5)
+LEARNED_FIXTURE_WEIGHTS_SUBDIRS = ("fixture_cnn", "perception/fixture")
 
 
 @dataclass(frozen=True)

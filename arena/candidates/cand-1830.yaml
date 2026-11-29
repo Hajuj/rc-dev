@@ -1,0 +1,8 @@
+name: cand-1830
+owner: Devin
+branch: arena/cand-1830
+sha: 5ab895db2961ef0f8ca9bd2427caf20a18c813b1
+weights_repo: JobSeekers/rc-policy-weights
+revision: 033650d00d1f3e3fd9001c1cde5eb25782a09b30
+entrypoint: policy.entry:TeamPolicy
+notes: [devin/candidate-1830 merged on main]

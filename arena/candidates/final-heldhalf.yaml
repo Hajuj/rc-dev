@@ -1,0 +1,8 @@
+name: final-heldhalf
+owner: Ricktho
+branch: ricktho/final-candidate
+sha: 45b9bf354356959d8f9ba964bc727320dee27b31
+weights_repo: JobSeekers/rc-policy-weights-heldhalf
+revision: 2b97aadd16703e0544e1ef706f564d48ece26e56
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "03:18 submission pin: #213 41e0f94 + held-bolt offset code + PR #73 tray clearance; weights c5bf134 + half offset (y 0.35 / z 0.75 mm)."

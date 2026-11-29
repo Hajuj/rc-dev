@@ -1,0 +1,8 @@
+name: pr77-wrist6
+owner: Devin
+branch: devin/nut-wrist-branch
+sha: ad8659f476a1dfeb85554ad13a615f11e82bbcf0
+weights_repo: JobSeekers/rc-policy-weights-halftilt
+revision: 2fb101c853de65cdc4bb2c254f345b1836ef6fce
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: PR #77 + fallback approach/push checked for every seat

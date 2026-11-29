@@ -1,0 +1,8 @@
+name: psettle-arm-prec
+owner: Ricktho
+branch: ricktho/psettle-arm-prec
+sha: ae7f4def0b68086b06ff980d324f8486e074d76d
+weights_repo: JobSeekers/rc-policy-weights-psettleprec
+revision: 2f0f83fa7dd69982a2e6f888c1cd2c78e2566364
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "Max-precision candidate: psettle-arm (psettle + #77 + #73 + #64/#70) + held-bolt offsets (half top-down, tilted with sign fix). Weights = halftilt + settle_before_precise_release_steps 15."

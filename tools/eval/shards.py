@@ -15,6 +15,13 @@ PUBLIC_TASKS = ("bolt_to_tray", "bolt_and_nut_to_fixture")
 
 Job = tuple[str, int]
 
+# What policy/ and the runner import, installed at the judged image's versions (the rest of the lock is not needed).
+# torchvision: the learned readers (fixture, scene, goal) need it; without it they silently fall back (ARENA, 21:25).
+POLICY_PACKAGES = ("numpy", "scipy", "mujoco", "opencv-contrib-python-headless", "pillow", "torch", "torchvision",
+                   "safetensors", "mink", "daqp", "qpsolvers", "httpx", "huggingface-hub")
+# Import name -> pip package, where they differ.
+IMPORT_PACKAGES = {"cv2": "opencv-contrib-python-headless", "PIL": "pillow", "huggingface_hub": "huggingface-hub"}
+
 
 def default_tasks() -> list[str]:
     """Public tasks first, then every tools/tasks_extra task (file stem = task id)."""

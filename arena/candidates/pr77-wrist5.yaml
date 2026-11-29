@@ -1,0 +1,8 @@
+name: pr77-wrist5
+owner: Devin
+branch: devin/nut-wrist-branch
+sha: b3947b24acc2efccabb922b62b0ca4a336f96cc3
+weights_repo: JobSeekers/rc-policy-weights-halftilt
+revision: 2fb101c853de65cdc4bb2c254f345b1836ef6fce
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: PR #77 + fixture-clear descent after any home wrist branch fallback (s95 stop fix)

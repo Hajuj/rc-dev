@@ -1,0 +1,8 @@
+name: final-halftilt
+owner: Ricktho
+branch: ricktho/final-tilt
+sha: 23cb864bb9e30d27a5c2dcc42d413e62d455b688
+weights_repo: JobSeekers/rc-policy-weights-halftilt
+revision: 2fb101c853de65cdc4bb2c254f345b1836ef6fce
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "#238 pin + tilted near-head held-bolt offset (y -8.3 / z +1.6 mm) for thick-bolt picks; top-down offset stays half. Targets M30 tasks (worst hidden-1/4 proxies)."

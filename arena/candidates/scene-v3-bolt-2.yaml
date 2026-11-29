@@ -1,0 +1,8 @@
+name: scene-v3-bolt-2
+owner: Mohamad
+branch: arch/scene-cand
+sha: 5bd8ffd8d54faa1ca356f6a9d50e2731065f0e09
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: B41 lane head on current main = scene-v3-bolt 41dcc51 + standing-in-tray (standing start) + lying-bolt height + no re-look after a planning failure + bolt-to-tray retry grasp; lane suite camera 190/220 public, 189/220 eval, 0 stops, 0 force reps (max 125 N)

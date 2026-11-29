@@ -1,0 +1,8 @@
+name: settle10-on-213
+owner: Devin
+branch: devin/1795914623-combo-69-67
+sha: 41e0f944d5482868ed6e8767ff67a76d6edd23b1
+weights_repo: JobSeekers/rc-policy-weights-settle10
+revision: 08772b731ddb7454d3c85c6254b350fc452e08fc
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "#213 exact code + halftilt weights with settle_before_release_steps 10; held-offset keys are unused by this code, so this isolates a shorter settle on the submitted settle-on-213 line"

@@ -6,12 +6,60 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+import policy.controller
 from policy.config import DEFAULT_PARAMS, load_params
+from tools.expert import expert
 from tools.expert.expert import EpisodeResult
-from tools.tune.cem import BOUNDS, CEM, Outcome, scenario_split, summarize
+from tools.tune import diagnose, rollout
+from tools.tune.cem import BOUNDS, CEM, Outcome, Scenario, scenario_split, summarize
 from tools.tune.diagnose import jobs_for_diagnosis, supported_tasks, yaw_delta_deg
 from tools.tune.rollout import Batch, summarize_protective_stops
 from tools.tune.search import SearchSpec, held_out_gate, tune
+
+
+@pytest.mark.parametrize(("caller", "profile"), [("tune", "eval"), ("diagnose", "eval"), ("diagnose", "public")])
+def test_rollout_resets_with_requested_profile_and_stops_on_limit(monkeypatch, caller, profile):
+    obs = SimpleNamespace(gripper=0.0)
+    stop = {"limit": "speed:tcp", "step": 1, "value": 1.6}
+    env = SimpleNamespace(
+        render=True, task=None, episode=SimpleNamespace(room="test"),
+        reset=Mock(return_value=obs), close=Mock(),
+        step=Mock(return_value=SimpleNamespace(obs=obs, done=False, success=True, quality=1.0,
+                                             quality_limit=None, limits={"protective_stop": stop})),
+    )
+
+    class Controller:
+        def __init__(self, kin=None, **kwargs):
+            self.kin = kin
+            self.state = SimpleNamespace(notes=[])
+
+        def reset(self):
+            pass
+
+        def plan(self, *args, **kwargs):
+            return [{"type": "joint_delta", "values": [0.0] * 6, "gripper": 0.0}] * 2
+
+    catalog = lambda: SimpleNamespace(make=lambda task: env)
+    monkeypatch.setattr(rollout, "_catalog", catalog)
+    monkeypatch.setattr(diagnose, "_catalog", catalog)
+    monkeypatch.setattr(diagnose, "_kinematics", lambda revision: None)
+    monkeypatch.setattr(diagnose.DiagnosticTrace, "unsuccessful_pose", lambda self, stopped: None)
+    monkeypatch.setattr(policy.controller, "Controller", Controller)
+    monkeypatch.setattr(expert, "scene_from_engine", lambda env, step: None)
+    monkeypatch.setattr(expert, "task_spec_from_engine", lambda task: None)
+    monkeypatch.setitem(sys.modules, "rc_engine.schema", SimpleNamespace(JointDelta=lambda *args: args))
+
+    if caller == "tune":
+        result = rollout.evaluate(rollout.Job(DEFAULT_PARAMS, (Scenario("test", 7),))).rows[0].__dict__
+    else:
+        result = diagnose.diagnose_batch(diagnose.DiagnosticJob("test", profile, (7,), rollout.VENUE_REVISION))[0]
+    env.reset.assert_called_once_with(seed=7, options={"profile": profile})
+    env.step.assert_called_once()
+    env.close.assert_called_once()
+    assert env.render is False
+    assert result["steps"] == 1
+    assert result["protective_stop"] == stop
+    assert result["success"] is False
 
 
 def test_lexicographic_objective():

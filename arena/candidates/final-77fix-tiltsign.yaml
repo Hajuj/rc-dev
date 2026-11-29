@@ -1,0 +1,8 @@
+name: final-77fix-tiltsign
+owner: Devin
+branch: devin/77-tiltsign
+sha: e757faedc3597ef3b73d8f259bdbeac2bf4bb019
+weights_repo: JobSeekers/rc-policy-weights-halftilt
+revision: 2fb101c853de65cdc4bb2c254f345b1836ef6fce
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: PR #77 ad8659f + tilt-sign fix (43bccf5)

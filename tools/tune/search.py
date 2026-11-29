@@ -8,9 +8,9 @@ from itertools import groupby
 from pathlib import Path
 from time import perf_counter
 
-from policy.config import DEFAULT_PARAMS, ControllerParams, dump_params
+from policy.config import DEFAULT_PARAMS, ControllerParams
 from tools.eval.packs import TASKS_EXTRA
-from tools.tune.cem import CEM, Metrics, Outcome, Scenario, scenario_split, summarize
+from tools.tune.cem import BOUNDS, CEM, Metrics, Outcome, Scenario, scenario_split, summarize
 from tools.tune.rollout import BATCH_SIZE, PROFILE, Batch, Job, summarize_protective_stops, venue_revision
 
 WorkerMap = Callable[[list[Job]], Iterable[Batch]]
@@ -140,7 +140,8 @@ def tune(
         "candidate_params": asdict(best_params), "exported_config": improved,
     }
     if improved:
-        (out / "config.json").write_text(dump_params(best_params) + "\n", encoding="utf-8")
+        overrides = {name: getattr(best_params, name) for name in BOUNDS}
+        (out / "config.json").write_text(json.dumps(overrides, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: report[key] for key in (
         "episodes", "elapsed_seconds", "worker_seconds", "episodes_per_second",

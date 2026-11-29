@@ -33,6 +33,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from tools.run_meta import max_gpus
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNS = REPO_ROOT / "runs"
 MAX_MISSING = 0.05  # of the whole gate's expected episodes; more missing = INCONCLUSIVE
@@ -43,7 +45,7 @@ SAFETY_PEAK_LIMITS = {"tcp_force_n": 150.0, "momentum_kg_m_s": 25.0, "power_w": 
 ACT_BUDGET_S = 60.0  # cumulative /act seconds per rep (dashboard Run rules v7; the pack says 90)
 BOOTSTRAP_RESAMPLES = 2000
 LAUNCH_GAP_S = 5.0  # several `modal run`s at once hit Modal's app-create rate limit (15:18 gate)
-GPU_BUDGET = 40  # GPUs at once on the hajuj workspace, shared by every arm the gate launches
+GPU_BUDGET = max_gpus(40)  # GPUs at once in the active workspace, shared by every arm (RC_MODAL_MAX_GPUS overrides)
 RATE_LIMITED = "rate limit exceeded"
 RATE_LIMIT_RETRIES = 3
 RETRY_WAIT_S = 20.0
@@ -56,6 +58,7 @@ class Arm:
     name: str  # "candidate" or "baseline"
     commit: str  # full sha
     revision: str  # model repo revision (full or prefix)
+    image: str = "scripted"
 
 
 @dataclass(frozen=True)
@@ -174,7 +177,8 @@ def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int
     and profile, its tasks and seeds cover the requested ones, and at most MAX_CACHED_MISSING of those episodes are
     missing (an infra error lost a shard). The comparison only pairs episodes both arms have."""
     config, meta = payload.get("config", {}), payload.get("meta", {})
-    if not str(meta.get("weights", "")).endswith("@" + arm.revision[:7]):
+    if (meta.get("image", "scripted") != arm.image
+            or not str(meta.get("weights", "")).endswith("@" + arm.revision[:7])):
         return False
     if not set(tasks) <= set(config.get("tasks", [])) or not set(seeds) <= set(config.get("seeds", [])):
         return False
@@ -206,7 +210,8 @@ def cached_run(arm: Arm, tasks: list[str], seeds: list[int], profile: str, pack:
 
 
 def launch(arm: Arm, profile: str, label: str, args: argparse.Namespace, log: Path) -> subprocess.Popen[bytes]:
-    env = {**os.environ, "RC_EVAL_COMMIT": arm.commit, "RC_EVAL_MAX_CONTAINERS": str(args.per_arm_gpus)}
+    env = {**os.environ, "RC_EVAL_COMMIT": arm.commit, "RC_EVAL_MAX_CONTAINERS": str(args.per_arm_gpus),
+           "RC_EVAL_IMAGE": arm.image}
     cmd = ["modal", "run", "-m", "tools.eval.modal_eval", "--revision", arm.revision, "--weights-repo",
            args.weights_repo, "--tasks", args.tasks, "--seeds", args.seeds, "--profile", profile,
            "--pairs", str(args.pairs), "--shard-size", str(args.shard_size), "--label", label]

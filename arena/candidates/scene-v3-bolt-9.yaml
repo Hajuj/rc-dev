@@ -1,0 +1,8 @@
+name: scene-v3-bolt-9
+owner: Mohamad
+branch: arch/scene-cand
+sha: f37b1744f8a46ce81014c737bcb9b8d35e50c233
+weights_repo: JobSeekers/rc-policy-weights
+revision: c5bf1347983bb2f64cca7b5d9370902bb5440f25
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: SAFE GRIP: bolt-8 + lying M16 gripped 14.5 mm below the head (pad edge 1.0 mm clear) + fingertips 1 mm above the head of a bolt standing/leaning on it. Pad-to-head force median 88 -> 0.3 N. Lane suite camera 206/220 public, 206/220 eval (bolt-8: 205 | 209), 0 stops, 0 reps >=100 N. Costs about 0.04 Q on M16 hole tasks

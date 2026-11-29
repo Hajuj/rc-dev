@@ -161,12 +161,11 @@ def diagnose_batch(job: DiagnosticJob) -> list[dict]:
         pass
 
     env = _catalog().make(job.task)
-    env.profile = job.profile
     try:
         controller = DiagnosticController(_kinematics(job.revision), env)
         rows = []
         for seed in job.seeds:
-            result = run_episode(job.task, seed, controller, env_factory=lambda _: env)
+            result = run_episode(job.task, seed, controller, profile=job.profile, make_env=lambda _: env)
             rows.append({
                 "task": job.task, "profile": job.profile, "room": env.episode.room,
                 "failure": None if result.success else controller.unsuccessful_pose(result.protective_stop is not None),

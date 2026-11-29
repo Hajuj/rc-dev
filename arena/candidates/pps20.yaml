@@ -1,0 +1,8 @@
+name: pps20
+owner: Ricktho
+branch: ricktho/psettle-arm-prec
+sha: ae7f4def0b68086b06ff980d324f8486e074d76d
+weights_repo: JobSeekers/rc-policy-weights-pps20
+revision: 17f23786d4a0efdd2f15c68c088f8f5cd8e9e624
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "psettle-arm-prec code, config sweep: precise settle 20 (base 15); everything else = psettleprec@2f0f83f."

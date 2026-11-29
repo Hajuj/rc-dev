@@ -1,0 +1,8 @@
+name: settle-halftilt
+owner: Devin
+branch: ricktho/final-tilt
+sha: 23cb864bb9e30d27a5c2dcc42d413e62d455b688
+weights_repo: JobSeekers/rc-policy-weights-settle
+revision: ad5d3ed93e18c8bddf1a55a6e5a4d4031c07fba1
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: final-halftilt code with settle_before_release_steps 15; tests release-drop precision and every-release regression risk

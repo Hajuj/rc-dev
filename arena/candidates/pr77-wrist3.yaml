@@ -1,0 +1,8 @@
+name: pr77-wrist3
+owner: Devin
+branch: devin/nut-wrist-branch
+sha: 1852670dc1c4405142c7306f19f63fb5305fb756
+weights_repo: JobSeekers/rc-policy-weights-halftilt
+revision: 2fb101c853de65cdc4bb2c254f345b1836ef6fce
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: PR #77: final-halftilt + home wrist branch fallback for nut grasp/topple + bolt-path checks

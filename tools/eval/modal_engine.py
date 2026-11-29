@@ -3,6 +3,7 @@
     modal run -m tools.eval.modal_engine::bench                   # 1,200-step reps, prints steps/s and the GL backend
     modal run -m tools.eval.modal_engine::bench --engines 4       # 4 engine processes in one container, in parallel
     modal run -m tools.eval.modal_engine::serve --hours 3         # engine(s) behind tunnel URLs for a remote driver
+    modal run -m tools.eval.modal_engine::fanout --containers 8   # 8 GPU containers at once (capped by RC_MODAL_MAX_GPUS)
 
 Run from the repo root with your own Modal profile (`MODAL_PROFILE=<workspace>` if it is not the active one).
 The engine source comes from the local contestant pack (`pack/engine`, git-ignored; `bash tools/get_pack.sh <zip>`),
@@ -26,6 +27,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
+from tools.run_meta import app_tags, max_gpus, modal_workspace, record_run
+
 try:
     import modal
 except ImportError as exc:  # dev-only: Modal is not in the judged image, which scans every .py (KSI-019)
@@ -37,9 +40,16 @@ ENGINE_DIR = "/opt/engine"  # holds the rc_engine package inside the container
 BASE_PORT = 8090
 # `RC_ENGINE_GPU=none` runs everything on CPU (OSMesa, ~3 steps/s): a plumbing check, not a speed number.
 GPU: str | None = None if os.environ.get("RC_ENGINE_GPU", "L4") == "none" else os.environ.get("RC_ENGINE_GPU", "L4")
+# Fallback order for bench containers, e.g. RC_ENGINE_GPUS=L4,A10G,L40S when L4s queue (unset: GPU alone).
+BENCH_GPUS: list[str] | None = None if GPU is None else [
+    g.strip() for g in os.environ.get("RC_ENGINE_GPUS", GPU).split(",") if g.strip()]
 REP_STEPS = 1200
 HEALTH_TIMEOUT_S = 300.0
 HOLD = {"type": "joint_delta", "values": [0.0] * 6, "gripper": 1.0}
+# Cost estimate per container-second (Modal list prices, GPU + 8 CPU cores); the invoice is `modal billing report`.
+GPU_USD_PER_S = {"L4": 0.000222, "A10": 0.000306, "L40S": 0.000542}  # matched by substring of nvidia-smi's name
+CPU_CORE_USD_PER_S = 0.0000131
+BENCH_CPUS = 8
 
 engine_image = (
     modal.Image.debian_slim(python_version="3.12")
@@ -54,7 +64,7 @@ engine_image = (
     .add_local_python_source("tools")
 )
 
-app = modal.App("rc-engine")
+app = modal.App("rc-engine", tags=app_tags("rc-engine"))
 
 
 _RENDERER_PROBE = (
@@ -216,15 +226,23 @@ def _nvidia_name() -> str:
         return "no nvidia-smi"
 
 
-@app.function(image=engine_image, gpu=GPU, timeout=3600, cpu=8)
+@app.function(image=engine_image, gpu=BENCH_GPUS, timeout=3600, cpu=BENCH_CPUS, max_containers=max_gpus(40))
 def bench_remote(engines: int = 1, task: str = "bolt_to_tray", steps: int = REP_STEPS) -> dict:
+    started = time.perf_counter()
     with EngineProcesses(engines) as eng:
         with ThreadPoolExecutor(max_workers=engines) as pool:
             reps = list(pool.map(lambda iu: hold_rep(iu[1], task, iu[0], steps), enumerate(eng.urls)))
         gl = eng.gl
     total = sum(r.steps for r in reps) / max(r.seconds for r in reps)
     return {"gpu": _nvidia_name(), "gl": gl, "renderer": gl_renderer(gl), "engines": engines,
-            "aggregate_steps_per_s": round(total, 1), "reps": [asdict(r) for r in reps]}
+            "aggregate_steps_per_s": round(total, 1), "container_s": round(time.perf_counter() - started, 1),
+            "container": os.environ.get("MODAL_TASK_ID", "?"),
+            "reps": [asdict(r) for r in reps]}
+
+
+def estimate_usd(container_seconds: float, gpu_name: str = "L4") -> float:
+    gpu_rate = max((rate for key, rate in GPU_USD_PER_S.items() if key in gpu_name), default=GPU_USD_PER_S["L40S"])
+    return round(container_seconds * (gpu_rate + BENCH_CPUS * CPU_CORE_USD_PER_S), 4)
 
 
 @app.function(image=engine_image, gpu=GPU, timeout=24 * 3600, cpu=8)
@@ -238,7 +256,31 @@ def serve_remote(hours: float = 3.0, engines: int = 1) -> None:
 
 @app.local_entrypoint()
 def bench(engines: int = 1, task: str = "bolt_to_tray", steps: int = REP_STEPS) -> None:
-    print(json.dumps(bench_remote.remote(engines, task, steps), indent=2))
+    started = time.perf_counter()
+    out = bench_remote.remote(engines, task, steps)
+    wall = time.perf_counter() - started
+    usd = estimate_usd(out["container_s"], out["gpu"])
+    run_dir = record_run("engine-bench", "rc-engine", 1, wall, usd,
+                         {"gl": out["gl"], "renderer": out["renderer"], "steps_per_s": out["aggregate_steps_per_s"]})
+    print(json.dumps({**out, "workspace": modal_workspace(), "wall_s": round(wall, 1), "est_usd": usd,
+                      "run_dir": str(run_dir)}, indent=2))
+
+
+@app.local_entrypoint()
+def fanout(containers: int = 8, task: str = "bolt_to_tray", steps: int = REP_STEPS) -> None:
+    """`containers` single-engine benches at once: proves the workspace hands out that many GPUs in parallel."""
+    started = time.perf_counter()
+    outs = list(bench_remote.map([1] * containers, kwargs={"task": task, "steps": steps}, order_outputs=False))
+    wall = time.perf_counter() - started
+    container_s = sum(o["container_s"] for o in outs)
+    usd = round(sum(estimate_usd(o["container_s"], o["gpu"]) for o in outs), 4)
+    summary = {"workspace": modal_workspace(), "containers": containers, "max_containers": max_gpus(40),
+               "distinct_containers": len({o.get("container") for o in outs}),
+               "gl": sorted({o["gl"] for o in outs}), "gpus": sorted(o["gpu"] for o in outs),
+               "steps_per_s": [o["aggregate_steps_per_s"] for o in outs], "container_s_total": round(container_s, 1),
+               "wall_s": round(wall, 1), "est_usd": usd}
+    summary["run_dir"] = str(record_run(f"engine-fanout{containers}", "rc-engine", containers, wall, usd, summary))
+    print(json.dumps(summary, indent=2))
 
 
 @app.local_entrypoint()
