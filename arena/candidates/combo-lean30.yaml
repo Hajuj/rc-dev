@@ -1,0 +1,8 @@
+name: combo-lean30
+owner: Ricktho
+branch: devin/1795914623-combo-69-67
+sha: 41e0f944d5482868ed6e8767ff67a76d6edd23b1
+weights_repo: JobSeekers/rc-policy-weights-lean30
+revision: 8a17eaa5e7e926a960f9df76de2bd655a2310793
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: submitted combo (#69+#67 on -9) + c5bf134 weights with config.json bolt_standing_grasp_fraction 0.30 (Ricktho lean30). Stacks the two leaning-bolt fixes.
