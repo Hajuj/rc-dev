@@ -233,7 +233,7 @@ def launch(arm: Arm, profile: str, label: str, args: argparse.Namespace, log: Pa
     cmd = ["modal", "run", "-m", "tools.eval.modal_eval", "--revision", arm.revision, "--weights-repo",
            args.weights_repo, "--tasks", args.tasks, "--seeds", args.seeds, "--profile", profile,
            "--pairs", str(args.pairs), "--shard-size", str(args.shard_size), "--label", label,
-           "--budget-usd", str(args.budget_usd)]
+           "--budget-usd", str(getattr(args, "budget_usd", 5.0))]
     print(f"[gate] {arm.name}/{profile}: {arm.commit[:8]} + {arm.revision[:8]} -> {log.relative_to(REPO_ROOT)}",
           flush=True)
     return subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, stdout=log.open("wb"), stderr=subprocess.STDOUT)

@@ -136,3 +136,20 @@ def test_gate_task_bootstrap_matches_episode_weighted_reported_mean() -> None:
     # clusters the interval is wide, but its bootstrap distribution remains centered on the episode-weighted mean.
     assert lo <= 2.0 <= hi or hi == 3.0
     assert bootstrap_ci([0.0], keys=[("a", 0, "public")], resamples=20) == (0.0, 0.0)
+
+
+def test_launch_defaults_budget_for_arena_namespaces(monkeypatch, tmp_path) -> None:
+    import argparse
+    import tools.eval.gate as gate
+
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return object()
+
+    monkeypatch.setattr(gate.subprocess, "Popen", fake_popen)
+    gate.RUNS.mkdir(exist_ok=True)
+    args = argparse.Namespace(per_arm_gpus=1, weights_repo="repo", tasks="default", seeds="0", pairs=1, shard_size=8)
+    gate.launch(gate.Arm("candidate", "a" * 40, "b" * 40), "public", "test", args, gate.REPO_ROOT / "runs" / "pytest-launch.log")
+    assert captured["cmd"][-2:] == ["--budget-usd", "5.0"]
