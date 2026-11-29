@@ -1,0 +1,8 @@
+name: settle-213-77
+owner: Ricktho
+branch: ricktho/213-77
+sha: 229076b3496494f8bdc078c34b3c55088fe75ccc
+weights_repo: JobSeekers/rc-policy-weights-settle213
+revision: 54043f19b5b350a05a8a0dc79b5c82eee6715b3e
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "#213 code 41e0f94 + PR #77 (ad8659f: home wrist-branch fallback for nut grasp/topple with descent/approach checks) cherry-picked cleanly; no held offset, no #73. Weights = c5bf134 + settle 15. Next-slot candidate after settle-on-213."
