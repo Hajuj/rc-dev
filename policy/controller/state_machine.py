@@ -630,6 +630,7 @@ class Controller:
         st, p = self.state, self.params
         st.nut_yaw_offset = None
         st.bolt_lay = False
+        st.near_head_pick = False
         st.lay_spot = 0
         st.tray_shift_m = 0.0
         st.bolt_pick_opening = OPEN
