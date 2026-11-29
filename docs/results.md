@@ -160,6 +160,8 @@ Paired completion counts were 2 gains / 2 losses in both Arena and fresh, 0 / 0 
 
 ### Slow guarded fastempty3 — `d61a744824ee5d18ef3a8fb7f8c6267b293c6dc0`
 
+**Official EngineExchange #411 — 89.86, new best (+0.88 over #383/#396), rank #10 at scoring.** Submitted 29 November 2026 at approximately 12:52:40 London. Code `d61a744824ee5d18ef3a8fb7f8c6267b293c6dc0` and weights `JobSeekers/rc-policy-weights-pptilt-fastempty3@7c4f8c54019863861bde5cef5b7ea79043ab86cb`. Public 8/8: tray 103.82, fixture 82.49; hidden 80.47 / 96.70 / 100.50 / 77.38. /act p95 91.5 ms, peak memory 4.3 GiB.
+
 Weights `JobSeekers/rc-policy-weights-pptilt-fastempty3@7c4f8c54019863861bde5cef5b7ea79043ab86cb`; learned v13, pack `a4979fcf`, NVIDIA L40S EGL, default room. Matched control `8e5d6e49` uses the same weights and settings. Public s0–19 is enforced; Arena has 31 tasks × s0–2 per profile, measure mode. Q and median steps are for successful reps; p95 pools calls from all reps. Peak memory was not measured.
 
 | Gate | App ID (hajuj) | Complete | Points | Q | Median steps | /act p95 ms | Most common limits |

@@ -3,7 +3,7 @@
 A UR12e policy that reads a toolbox instruction and a goal image, finds the parts with learned readers, and
 places them with an engineered controller built on the simulator's exact kinematics.
 
-**Best official score: 88.98** (EngineExchange #383, scored Sun 29 Nov 2026, 11:53 London; tied by #396).
+**Best official score: 89.86** (EngineExchange #411, 10th place at scoring on Sun 29 Nov 2026).
 Details and history in [Results](#results). One-page summary (architecture, data, evaluation, tech stack):
 [`docs/one-pager.pdf`](docs/one-pager.pdf) (source [`docs/one-pager.md`](docs/one-pager.md)).
 
@@ -11,7 +11,7 @@ What makes it different:
 - **Learned where it must generalise, engineered where the physics is known.** Small learned networks read the
   scene and the goal image; a scripted controller with exact MuJoCo kinematics moves the arm.
 - **Nothing ships without evidence.** Every candidate runs the same proxy suite of hidden-like tasks plus a safety
-  gate before it can take the hourly submission slot.
+  gate before it can take a submission slot.
 - **Safety is a gate, not a bonus.** Flange speed, workspace box, joint ranges and contact force are enforced in the
   planner and checked on every evaluated episode, because the best sim policy runs unchanged on a real arm.
 
@@ -103,16 +103,19 @@ Official EngineExchange scores. Times are London (28–29 Nov 2026).
 | 366 | 11:23 | **88.84** | `look-ab-tilt`; small official gain, but hidden tasks 1/4 remained weak |
 | 383 | 11:53 | **88.98** | Guarded pickup fix (`6fd3219`); public fixture 80.01 → 81.13; new best |
 | 396 | 12:23 | **88.98** | Staged nut release (`dd2f3b7`); exactly tied #383 with unchanged official scores and public step counts |
+| 411 | — | **89.86** | Faster empty-gripper moves with normal guarded swept-closure steps; +0.88 over #383 |
 
-**Best: #383/#396, 88.98.** #383 = `Hajuj/rc-dev@6fd321944dd99ae97d34b839b8a493cf775095e0` +
-`JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`; #396 =
-`Hajuj/rc-dev@dd2f3b74a3e15468993ba8c5335c03d1bcada33d` +
-`JobSeekers/rc-policy-weights-pptilt@c07f49fbe007e46d8e5d32b01c8e8a08c124b81e`.
-For both: `bolt_to_tray` 103.82; `bolt_and_nut_to_fixture` 81.13; hidden tasks 77.63 / 95.67 / 100.50 / 77.49.
+| Official run | GitHub commit | Hugging Face weights revision |
+|---|---|---|
+| #411 (89.86) | [`d61a744`](https://github.com/Hajuj/rc-dev/commit/d61a744824ee5d18ef3a8fb7f8c6267b293c6dc0) | [`pptilt-fastempty3@7c4f8c5`](https://huggingface.co/JobSeekers/rc-policy-weights-pptilt-fastempty3/tree/7c4f8c54019863861bde5cef5b7ea79043ab86cb) |
+| #383 (88.98) | [`6fd3219`](https://github.com/Hajuj/rc-dev/commit/6fd321944dd99ae97d34b839b8a493cf775095e0) | [`pptilt@22766a7`](https://huggingface.co/JobSeekers/rc-policy-weights-pptilt/tree/22766a79674023883e3a463ee521e66f30ae99b6) |
+| #396 (88.98) | [`dd2f3b7`](https://github.com/Hajuj/rc-dev/commit/dd2f3b74a3e15468993ba8c5335c03d1bcada33d) | [`pptilt@c07f49f`](https://huggingface.co/JobSeekers/rc-policy-weights-pptilt/tree/c07f49fbe007e46d8e5d32b01c8e8a08c124b81e) |
+
+#411 completed all **8/8** public repetitions: tray **103.82**, fixture **82.49**. Hidden scores were
+**80.47 / 96.70 / 100.50 / 77.38**. Action latency p95 was **91.5 ms**, with **4.3 GiB** peak memory.
 Full ledger: [`docs/results.md`](docs/results.md).
 
-Neither best-scoring pin is **cleared for the real arm**: no passing enforced contact gate has been recorded for
-the exact pins.
+The best-scoring pin is **not cleared for the real arm**: no passing exact-pin enforced contact gate is recorded.
 <!-- RESULTS:END -->
 
 ## Real-arm safety
@@ -153,15 +156,13 @@ docs/                  results ledger, decisions, pitch                         
 
 ## How to run it
 
-**Use a submitted commit, not `main`.** `main` is where the team works, and its `manifest.json` may still name the
-older `policy.entry:TeamPolicy`. Each submission pins one commit of this repo plus one revision of a Hugging Face
-weights repo. Its `manifest.json` names `policy.learned.scene_policy:ScenePolicy`. The best pin is under
-[Results](#results). The commands below use #383:
+**Use the submitted commit for exact reproduction.** Each submission pins a Git commit and a Hugging Face
+weights revision. The #411 manifest loads `policy.learned.scene_policy:ScenePolicy`:
 
 ```bash
-COMMIT=6fd321944dd99ae97d34b839b8a493cf775095e0
-WEIGHTS=JobSeekers/rc-policy-weights-pptilt
-REVISION=22766a79674023883e3a463ee521e66f30ae99b6
+COMMIT=d61a744824ee5d18ef3a8fb7f8c6267b293c6dc0
+WEIGHTS=JobSeekers/rc-policy-weights-pptilt-fastempty3
+REVISION=7c4f8c54019863861bde5cef5b7ea79043ab86cb
 ```
 
 ### 1. Set up (once)
@@ -170,11 +171,12 @@ You need Linux or macOS, `git`, [`uv`](https://docs.astral.sh/uv/) and about 1 G
 
 ```bash
 git clone https://github.com/Hajuj/rc-dev.git && cd rc-dev
-git checkout "$COMMIT"
+git switch --detach "$COMMIT"
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r tools/local/requirements-dev.txt
-uv pip install --python .venv/bin/python torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
-source tools/local/dev_env.sh      # activates .venv and clears a ROS PYTHONPATH if one is set
+source .venv/bin/activate
+uv pip install -e ./rc_sdk numpy scipy mujoco mink opencv-contrib-python-headless pillow \
+  pytest pyyaml safetensors huggingface-hub fastapi uvicorn httpx
+uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 ```
 
 The contestant pack (`reality-check-contestant-pack.zip`) is needed for the simulator and the eval tasks, but not
@@ -196,7 +198,8 @@ The repos are public, so you don't need a token.
 ### 3. Check the policy (selftest)
 
 ```bash
-python scripts/selftest.py --weights weights/JobSeekers__rc-policy-weights-pptilt@22766a796740
+pytest -q
+python scripts/selftest.py --weights "weights/${WEIGHTS//\//__}@${REVISION:0:12}"
 ```
 
 This loads the policy offline from that folder, sends it sample observations and checks every reply. It must end
@@ -208,7 +211,7 @@ with `ALL PASS`. `pytest -q` runs the fast unit tests: contract, kinematics, saf
 
 ```bash
 RC_EVAL_COMMIT="$COMMIT" RC_EVAL_IMAGE=v13-learned modal run -m tools.eval.modal_eval \
-  --revision "$REVISION" --tasks public --seeds 0 --pairs 1
+  --weights-repo "$WEIGHTS" --revision "$REVISION" --tasks public --seeds 0 --pairs 1
 ```
 
 It prints, for each task: completion, points, Q, steps, the limiting measurement and `/act` p95. It saves the
@@ -249,13 +252,12 @@ Devin sessions ran evaluations, gates and submissions in parallel; people made t
 
 ## Known limits and next steps
 
-- **Hidden tasks are uneven:** #156 scored 87.29 and 79.34 on two hidden tasks, but 5.95 and 0 on the other two.
+- **Hidden tasks are uneven:** #411 scored 100.50 on hidden task 3 and 77.38 on hidden task 4.
 - **The proxy over-predicts.** Arena gains on hidden-like tasks have not always transferred (#134: arena 23.11,
   official 10.62), so a candidate must also not lose on the public tasks.
 - **Hard starts remain:** a leaning bolt before insertion, and a nut standing on its edge after the bolt, still fail
   sometimes. The controller fails there even with ground-truth state, so these are skill limits, not perception.
-- **Real arm not yet cleared:** current sim submissions grip the M16 bolt 11 mm below its head, so the pads partly
-  touch the head. A fix is in a later candidate. No candidate has run on real hardware yet.
+- **Real arm not yet cleared:** simulated success is not a substitute for the exact-pin enforced contact gate.
 - **Next:** standing bolts in the tray and washers on standing bolts (skipped today, scored 0), then precision and
   speed.
 
