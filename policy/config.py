@@ -35,6 +35,7 @@ class ControllerParams:
     max_grasp_retries: int = 2
     # Release: part bottom this far above the tray floor
     release_clearance_m: float = 0.015
+    tray_bolt_min_release_clearance_m: float = 0.005  # gap over the block after a head-clearance-raised pick
     # Nuts (B09). Closed on a nut, the lowest fingertip sits ~0.134 m below the TCP (grip probe, M24/M36).
     fingertip_below_tcp_m: float = 0.134
     pocket_fingertip_margin_m: float = 0.004  # fingertips this far above the fixture top with the nut seated
@@ -78,6 +79,10 @@ class ControllerParams:
     bolt_motion_speed_mps: float = 0.25
     bolt_joint_step_rad: float = 0.025
     bolt_standing_grasp_fraction: float = 0.72
+    bolt_lean_min_sin: float = 0.17
+    bolt_lean_finger_room_m: float = 0.032
+    bolt_lean_pad_hold_m: float = 0.0055
+    bolt_lean_below_head_m: float = 0.006
     bolt_standing_preopen: float = 0.34
     bolt_pick_tilt_rad: float = 0.30
     bolt_pick_raise_m: float = 0.012

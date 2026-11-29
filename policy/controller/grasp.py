@@ -29,6 +29,7 @@ class GraspCandidate:
     position: np.ndarray
     yaws: tuple[float, ...]
     drop_m: float  # TCP height above the part's lowest point at the grasp
+    head_clearance_raise_m: float = 0.0
 
 
 def quat_to_matrix(q: tuple[float, float, float, float]) -> np.ndarray:
@@ -72,6 +73,7 @@ def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) 
     point = np.asarray(part.position, float)
     floor_tcp = TABLE_Z_M + params.min_tcp_height_m
     tcp_z = max(point[2] + params.pad_center_below_tcp_m, floor_tcp)
+    head_raise = 0.0
     if kit.kind == PartKind.BOLT:
         axis = quat_to_matrix(part.orientation)[:, 0]
         horizontal = np.array([axis[0], axis[1], 0.0])
@@ -80,11 +82,12 @@ def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) 
             yaws = (yaw, yaw + math.pi)
         else:
             yaws = free_yaws()
-        tcp_z = max(tcp_z, head_clear_tcp_z(part, kit, params))
+        head_raise = max(0.0, head_clear_tcp_z(part, kit, params) - tcp_z)
     else:
         yaws = free_yaws()
+    tcp_z += head_raise
     position = np.array([point[0], point[1], tcp_z])
-    return GraspCandidate(position, yaws, drop_m=tcp_z - TABLE_Z_M)
+    return GraspCandidate(position, yaws, tcp_z - TABLE_Z_M, head_raise)
 
 
 def retry_grasp(part: PartEstimate, grasp: GraspCandidate, attempt: int,
@@ -104,7 +107,7 @@ def retry_grasp(part: PartEstimate, grasp: GraspCandidate, attempt: int,
             if attempt > 1:
                 position[:2] -= axis[:2] * min(params.pad_half_width_m, kit.length * MM / 8)
     position[2] += lift
-    return GraspCandidate(position, grasp.yaws, grasp.drop_m + lift)
+    return GraspCandidate(position, grasp.yaws, grasp.drop_m + lift, grasp.head_clearance_raise_m)
 
 
 def tray_center(fixture: FixtureEstimate) -> tuple[np.ndarray, float]:
@@ -117,11 +120,15 @@ def tray_center(fixture: FixtureEstimate) -> tuple[np.ndarray, float]:
 
 
 def tray_release(fixture: FixtureEstimate, drop_m: float, axial_grasp: bool,
-                 params: ControllerParams) -> GraspCandidate:
+                 params: ControllerParams, *, head_clearance_raise_m: float = 0.0) -> GraspCandidate:
     """TCP release position over the tray. A bolt held across its shank lies along the tray's long side."""
     centre, long_yaw = tray_center(fixture)
+    # A higher grip changes how a leaning bolt lands. Spend some of the extra release gap to shorten the
+    # fall, while still reserving the full height of the held bolt and a gap over the block.
+    available_gap = max(0.0, params.release_clearance_m - params.tray_bolt_min_release_clearance_m)
+    release_gap = params.release_clearance_m - min(head_clearance_raise_m, available_gap)
     centre[2] = (TABLE_Z_M + FIXTURE_TOP_Z * MM + max(drop_m, params.fingertip_below_tcp_m)
-                 + params.release_clearance_m)
+                 + release_gap)
     yaws = (long_yaw, long_yaw + math.pi) if axial_grasp else free_yaws(long_yaw)
     return GraspCandidate(centre, yaws, drop_m)
 
@@ -235,15 +242,52 @@ def hole_mouth(fixture: FixtureEstimate, seat_xy_mm: tuple[float, float]) -> np.
     return fixture_point(fixture, seat_xy_mm[0], seat_xy_mm[1], FIXTURE_TOP_Z)
 
 
+def _fixture_outside(fixture: FixtureEstimate, xy: np.ndarray, wall_m: float) -> np.ndarray:
+    """Vector from the nearest point of the footprint to an outside point, in base coordinates."""
+    c, s = math.cos(fixture.yaw), math.sin(fixture.yaw)
+    frame = np.array([[c, -s], [s, c]])
+    local = frame.T @ (xy - fixture.position[:2])
+    half = np.array([-TRAY_INNER_X[0], TRAY_INNER_Y[1]]) * MM + wall_m
+    return frame @ (local - np.clip(local, -half, half))
+
+
+def _leaning_shank_point(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate, params: ControllerParams,
+                         axis: np.ndarray, offset: float, minimum_z: float) -> np.ndarray:
+    center = np.asarray(part.position)
+    point = center + axis * offset
+    room = params.bolt_lean_finger_room_m
+    outside = _fixture_outside(fixture, point[:2], params.bolt_fixture_wall_m)
+    gap = float(np.linalg.norm(outside))
+    if gap >= room or axis[2] >= 0.0:
+        return point
+    # A lower grasp can clear the side of the block, but not by lowering the pads onto the head.
+    lower_limit = min(bolt_axis_points(kit)["under_head"] - params.bolt_lean_below_head_m,
+                      (minimum_z - params.pad_center_below_tcp_m - center[2]) / axis[2])
+    shift_max = params.pad_half_width_m - params.bolt_lean_pad_hold_m
+    for along in np.linspace(offset, max(offset, lower_limit), 12)[1:]:
+        lower = center + axis * along
+        outward = _fixture_outside(fixture, lower[:2], params.bolt_fixture_wall_m)
+        clearance = float(np.linalg.norm(outward))
+        if clearance <= gap:
+            break
+        point, gap, outside = lower, clearance, outward
+        if gap >= room - shift_max:
+            break
+    if gap > 0.0:
+        point[:2] += outside * min(max(room - gap, 0.0), shift_max) / gap
+    return point
+
+
 def bolt_standing_grasp(part: PartEstimate, kit: KitPart, fixture: FixtureEstimate,
-                        params: ControllerParams) -> GraspCandidate:
+                        params: ControllerParams, *, beside_fixture: bool = False) -> GraspCandidate:
     """Lift by the exposed shank before regrasping, opening the fingers along the fixture edge."""
     axis = quat_to_matrix(part.orientation)[:, 0]
     offset = bolt_axis_points(kit)["under_head"] - kit.length * MM * (
         params.bolt_standing_grasp_fraction * axis[2] ** 2)
-    point = np.asarray(part.position) + axis * offset
-    z = max(point[2] + params.pad_center_below_tcp_m, TABLE_Z_M + params.fingertip_clear_tcp_m,
-            head_clear_tcp_z(part, kit, params))
+    minimum_z = max(TABLE_Z_M + params.fingertip_clear_tcp_m, head_clear_tcp_z(part, kit, params))
+    point = (_leaning_shank_point(part, kit, fixture, params, axis, offset, minimum_z) if beside_fixture
+             else np.asarray(part.position) + axis * offset)
+    z = max(point[2] + params.pad_center_below_tcp_m, minimum_z)
     away = point[:2] - fixture.position[:2]
     u = np.array([math.cos(fixture.yaw), math.sin(fixture.yaw)])
     v = np.array([-u[1], u[0]])
