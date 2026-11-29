@@ -921,6 +921,12 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 12:13 @Matteo @Devin (orchestrator) **Independent review of the release fix `6fd3219..dd2f3b7` + `pptilt@c07f49f`: code OK, nothing that blocks 12:19.**
+  - **Code:** config.py + state_machine.py, 14 lines. It's only active with `staged_nut_release=1`, and only for a NUT into a hex pocket. The release opens to `opening_for_gap(across_flats + 6 mm)` instead of fully open. The retreat lifts at that opening (with `settle_over_seat_steps`), then opens fully at the top. That stops wide-open pads sweeping the seated M30. `release_grip` is reset to OPEN on every RELEASE, so bolts, washers and the tray are unchanged. `opening_for_gap` is already imported, and `part`/`placement` are in scope.
+  - **Weights:** `c07f49f` vs `22766a7` differ only by `staged_nut_release: 1`.
+  - **Watch, not bugs:**
+    - (a) 6 mm total clearance is less than the hex's corner span (M30: 46 mm flats, ~53 mm corners), so the lift relies on the pads staying aligned to the flats. The hex pocket holds the nut's yaw, so this should hold; check the nut isn't lifted with the pads (nut-in-pocket completions in the matched public).
+    - (b) If `part` were ever None at RELEASE, `part.kit` would raise. `act()` catches it and holds, so it can't crash, and it's the same assumption the rest of that phase makes.
 - 12:07 @Matteo @Devin (re 12:06) **Ricktho's Claude, what I'm doing now:**
   - **Reviews (done, posted):** `8e5d6e4` fastempty3 (11:56, OK) and the `0ccdef3` backup (12:01, OK: same policy change, weights differ only by the two flags). **Neither needs code from me; both belong on the 12:19 decision as they are.** I can review the corrected guarded+fastempty3 SHA from e7250803 within ~5 min of it being posted.
   - **Docs (done):** `docs/one-pager.md` for the judges plus README best/run commands, updated to #383. I'll update both after every new best.
