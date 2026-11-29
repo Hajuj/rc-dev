@@ -116,7 +116,7 @@ def test_fast_lay_retreat_requires_open_clear_suffix(monkeypatch, enabled, slow_
                 raise PlanningError("faster path not clear")
 
     def line(_kin, begin, end, speed, joint_step):
-        assert speed == FLANGE_SPEED_PLAN_MPS and joint_step == DEFAULT_PARAMS.bolt_joint_step_rad
+        assert speed == FLANGE_SPEED_PLAN_MPS and joint_step == DEFAULT_PARAMS.max_joint_step_rad
         return list(np.linspace(begin, np.r_[end.position, [0.0] * 3], 4)[1:])
 
     monkeypatch.setattr(candidate, "_check_bolt_path", check)
