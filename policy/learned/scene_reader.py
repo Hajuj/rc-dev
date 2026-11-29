@@ -58,6 +58,9 @@ class PartDetection:
     yaw: float | None
     pixel: tuple[float, float]
     tilt: float = 0.0            # a bolt on its head: lean from vertical (rad)
+    # A bolt read as leaning on its head: where its centre is if it in fact stands upright (the same pixel on
+    # the upright rest plane; `position` lies on the leaning one, a few millimetres higher).
+    upright_xy: tuple[float, float] | None = None
 
     @property
     def kind(self) -> PartKind:
@@ -211,9 +214,15 @@ def _decode_parts(maps: dict[str, np.ndarray], camera: Any, rectified: bool) -> 
                 tip = camera.backproject_to_plane(np.array([ahead]), z)[0]
                 if np.isfinite(tip).all():
                     yaw = math.atan2(float(tip[1] - point[1]), float(tip[0] - point[0]))
+        upright_xy = None
+        if tilt > 0.0:
+            upright = camera.backproject_to_plane(
+                np.array([pixel]), TABLE_Z_M + rest_height(kit_id, StartState.ON_HEAD.value))[0]
+            if np.isfinite(upright).all():
+                upright_xy = (float(upright[0]), float(upright[1]))
         detections.append(PartDetection(kit_id, state, float(scores[:, i].max()),
                                         (float(point[0]), float(point[1]), float(z)), yaw,
-                                        (float(pixel[0]), float(pixel[1])), tilt))
+                                        (float(pixel[0]), float(pixel[1])), tilt, upright_xy))
     return detections
 
 
@@ -278,6 +287,31 @@ def scene_estimate(fixture: FixtureEstimate, detections: Sequence[PartDetection]
         if part is not None:
             parts.append(part)
     return SceneEstimate(fixture=fixture, parts=tuple(parts), step=step)
+
+
+def upright_washer_bases(scene: SceneEstimate, detections: Sequence[PartDetection], placements: Sequence[Any],
+                         min_down: float) -> SceneEstimate:
+    """`scene` with the bolt under each washer-onto-bolt placement stood upright where it was read as leaning on
+    its head by more than `min_down` allows (the controller's `washer_base_upright_min_down`).
+
+    A bolt on its head stands free only when it is vertical, so that lean is a misread. The lean also chose the
+    plane the centre pixel was projected onto, so the centre moves to the upright plane with it (up to 4 mm
+    lower: 0.6 mm sideways from HOME, more towards the image edge, against 2 mm of washer clearance)."""
+    parts = {part.track_id: part for part in scene.parts}
+    for placement in placements:
+        washer, base = parts.get(placement.part_track_id), parts.get(placement.on)
+        if placement.seat or placement.pose or washer is None or base is None or washer.kit is None or \
+                base.kit is None or washer.kit.kind != PartKind.WASHER or base.kit.kind != PartKind.BOLT:
+            continue
+        seen = next((d for d in detections if d.kit_id == base.part_id and d.position[:2] == base.position[:2]), None)
+        if seen is None or seen.upright_xy is None or seen.state != StartState.ON_HEAD.value or \
+                math.cos(seen.tilt) > min_down:
+            continue
+        on_head = StartState.ON_HEAD.value
+        z = base.position[2] - rest_height(base.part_id, seen.state, seen.tilt) + rest_height(base.part_id, on_head)
+        parts[base.track_id] = replace(base, position=(*seen.upright_xy, z),
+                                       orientation=part_orientation(base.part_id, on_head, 0.0))
+    return replace(scene, parts=tuple(parts[part.track_id] for part in scene.parts))
 
 
 def refreshed(scene: SceneEstimate, track_id: str, detections: Sequence[PartDetection],

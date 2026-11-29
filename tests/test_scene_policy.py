@@ -248,3 +248,37 @@ def test_drop_recovery_look_and_resolution(policy: ScenePolicy, monkeypatch: pyt
     controller.state.drop_xy = (0.62, -0.30)
     policy._resolve_drop(ep, found=False)                                       # noqa: SLF001
     assert controller.state.placement_index == 1 and controller.state.notes[-1] == "could not reacquire dropped part"
+
+
+def test_bind_stands_the_washers_base_bolt_upright(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A standing bolt read as leaning 15 degrees is the base of a washer goal: after binding, the scene holds it
+    upright at the upright centre the detection carries, and the controller picks the washer instead of skipping."""
+    import math
+
+    from policy.controller.state_machine import Phase
+
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    step = 0
+    while policy.episode is None or policy.episode.episode_id != "lean" or policy.episode.spec is None:
+        action = policy.act(sample_obs(step, "lean"))
+        step += len(action["actions"]) if action["type"] == "action_chunk" else 1
+    ep = policy.episode
+    tilt, kit = math.radians(15.0), "bolt_m30x100"
+    ep.fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), -1.34, 0.95)
+    ep.detections = [
+        PartDetection("washer_m33", "flat", 0.9, (0.70, -0.35, TABLE_Z_M + 0.0025), None, (300.0, 100.0)),
+        PartDetection(kit, "on_head", 0.9, (0.6212, -0.3004, TABLE_Z_M + rest_height(kit, "on_head", tilt)), 0.7,
+                      (200.0, 100.0), tilt, (0.62, -0.30)),
+    ]
+    ep.instruction, ep.goal_state = "Put the washer onto the standing bolt.", None
+    policy._bind(ep, step)                                                      # noqa: SLF001
+    assert [(p.part_track_id, p.seat, p.on) for p in ep.spec.placements] == [("part0", "", "part1")]
+    base = ep.scene.part("part1")
+    assert base.position == pytest.approx((0.62, -0.30, TABLE_Z_M + rest_height(kit, "on_head")))
+    controller = ep.controller
+    controller._queue.clear()                                                   # noqa: SLF001
+    controller.state.placement_index, controller.state.phase = 0, Phase.PREGRASP
+    controller.state.notes.clear()
+    controller.plan(ep.scene, ep.spec, HOME_Q, 1.0)
+    assert not controller.state.notes and controller.state.placement_index == 0
+    assert controller.state.phase == Phase.DESCEND

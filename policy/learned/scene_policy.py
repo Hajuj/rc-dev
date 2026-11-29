@@ -308,7 +308,7 @@ class ScenePolicy(Policy):
 
     def _bind(self, ep: Episode, step: int) -> None:
         from policy.learned.goal_reader import combine
-        from policy.learned.scene_reader import scene_estimate
+        from policy.learned.scene_reader import scene_estimate, upright_washer_bases
         from policy.taskspec import parse
 
         if ep.fixture is None:
@@ -317,6 +317,8 @@ class ScenePolicy(Policy):
         ep.scene = scene_estimate(ep.fixture, ep.detections)
         parsed = parse(ep.instruction, ep.scene)
         ep.spec = combine(parsed, ep.goal_state, ep.scene)
+        ep.scene = upright_washer_bases(ep.scene, ep.detections, ep.spec.placements,
+                                        self.controller_params.washer_base_upright_min_down)
         goal = "none" if ep.goal_state is None else f"{ep.goal_state.confidence:.2f}"
         _log(f"{ep.episode_id} step {step}: fixture ({ep.fixture.position[0]:.3f}, {ep.fixture.position[1]:.3f}) "
              f"yaw {ep.fixture.yaw:.3f} conf {ep.fixture.confidence:.2f}; parts "

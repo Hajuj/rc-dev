@@ -181,3 +181,75 @@ def test_fixture_distance():
     assert fixture_distance(fixture, (0.56, 0.02)) == 0.0                      # inside the footprint
     assert math.isclose(fixture_distance(fixture, (0.56 + 0.125 + 0.03, 0.02)), 0.03, abs_tol=1e-9)
     assert math.isclose(fixture_distance(fixture, (0.56 - 0.125 - 0.03, 0.02 + 0.115 + 0.04)), 0.05, abs_tol=1e-9)
+
+
+# ------------------------------------------------- an upright bolt whose lean the network misjudges
+
+BOLT_XY = (0.62, -0.30)
+
+
+def _standing_bolt_maps(camera, kit: str, tilt_deg: float) -> dict[str, np.ndarray]:
+    """An upright bolt on its head at `BOLT_XY`, centre pixel exact, with the tilt head saying `tilt_deg`."""
+    maps = _empty_maps()
+    centre = np.array([*BOLT_XY, TABLE_Z_M + rest_height(kit, "on_head")])
+    cx, cy = _mark(maps, "parts", KIT_IDS.index(kit), camera.project(centre[None])[0])
+    maps["peaks"][0, cy, cx] = True
+    maps["state"][STATES.index("on_head"), cy, cx] = 5.0
+    maps["tilt"][0, cy, cx] = math.radians(tilt_deg)
+    return maps
+
+
+@pytest.mark.parametrize("kit", ["bolt_m24x70", "bolt_m30x100"])
+def test_a_leaning_read_also_carries_the_upright_centre(camera, kit):
+    """The read lean picks the plane the centre pixel is projected onto, so a misread lean moves the centre.
+    The detection keeps where the same pixel puts an upright bolt."""
+    (leaning,) = decode(_standing_bolt_maps(camera, kit, 21.0), camera).parts
+    assert leaning.state == "on_head" and leaning.tilt == pytest.approx(math.radians(21.0))
+    assert math.dist(leaning.position[:2], BOLT_XY) > 3e-4          # the bias: 0.5-0.7 mm from HOME
+    assert math.dist(leaning.upright_xy, BOLT_XY) < 1e-6
+    (upright,) = decode(_standing_bolt_maps(camera, kit, 0.0), camera).parts
+    assert upright.upright_xy is None and math.dist(upright.position[:2], BOLT_XY) < 1e-6
+
+
+def _washer_on_bolt_scene(camera, tilt_deg: float, kit: str = "bolt_m30x100"):
+    from policy.common.types import Placement
+
+    washer = _detection("washer_m33", (0.70, -0.35))
+    (bolt,) = decode(_standing_bolt_maps(camera, kit, tilt_deg), camera).parts
+    detections = [washer, bolt]
+    scene = scene_estimate(FixtureEstimate((*FIXTURE[0], TABLE_Z_M), FIXTURE[1]), detections)
+    assert [part.part_id for part in scene.parts] == ["washer_m33", kit]
+    return scene, detections, (Placement("part0", "", on="part1"),)
+
+
+@pytest.mark.parametrize("tilt_deg", [12.0, 21.0, 36.0])
+def test_washer_base_read_as_leaning_is_stood_upright_where_it_stands(camera, tilt_deg):
+    from policy.config import DEFAULT_PARAMS
+    from policy.controller.washer_stack import washer_on_bolt
+    from policy.learned.scene_geometry import part_orientation
+    from policy.learned.scene_reader import upright_washer_bases
+
+    scene, detections, placements = _washer_on_bolt_scene(camera, tilt_deg)
+    fixed = upright_washer_bases(scene, detections, placements, DEFAULT_PARAMS.washer_base_upright_min_down)
+    base = fixed.part("part1")
+    assert math.dist(base.position[:2], BOLT_XY) < 1e-6
+    assert base.position[2] == pytest.approx(TABLE_Z_M + rest_height("bolt_m30x100", "on_head"))
+    assert base.orientation == part_orientation("bolt_m30x100", "on_head", 0.0)
+    assert fixed.part("part0") == scene.part("part0") and fixed.fixture == scene.fixture
+    release, approach = washer_on_bolt(base, 0.0, 0.135, DEFAULT_PARAMS)      # what the controller then plans
+    assert math.dist(release.position[:2], BOLT_XY) < 1e-6 and math.dist(approach[:2], BOLT_XY) < 1e-6
+
+
+def test_other_bolts_keep_the_pose_they_were_read_with(camera):
+    from policy.common.types import Placement
+    from policy.learned.scene_reader import upright_washer_bases
+
+    scene, detections, placements = _washer_on_bolt_scene(camera, 8.0)        # inside the old limit: as read
+    assert upright_washer_bases(scene, detections, placements, 0.98) == scene
+    assert upright_washer_bases(scene, detections, placements, 1.0) != scene  # the knob: every on-head base
+    scene, detections, placements = _washer_on_bolt_scene(camera, 40.0)       # read as leaning: not a base
+    assert scene.part("part1").start_state == StartState.LEANING
+    assert upright_washer_bases(scene, detections, placements, 0.98) == scene
+    scene, detections, _ = _washer_on_bolt_scene(camera, 21.0)                # not under a washer: as read
+    for placements in ((Placement("part1", "tray"),), (Placement("part0", "tray"),), ()):
+        assert upright_washer_bases(scene, detections, placements, 0.98) == scene

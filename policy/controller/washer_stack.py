@@ -7,9 +7,9 @@ import numpy as np
 
 from policy.common.config import TABLE_Z_M
 from policy.common.kit import PartKind, SEATS, SeatKind
-from policy.common.types import FixtureEstimate, PartEstimate, Placement
+from policy.common.types import FixtureEstimate, PartEstimate, Placement, StartState
 from policy.config import ControllerParams
-from policy.controller.grasp import MM, GraspCandidate, grasp_candidate, quat_to_matrix
+from policy.controller.grasp import MM, GraspCandidate, classify_bolt, grasp_candidate, quat_to_matrix
 from policy.controller.motion import PlanningError, cartesian_line, joint_move
 from policy.controller.washer_place import bore_centre
 from policy.kinematics import Kinematics, Pose
@@ -22,8 +22,10 @@ def stack_kind(part: PartEstimate, base: PartEstimate, placement: Placement) -> 
     if kit is None or base_kit is None or placement.pose:
         return None
     if not placement.seat and kit.kind == PartKind.WASHER and base_kit.kind == PartKind.BOLT:
+        # On its head by the controller's one rule (`classify_bolt`), not only when read within 11.5 degrees of
+        # upright: the read lean of a standing bolt is noisy, and a placement that is skipped scores nothing.
         axis = quat_to_matrix(base.orientation)[:, 0]
-        if axis[2] < -0.98 and kit.inner_diameter > base_kit.shank_diameter:
+        if classify_bolt(axis) == StartState.ON_HEAD and kit.inner_diameter > base_kit.shank_diameter:
             return PartKind.WASHER
     seat = SEATS.get(placement.seat)
     if seat is not None and seat.kind == SeatKind.HOLE and kit.kind == PartKind.BOLT and base_kit.kind == PartKind.WASHER:
@@ -32,11 +34,22 @@ def stack_kind(part: PartEstimate, base: PartEstimate, placement: Placement) -> 
     return None
 
 
+def washer_base_axis(base: PartEstimate, p: ControllerParams) -> np.ndarray:
+    """Head direction of the standing bolt a washer is lowered onto.
+
+    A bolt on its head stands free only when it is upright, so a lean read beyond `washer_base_upright_min_down`
+    is taken as a misread of an upright bolt: following a wrong lean would put the washer's hole beside the tip
+    (15 mm at 15 degrees on an M30x100, against 2 mm of clearance). The read height is kept: a leaning pose puts
+    the body origin above the upright one, so the release only ends up a few millimetres higher."""
+    axis = quat_to_matrix(base.orientation)[:, 0]
+    return axis if axis[2] < -p.washer_base_upright_min_down else -UP
+
+
 def washer_on_bolt(base: PartEstimate, yaw: float, drop: float,
                    p: ControllerParams) -> tuple[GraspCandidate, np.ndarray]:
     kit = base.kit
     assert kit is not None
-    axis = quat_to_matrix(base.orientation)[:, 0]
+    axis = washer_base_axis(base, p)
     bearing = np.asarray(base.position) + axis * (kit.length - kit.height) * MM / 2
     tip = bearing - axis * kit.length * MM
     release = bearing + UP * (drop + p.washer_on_bolt_clearance_m)
