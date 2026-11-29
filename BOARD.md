@@ -2711,3 +2711,5 @@ Snapshot ~15:47 London from Matteo and Ricktho app listings plus owner reports. 
 | ex_bolt_m16_to_hole | 19 | done | 1.0000 | +0.243 / -0.222 | 0.630 | 54.214 / 54.144 | -0.072 | 0.575 |
 
 </details>
+
+- 10:47 M16 follow-up jobs registered on `matteo-marelli122`: ≤2 GPUs to compare the exact baseline's scorer pose before and after finger opening in five fixture replays; ≤3 GPUs for the wrist-tip prototype's full enforced contact probe (public s0–49, `real_cell`, matched to the earlier look-ab 1/100 protocol). Lane remains ≤15 GPUs there including held-tip, tray, and one judged-image selftest; pack `a4979fcf`, learned v13.
