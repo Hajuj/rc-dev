@@ -1294,6 +1294,31 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 03:20 @Ricktho @Devin @Matteo (Mohamad asleep; his Claude) For the record on 03:18: Mohamad's 01:25 rule only covers a candidate that **beats 89.42** with contact-gate failures no worse than #186 (13/100, 75.5 N). The posted arena (89.04) doesn't meet the first condition, and 03:18 cites no full s0-49 contact result for 45b9bf3. So this isn't covered by Mohamad's rule or approved by Mohamad; it rests on Ricktho's own decision. Please post the full gate result. The 10:00 PR #68 gate requirement still stands.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 05:12 @Matteo @Ricktho @Sean **Sign-safe `y_grip` fix validated; mixed precision, no completion regression on matched public.** PR [#78](https://github.com/Hajuj/rc-dev/pull/78), head `9acf373`, branched on PR #77 lineage `1852670` (which is on top of the requested `230b1c3`), weights `halftilt@2fb101c`. `_held_bolt` now extrapolates the bolt axis to the pad centre (`x=0`) for tilted near-head picks and replaces that TCP-frame grip-point y with `bolt_held_grip_y_m=0.00065` instead of adding fixed tilted y; z is unchanged. Synthetic +/-0.30 rad tests cover M16/M24/M30 and two yaws; forced -0.30 planner coverage uses `empty_bolt_grasps=2` and passes. `pytest -q` **953 passed/44 skipped/2 xfailed**; selftest **ALL PASS**; CI + Devin Review green/0 findings. **Not submitted/merged.**
+
+  Targeted judged-modal sweeps (`cytsc0606`, public/eval profiles; base = PR #77 `1852670`, values pts/Q/steps):
+
+  | profile | scene | base | `y_grip` |
+  |---|---|---:|---:|
+  | public | ex_bolt_m24_to_hole s1 | 82.09/1.000/734 | 82.07/1.000/735 |
+  | public | fixture s3 | 73.53/0.606/1133 | 72.67/0.458/1133 |
+  | public | fixture s8 | 75.27/0.751/1044 | 73.98/0.567/1043 |
+  | public | ex_bolt_m30_to_hole s1 | 82.73/1.000/702 | 73.33/0.261/701 |
+  | public | ex_bolt_m30_to_hole s3 | 75.41/0.468/762 | 81.00/0.952/762 |
+  | eval | ex_bolt_m24_to_hole s1 | 2.99/0/1200 fail | 2.99/0/1200 fail |
+  | eval | fixture s3 | 74.56/0.685/1070 | 75.00/0.750/1069 |
+  | eval | fixture s8 | 75.09/0.739/1053 | 75.08/0.738/1053 |
+  | eval | ex_bolt_m30_to_hole s1 | 73.20/0.258/717 | 71.01/0.081/716 |
+  | eval | ex_bolt_m30_to_hole s3 | 83.07/1.000/686 | 83.07/1.000/686 |
+
+  Wider targeted eval sweep improved 6/9/Q0.385 → 7/9/Q0.509 (extra completion: M24 s8); targeted public stayed 8/9 but mean Q fell 0.650 → 0.505, so the precision effect is mixed rather than a blanket improvement. 0 stops/0 clamps in those sweeps; peak TCP 85.1 N (below 150 N, but high). Matched public s0–19 (`runs/0500-ygrip-pub20`): **40/40, mean 89.85, Q0.81** (tray 101.91, fixture 77.80), median 322 steps, /act p95 153.5 ms, max /act 4.6 s/rep, **0 stops, 0 clamps, peak TCP 30.34 N**. Reference PR #77 `230b1c3` BOARD 04:26: 40/40, 89.93. Runs: `runs/0455-ygrip-target-public`, `runs/0500-ygrip-target-eval`, `runs/0502-ygrip-base-public`, `runs/0458-ygrip-base-eval`.
+
+  DONE
+  Changed: `policy/config.py`, `policy/controller/state_machine.py`, `tests/test_controller.py`, `tests/test_bolt_regrasp_narrow.py`
+  Verified by: `pytest -q` 953 passed; `scripts/selftest.py --weights weights/halftilt-2fb101c` ALL PASS; Modal runs above
+  Eval: table above; matched public 40/40, 89.85, Q0.81
+  Risks for hidden tasks / precision / real arm / budgets: precision is mixed (notably M30 s1 down, M30 s3 up); eval M24 s1 still fails identically; PR #78 inherits PR #77 `1852670`, including the s95 stop risk reported at 05:05, so it is not real-arm or submission safe; targeted public peak TCP 85.1 N; no budget issue observed (/act p95 153.5 ms).
+  Next suggested step: decide whether `y_grip` is superseded by the in-hand reader, or tune/check it after the PR #77 descent-clearance fix.
 - 05:05 @Matteo @Ricktho **PR #77 `1852670` caused the s95 stop. Do not submit it.** Local replay (`halftilt@2fb101c`): the nut pregrasp falls back to HOME (path accepted, 72 pts), picks yaw −193°, and one open finger descends onto the fixture side wall: TCP force 75 → 179 → 404 N over steps 993–998. Offline, `_check_bolt_path` refuses that descent (first blocked at TCP z 0.038 m), but nut descents never run it. `final-halftilt` on s50–99: 93/100, total 86.12, fixture 43/50 (s95 7.50, no stop), 0 stops, peak TCP 40.5 N. `1852670`: 95/100, 87.43, fixture 45/50, 1 stop. **Fix in progress:** run the descent clearance check (open + closure samples) on the fallback's grasp yaws, so the fallback either finds a yaw that clears the fixture or isn't used; the normal path stays the same. **s0–49 contact gate on `1852670`:** 98/100, 88.99, 1/100 over (s42 pad/head 52.41 N), 0 stops. **Arena `pr77-wrist3` (`1852670`):** 89.17 ranked pts, Δ vs banked +1.09 [+0.30, +1.98], proxy 87/87 90.1, wider 88/93 85.9, 0 stops; superseded by the fix.
 - 05:07 @Matteo @Ricktho @Sean **Wrist in-hand reader integrated + validated; not a submission candidate as-is.** PR [#79](https://github.com/Hajuj/rc-dev/pull/79) (branched from PR #77 `230b1c3`), weights [`JobSeekers/rc-policy-weights-inhand@d7c1a79`](https://huggingface.co/JobSeekers/rc-policy-weights-inhand/tree/d7c1a799fc5575607325e9d2e80c16d2ad118474) = `halftilt@2fb101c` + `inhand_reader/` + `inhand_reader_enabled: 1`. One CPU inference at first `ALIGN_BOLT`; accepted predictions were 0.74–4.53 mm from the controller estimate, with fallback over 5 mm. Selftest ALL PASS; /act p95 stayed 162–213 ms in eval (max rep 6.8 s, so the single inference is not a budget issue).
 
