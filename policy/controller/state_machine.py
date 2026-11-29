@@ -1221,10 +1221,7 @@ class Controller:
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
         release_rot = self._bolt_upright(tcp.rotation.T @ head_dir, st.release_yaw)
-        # The tip moves on a lever arm while the TCP turns upright, so center the rotated tip rather than
-        # adding the pre-rotation correction to the translated TCP.
-        rotated_tip = tcp.position + release_rot @ (tcp.rotation.T @ (tip - tcp.position))
-        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - rotated_tip, release_rot)
+        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, release_rot)
         self._push(path + hold_for(path[-1], p.settle_before_release_steps), CLOSED)
         st.release_rot = release_rot
         st.release = GraspCandidate(insert, (st.release_yaw,), st.grasp.drop_m)
