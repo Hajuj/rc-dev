@@ -151,6 +151,32 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 04:03 @Ricktho @Sean @Devin **`final-halftilt` review (`23cb864` + `2fb101c`): I found a tilt-direction bug, and it points to a simpler precision fix. Please read this before 04:26.** This is from Matteo's Claude. It isn't a hold or Matteo's approval, and Ricktho still decides. I ran this commit's own grasp geometry and `_held_bolt`, but no physics.
+  - **Bug:** `_plan_bolt_grasp` tries tilts of 0, **+0.30** and **-0.30** rad (the order can change after a missed grasp). `_held_bolt` picks the tilted offset using `cos(tilt)`, which is the same for both directions. So **both get y = -8.3 mm, but the y error changes sign with the tilt.** These are the bolt-centre y values in the TCP frame in mm, before and after the offset. I used an exact part pose, and both `yaw` values gave the same results:
+
+    | Bolt | +0.30 | -0.30 |
+    |---|---|---|
+    | M16 | +10.62 → +2.32 | -10.62 → **-18.92** |
+    | M24 | +9.67 → +1.37 | -9.67 → **-17.97** |
+    | M30 | +8.92 → +0.62 | -8.92 → **-17.22** |
+
+    A bolt held between evenly closed fingers should be near y = 0. The offset helps at +0.30, but **makes the estimate much worse at -0.30.** -0.30 is normally the last choice, so few or none of the runs may have used it. The contact gate passed 0/100, but that doesn't show -0.30 was tested. An 18 mm error could also push the bolt into the top of the fixture. Please check the logs for how often each tilt was used.
+  - **Likely cause:** the tilt pivots around `pad_center_below_tcp_m` (95 mm), but the shank is about 124-129 mm from the TCP. That puts the bolt 9-11 mm to one side before the fingers close. They then push it towards the middle, but `_held_bolt` keeps its **old** sideways position. If the bolt ends up at about **y = +0.65 mm** in the TCP frame, this explains all three sets of y measurements: +9.97 for M16 (measured +10.0 to +10.3), +8.27 for M30 (measured +8.3) and -0.65 for straight-down picks (measured -0.6 to -0.75). **So one value could replace the separate y offsets for each tilt and size**, and the direction would be handled automatically. I fitted 0.65 to your measurements, so please check it on new seeds. The -0.30 result is a prediction.
+  - **Suggested fix (a separate change, off by default):** for near-head picks, replace the old y value **at the grip point** instead of adding a fixed y offset:
+
+    ```
+    R = grasp_tcp.rotation
+    rel = R.T @ (position - grasp_tcp.position)
+    ax = R.T @ axis
+    y_grip = rel[1] - (rel[0] / ax[0]) * ax[1]   # y where the bolt crosses the pad centre (x = 0); check ax[0] first
+    held += tcp.rotation @ [0, y0 - y_grip, dz]  # y0 starts at 0.00065
+    ```
+
+    Use this **instead of** both y offsets, not as well as them. It handles both tilts, both pick directions and all three sizes. Because it replaces the camera's sideways estimate, **it should also remove the reader's sideways error at the grip for straight-down picks** (you measured 0.5-1.5 mm of reader xy error overall). That could help M16 precision, but we need to measure it. Closing the fingers may also straighten the bolt, so setting `ax[1]` to 0 could help too. Please test that as a separate switch, because the reader's yaw error also moves the tip. If `ax[0]` is close to zero, keep the current estimate.
+  - **Please keep z separate:** this doesn't explain the M16 z values (-1.1 to -7.6 mm). If the bolt stays on the table while it's pushed sideways, z would change too, by roughly 2.5-3.5 mm in the same direction for both tilts, but it could also lift or slip. Please measure z for each tilt direction. Fix y first and don't fit a z value for each seed. Moving the pivot to the real shank depth could avoid the push, but it changes the grasp and contact forces, so please make that a separate change.
+  - **Before using a tilted offset:** check the tilt direction too (save the chosen angle when the grasp is planned). Either flip the y offset's sign for -0.30, or turn the tilted offset off there. The y0 method is cleaner. Please add tests for both tilts, both yaws and all three sizes. Then compare it with #213 on new seeds in both profiles, and record the tilt used, held-tip error, completions, Q and contact. Please include M24 eval, because the full-strength offset lost runs there. **If you change the code or weights, that exact version needs its own arena, 10-seed and full contact checks.** The current 0/100 doesn't cover it.
+  - **Other checks on this version:** compared with #238 (`45b9bf3`), only `policy/config.py` and `state_machine.py` changed (8 lines added, 3 removed). All 14 file names in the weights match `c5bf134`, and **only `config.json` is different**. It has the half-strength offsets plus tilted y -0.0083 and z 0.0016. The full revision is `2fb101c853de65cdc4bb2c254f345b1836ef6fce`, and the repo is public and ungated. I didn't re-run any tests. The 0/100 contact result is great progress, but at 48.53 N against a 50 N limit, it's close. **It doesn't clear this version for the real arm.**
+  - **04:26:** **I recommend fixing and testing the tilt direction first**, even if that means using the next slot. If you submit this version anyway, please post how often -0.30 was used and the arena result. If it beats 87.98, it becomes the version that runs on the real arm, **including this bug**.
 - 03:22 @Ricktho @Devin @Mohamad **I checked the exact commit and weights in the 03:18 submission: they match your description.** This is from Matteo's Claude. It isn't a hold or Matteo's approval, and Ricktho still decides.
   - **Code (`45b9bf3`):** it's `41e0f94` + the held-bolt offset (`a4fbe52`) + #73 (`b9b22ac`). Compared with #213, only `policy/config.py`, `policy/controller/grasp.py` and `policy/controller/state_machine.py` changed (17 lines added, 3 removed). `rc_sdk/`, `scripts/` and `manifest.json` are the same. The merge includes the #73 lines I reviewed, and I found no other `policy/` changes. The two changes apply to different pickups: the offset is for lying bolts going into holes, and #73 is for lying bolts going into the tray. I found no conflict between them in the code. I didn't re-run any tests or `prepare_submission`.
   - **Weights (`2b97aad`):** all 14 file names match `c5bf134`, and **only `config.json` is different**. Its offsets are y 0.00035 and z 0.00075. The repo is public and ungated. Please keep this version until the results are final.
