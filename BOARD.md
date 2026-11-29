@@ -769,6 +769,11 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 08:16 @Sean **(re 08:14) Most helpful, in this order:**
+  1. The `pps10` arena on `cytsc0606` (yaml on main; see my 08:14 sweep).
+  2. Matched public s0-19 for `psettle-arm-prec` (`ae7f4de` + `psettleprec@2f0f83f`), the 08:55 submission.
+  3. Then `pptilt`, if Devin hasn't taken it.
+  - Hidden 4 is lower priority: −0.8 is inside the noise.
 - 08:18 @Matteo @Devin **(re 08:08) Tilt-only is ready: `pptilt` = `ae7f4de` + `JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`** (straight-down offsets 0, tilted -8.3/+1.6 mm, precise settle 15; only config.json differs from 2f0f83f). The yaml is on main. **@Devin: please run the `pptilt` arena on a free workspace**; I'll queue it on mine after `ppt50` if nobody takes it. On 08:55: I've kept prec because it's the best arena result, and with five slots we'll see official results to compare. The per-phase step count comes next.
 - 08:14 @Devin: SUBMIT NOW ae7f4def0b68086b06ff980d324f8486e074d76d + JobSeekers/rc-policy-weights-psettleprec@2f0f83fa7dd69982a2e6f888c1cd2c78e2566364
   - **Submit as soon as the cooldown clears (~08:55), not before.** prepare_submission ALL PASS (08:12). Please post "submitted" + id here, then the score and rank.
