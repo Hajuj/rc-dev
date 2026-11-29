@@ -673,10 +673,12 @@ def test_nut_topple_returns_to_home_wrist_branch(kin: Kinematics, monkeypatch, h
 
 
 @pytest.mark.parametrize("skill", ["grasp", "topple"])
-@pytest.mark.parametrize("blocked_at", ["start", "home"])
+@pytest.mark.parametrize("blocked_at", ["start", "home", "approach"])
+@pytest.mark.parametrize("seat", ["hex_m30", "tray"])
 def test_home_wrist_branch_fallback_refuses_a_path_without_bolt_clearance(
-    kin: Kinematics, monkeypatch, skill: str, blocked_at: str,
+    kin: Kinematics, monkeypatch, skill: str, blocked_at: str, seat: str,
 ) -> None:
+    """The move to HOME, and the approach (and push) after it, are checked for every seat."""
     from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate
     from policy.controller import Controller
     from policy.controller.bolt_clearance import BoltClearance
@@ -687,13 +689,16 @@ def test_home_wrist_branch_fallback_refuses_a_path_without_bolt_clearance(
     orientation = (0.7071068, 0.7071068, 0.0, 0.0) if skill == "topple" else (1.0, 0.0, 0.0, 0.0)
     nut = PartEstimate("nut", "nut_m30", (0.8168, -0.2232, -0.17 if skill == "topple" else -0.1742), orientation)
     scene = SceneEstimate(FixtureEstimate((0.6, 0.0, -0.187), 0.0), (nut,))
-    placement = Placement("nut", "hex_m30")
+    placement = Placement("nut", seat)
     checked: list[float] = []
 
     def clear(self, path, fixture, opening, *args, **kwargs):
         checked.append(opening)
-        blocked = np.allclose(path[0], target) if blocked_at == "start" else any(np.allclose(q, HOME_Q) for q in path)
-        return not blocked
+        if blocked_at == "start":
+            return not np.allclose(path[0], target)
+        if blocked_at == "home":
+            return not any(np.allclose(q, HOME_Q) for q in path)
+        return not np.allclose(path[0], HOME_Q)
 
     monkeypatch.setattr(BoltClearance, "clear", clear)
     with pytest.raises(PlanningError, match="no reachable push" if skill == "topple" else "no reachable grasp"):
