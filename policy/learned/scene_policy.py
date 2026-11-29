@@ -244,7 +244,9 @@ class ScenePolicy(Policy):
         if ep.stage == "survey":
             self._read_view(ep, obs)
             ep.stage = "bind"
-            if self._queue_return(ep):
+            if not self.controller_params.return_after_survey and self._on_home_branch():
+                ep.return_path = None
+            elif self._queue_return(ep):
                 return self._pop_look(ep, step)
         if ep.stage == "bind":
             self._bind(ep, step)
@@ -462,6 +464,12 @@ class ScenePolicy(Policy):
         ep.return_path = plan[1]
         ep.returning = False
         return True
+
+    def _on_home_branch(self) -> bool:
+        """The commanded target is on HOME's wrist branch, so planning from it reaches what planning from HOME does."""
+        from policy.kinematics import wrist_branch
+
+        return wrist_branch(self.state.target) == wrist_branch(HOME_Q)
 
     def _queue_return(self, ep: Episode) -> bool:
         """After a look, go back to where the look started, so the controller plans from the pose it left (its

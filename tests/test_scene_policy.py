@@ -159,6 +159,29 @@ def test_only_the_way_back_from_a_look_skips_the_settle(policy: ScenePolicy,
         assert not ep.returning
 
 
+def test_the_first_pick_is_planned_from_the_survey_pose(policy: ScenePolicy,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Binding at the survey pose saves the way back to HOME (and its settle); the frames read are the same."""
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    bound = {}
+    for back, settle in ((1, 1), (1, 0), (0, 0)):
+        reader = _StubReader()
+        monkeypatch.setattr(policy, "scene_reader", reader)
+        monkeypatch.setattr(policy, "controller_params", replace(
+            policy.controller_params, return_after_survey=back, settle_after_look_return=settle))
+        bound[back, settle] = _steps_until_bound(policy, f"survey-{back}-{settle}")
+        assert reader.calls == 2 and policy.episode.stage == "run" and policy.episode.return_path is None
+    assert bound == {(1, 1): 38, (1, 0): 32, (0, 0): 19}
+
+
+def test_the_survey_goes_back_when_it_is_on_another_wrist_branch(policy: ScenePolicy,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    monkeypatch.setattr(policy, "controller_params", replace(policy.controller_params, return_after_survey=0))
+    monkeypatch.setattr(policy, "_on_home_branch", lambda: False)
+    assert _steps_until_bound(policy, "other-branch") == 32
+
+
 def test_relook_only_when_the_same_pick_restarts(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
     from policy.controller.state_machine import Phase
 

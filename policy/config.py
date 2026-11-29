@@ -139,6 +139,9 @@ class ControllerParams:
     # A camera look waits for the arm to stop before its frame is read. The move back from a look reads no frame,
     # so it does not wait (1 = wait there as well, as before); the controller's own lag check still applies.
     settle_after_look_return: int = 0
+    # The opening survey pose is close to HOME and on its wrist branch, so the first pick is planned from there
+    # instead of going back to HOME first (1 = go back, as before). Later looks always go back.
+    return_after_survey: int = 0
     # Finger pads against the opening (policy/controller/pads.py): the fingertips move on an arc of this radius
     # about a point this far below the TCP and this far off the centre line; the command for a pad gap is a
     # quadratic in the gap (m).
