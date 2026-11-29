@@ -117,3 +117,13 @@ Look-ab `2f5ecfc` → jaw centring `9c0de5b`; both `JobSeekers/rc-policy-weights
 | Arena ranked, both profiles | 0–2 | 171/180 → 176/180 | 90.93 → 92.04 | .880 → .871 | 286 → 288 | Paired shape-balanced delta +1.107 [+0.218, +2.163]; 5 gained, 0 lost, 0 stops or clamps |
 
 Neither public-fixture mean scorer XY error (0.974 → 0.986 mm) nor Arena median steps improved. The Arena points gain comes from completions. The A10/A10G contact run remained over limit on one of 100 reps: 136.797 N finger/table, 0.778 mm penetration at fixture seed 1; exact look-ab reproduced both peaks on A10. These results do not establish real-arm safety.
+
+
+### Guarded first pickup, PR #87
+
+Frozen `e94cc054cc5628d6bbf7ded80c5dd378cc223187` vs `ff3a75b`, both `JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720`, public profile, two public tasks, L40S/EGL, v13-learned, pack `a4979fcf`. Stops enforced. The candidate recorded zero protective stops, clamped reps or reps with TCP force at or above 150 N on both runs. Peak memory unmeasured.
+
+| When (London) | Suite | Completed, base → guard | Mean points, base → guard | Guard mean Q | Guard median steps | Guard /act p95 | Notes |
+|---|---|---|---|---|---|---|---|
+| Sun 11:19 | s0–19, default room | 39/40 → 39/40 | 90.44 → 90.38 | 0.90 | 183 | 140.3 ms | Fixture −0.13 points, tray unchanged. Fixture precision limits: M16 bolt position ×11, M30 nut position ×6. Peak TCP 30.30 N, max /act 4.6 s/rep. Apps `ap-ptFLVzjs3OnobWkeJj6wbO` and `ap-ffAYzMrtPwkn84aB1nTZnF`. |
+| Sun 11:29 | s0–49, real_cell, probed | 96/100 → 96/100 | 89.34 → 89.44 | 0.89 | 181 | 158.4 ms | Fixture s42 gained and s6 lost. Fixture precision limits: M16 bolt position ×27, M30 nut position ×13. Peak TCP 30.32 N, max /act 7.4 s/rep. 1/100 over a probe limit (s6 pad/head 50.73 N), worst finger/table 30.30 N and penetration 0.79 mm. Apps `ap-aXnmIaZlydraRZUcIIhlkx` and `ap-ew5UQp97OGuuR3buPaolmq`. |
