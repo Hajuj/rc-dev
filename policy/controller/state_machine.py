@@ -566,9 +566,34 @@ class Controller:
             raise PlanningError(f"{part.track_id} still on edge after {st.topples - 1} pushes")
         start, end, yaw = topple_push(part, part.kit, p)
         above = start + np.array([0.0, 0.0, p.approach_height_m])
+        found = self._reach_push(scene, placement, target, start, end, yaw, above)
+        lead: list[np.ndarray] = []
+        if found is None and wrist_branch(target) != wrist_branch(HOME_Q):
+            try:
+                lead = self._home_branch_path(target)
+            except PlanningError:
+                lead = []
+            else:
+                found = self._reach_push(scene, placement, lead[-1], start, end, yaw, above)
+        if found is not None:
+            path = lead + found
+            self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
+            self._push(path, CLOSED)
+            self._push(hold_for(path[-1], p.settle_steps), OPEN)
+            if not scene.privileged:
+                st.nut_toppled_xy = tuple((start[:2] + end[:2]) / 2)
+            st.phase = Phase.PREGRASP
+            return
+        raise PlanningError(f"no reachable push for {part.track_id}")
+
+    def _reach_push(self, scene: SceneEstimate, placement: Placement, start_q: np.ndarray, start: np.ndarray,
+                    end: np.ndarray, yaw: float, above: np.ndarray) -> list[np.ndarray] | None:
+        """Checked approach from `start_q` and the push from `start` to `end` at the first heading that solves on
+        start_q's wrist branch; None when none does."""
+        p = self.params
         # The closed fingers push the same from any heading; try four for arm clearance.
         for heading in (yaw, yaw + np.pi / 2, yaw + np.pi, yaw - np.pi / 2):
-            result = self.kin.solve_ik(Pose(above, tcp_rotation(heading)), target, preserve_wrist_branch=True)
+            result = self.kin.solve_ik(Pose(above, tcp_rotation(heading)), start_q, preserve_wrist_branch=True)
             if not result.ok:
                 continue
             try:
@@ -579,17 +604,10 @@ class Controller:
                 push += cartesian_line(self.kin, push[-1], Pose(end + [0.0, 0.0, p.approach_height_m],
                                                                 tcp_rotation(heading)),
                                        p.cart_speed_mps, p.max_joint_step_rad)
-                path = self._checked_approach(scene, target, result.q, CLOSED, self._into_hex(placement), push)
+                return self._checked_approach(scene, start_q, result.q, CLOSED, self._into_hex(placement), push)
             except PlanningError:
                 continue
-            self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
-            self._push(path, CLOSED)
-            self._push(hold_for(path[-1], p.settle_steps), OPEN)
-            if not scene.privileged:
-                st.nut_toppled_xy = tuple((start[:2] + end[:2]) / 2)
-            st.phase = Phase.PREGRASP
-            return
-        raise PlanningError(f"no reachable push for {part.track_id}")
+        return None
 
     def _pregrasp(self, scene: SceneEstimate, part: PartEstimate, placement: Placement, target: np.ndarray,
                   grasp_override: GraspCandidate | None = None) -> None:
