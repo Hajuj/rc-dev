@@ -893,7 +893,8 @@ class Controller:
         if st.standing_tray:
             release = standing_tray_release(scene.fixture, st.grasp.drop_m, p)
         elif placement.seat == "tray":
-            release = tray_release(scene.fixture, st.grasp.drop_m, st.axial_grasp, p)
+            release = tray_release(scene.fixture, st.grasp.drop_m, st.axial_grasp, p,
+                                   head_clearance_raise_m=st.grasp.head_clearance_raise_m)
             if st.tray_shift_m:
                 along = scene.fixture.yaw + np.pi / 2
                 shift = st.tray_shift_m * np.array([np.cos(along), np.sin(along), 0.0])
