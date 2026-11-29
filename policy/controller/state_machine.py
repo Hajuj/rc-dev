@@ -7,7 +7,7 @@ real commanded target. It emits at most 16 steps per call as deltas against the 
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
 
@@ -138,6 +138,45 @@ class Controller:
 
     def confirm_bolt_regrasp(self) -> None:
         self.state.bolt_laid_xy = None
+
+    def plan_regrasp_from_look(self, scene: SceneEstimate, spec: TaskSpec,
+                               target_q: tuple[float, ...]) -> bool:
+        """Try the normal guarded pick from the photo pose before committing to the return trip."""
+        st = self.state
+        if (self.bolt_regrasp_xy is None or not st.bolt_hole or st.bolt_upend
+                or st.placement_index >= len(spec.placements)):
+            return False
+        placement = spec.placements[st.placement_index]
+        part = scene.part(placement.part_track_id)
+        if (not self._into_hole(placement) or part is None or part.kit is None or part.kit.kind != PartKind.BOLT
+                or classify_bolt(quat_to_matrix(part.orientation)[:, 0]) != StartState.LYING):
+            return False
+        target = np.asarray(target_q, float)
+        previous_start = self._plan_start
+        self._plan_start = target
+        self.state = replace(st, bolt_laid_xy=None)
+        success = False
+        try:
+            self._pregrasp(scene, part, placement, target)
+            if self.state.phase != Phase.DESCEND or not self._queue:
+                return False
+            # The jaws start open and can still be moving toward the selected preopening during transit.
+            path = [target]
+            for q, _ in self._queue:
+                path.append((path[-1] + q) / 2)
+                path.append(q)
+            opening = self.state.bolt_pick_opening
+            for aperture in dict.fromkeys((OPEN, (OPEN + opening) / 2, opening)):
+                self._check_bolt_path(scene, path, aperture, self.params.bolt_pick_transit_finger_clearance_m)
+            success = True
+            return True
+        except PlanningError:
+            return False
+        finally:
+            if not success:
+                self._queue.clear()
+                self.state = st
+                self._plan_start = previous_start
 
     def record_fixture_relook(self, spec: TaskSpec, part: PartEstimate, *, beside: bool) -> bool:
         """Accept an outside-footprint re-look only for a bolt using the guarded bore pick."""

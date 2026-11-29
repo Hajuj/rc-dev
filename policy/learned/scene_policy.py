@@ -719,6 +719,14 @@ class ScenePolicy(Policy):
         if purpose in (PART_LOOK, WIDE_LOOK):
             wide = purpose == WIDE_LOOK
             if self._refresh_part(ep, track, image, camera, WIDE_RADIUS_M if wide else RELOOK_RADIUS_M):
+                opening = _observed_gripper(obs)
+                if (getattr(ep.controller, "bolt_regrasp_xy", None) is not None and ep.spec is not None
+                        and ep.return_path
+                        and self.state.gripper == GRIPPER_OPEN and opening is not None
+                        and opening >= GRIPPER_OPEN - self.controller_params.topple_relook_open_tolerance
+                        and self._arrived(obs, LOOK_ARRIVED_RAD)
+                        and ep.controller.plan_regrasp_from_look(ep.scene, ep.spec, self.state.target)):
+                    ep.return_path = None
                 self._confirm_refresh(ep.controller)
                 return False
             if getattr(ep.controller, "nut_refresh_xy", None) is not None:
