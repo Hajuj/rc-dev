@@ -241,6 +241,27 @@ def test_kit_ids_in_tests_exist() -> None:
         assert kit_id in KIT
 
 
+@pytest.mark.parametrize("text,kit,decoy", [
+    ("Put both M24 nuts in the tray.", N24, N36),
+    ("Put the two M16 bolts in the tray.", B16, B30),
+    ("Put the M24 nuts in the tray.", N24, N30),
+    ("Put both 50 mm bolts in the tray.", B16, B24),
+])
+def test_sized_plurals_exclude_other_sizes(text: str, kit: str, decoy: str) -> None:
+    scene = scene_of({"decoy": (decoy, (0.7, -0.3)), "a": (kit, (0.6, -0.3)),
+                      "b": (kit, (0.8, -0.3))})
+    spec = parse(text, scene)
+    assert placements(spec) == [("a", "tray", "", ""), ("b", "tray", "", "")]
+    assert spec.confidence == 1.0
+
+
+def test_sized_plural_without_matching_parts_stays_unresolved() -> None:
+    scene = scene_of({"a": (N30, (0.6, -0.3)), "b": (N36, (0.8, -0.3))})
+    spec = parse("Put both M24 nuts in the tray.", scene)
+    assert placements(spec) == [("", "tray", "", "")]
+    assert spec.confidence == 0.0
+
+
 # ---------------------------------------------------------------------- held-out: tools/tasks_extra
 
 EXTRA_DIR = Path(__file__).resolve().parents[1] / "tools" / "tasks_extra"

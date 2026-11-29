@@ -152,6 +152,7 @@ def _expand(ref: PartRef, scene: SceneEstimate, used: set[str], previous: list[P
         return [_Pick(p, 1.0) for p in previous] or [_Pick(None, 0.0, "pronoun without antecedent")]
     if ref.plural:
         cands, cap = _candidates(ref, scene, used)
+        cands = _filter_size(ref, cands, strict=True)
         return [_Pick(p, cap) for p in sorted(cands, key=lambda p: _size_key(p.kit))] or [_Pick(None, 0.0)]
     return [_pick(ref, scene, used)]
 

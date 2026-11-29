@@ -490,7 +490,7 @@ def _part_ref(m: _Mention, near: str, far: bool) -> PartRef:
     if m.noun in C.PRONOUNS:
         return PartRef(pronoun=True)
     kind = C.KIND_WORDS.get(m.noun)
-    selective = bool(m.mods.size or m.mods.metric or m.mods.length_mm or near)
+    selective = bool(m.mods.size or near)
     plural = (m.noun in C.PLURAL_KIND_WORDS or m.mods.all) and not selective
     return PartRef(kind=kind, size=m.mods.size, metric=m.mods.metric, length_mm=m.mods.length_mm,
                    near=near, far=far, plural=plural, other=m.mods.other)
