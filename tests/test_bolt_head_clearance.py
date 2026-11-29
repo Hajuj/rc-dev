@@ -10,7 +10,7 @@ pytest.importorskip("mujoco")
 
 from policy.common.config import HOME_Q, TABLE_Z_M  # noqa: E402
 from policy.common.kit import FIXTURE_TOP_Z, KIT  # noqa: E402
-from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate  # noqa: E402
+from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate  # noqa: E402
 from policy.config import DEFAULT_PARAMS  # noqa: E402
 from policy.controller.grasp import bolt_axis_points, bolt_near_head_grasp  # noqa: E402
 from policy.controller.motion import PlanningError  # noqa: E402
@@ -52,36 +52,9 @@ def test_lying_grasp_clears_the_table_even_if_the_gripper_closes_empty(kit_id: s
 
     bolt = _lying(kit_id)
     p = DEFAULT_PARAMS
-    grasp = grasp_candidate(bolt, bolt.kit, p)
+    grasp = grasp_candidate(bolt, bolt.kit, p, clear_table=True)
     assert grasp.position[2] - TABLE_Z_M - fingertip_depth(0.0, p) >= p.bolt_lying_grasp_table_clearance_m - 1e-9
     assert grasp.drop_m == pytest.approx(grasp.position[2] - TABLE_Z_M)
-
-
-@pytest.mark.parametrize("kit_id", ["bolt_m16x50", "bolt_m24x70", "bolt_m30x100"])
-def test_regrasp_increases_head_clearance_if_the_pad_is_close(kit_id: str) -> None:
-    p = DEFAULT_PARAMS
-    bolt = _lying(kit_id)
-    first = bolt_near_head_grasp(bolt, bolt.kit, p)
-    regrasp = bolt_near_head_grasp(bolt, bolt.kit, p, regrasp=True)
-    under_head = bolt.position[0] + bolt_axis_points(bolt.kit)["under_head"]
-    margin = under_head - regrasp.position[0] - p.pad_half_width_m
-    assert margin >= p.bolt_regrasp_extra_head_clearance_m - 1e-9
-    assert regrasp.position[0] <= first.position[0]
-
-
-def test_repeated_regrasp_plans_a_larger_head_gap(monkeypatch: pytest.MonkeyPatch) -> None:
-    controller = Controller(Kinematics())
-    controller.state.bolt_hole = True
-    bolt = _lying("bolt_m16x50")
-    scene = SceneEstimate(FixtureEstimate((0.62, 0.25, TABLE_Z_M), 0.0), (bolt,))
-    placement = Placement(bolt.track_id, "bore_m16")
-    positions = []
-    monkeypatch.setattr(controller, "_plan_bolt_grasp", lambda *args: positions.append(args[-1].position[0]))
-    for attempt in (0, 1, 2):
-        controller.state.retries = attempt
-        controller._pregrasp(scene, bolt, placement, np.array(HOME_Q))
-    assert positions[0] == positions[1]
-    assert positions[2] < positions[1]
 
 
 @pytest.mark.parametrize(("span_mm", "depth_mm", "tilt_rad"), [

@@ -491,7 +491,7 @@ def test_controller_actions_are_valid(kin: Kinematics, engine_path) -> None:
         assert max(abs(v) for v in values) <= MAX_JOINT_STEP_RAD
 
 
-def test_retry_grasp_preserves_a_lying_bolts_table_clearance() -> None:
+def test_retry_grasp_lifts_a_lying_bolt_off_the_table_only_on_retries() -> None:
     from policy.common.config import TABLE_Z_M
     from policy.common.types import PartEstimate
     from policy.controller.grasp import grasp_candidate, retry_grasp
@@ -501,8 +501,7 @@ def test_retry_grasp_preserves_a_lying_bolts_table_clearance() -> None:
     first = grasp_candidate(bolt, bolt.kit, p)
     assert retry_grasp(bolt, first, 0, p) is first
     second = retry_grasp(bolt, first, 1, p)
-    assert second.position[2] == pytest.approx(first.position[2])
-    assert second.position[2] >= TABLE_Z_M + p.fingertip_clear_tcp_m
+    assert second.position[2] == pytest.approx(TABLE_Z_M + p.fingertip_clear_tcp_m) and second.position[2] > first.position[2]
     np.testing.assert_allclose(second.position[:2], first.position[:2])
     third = retry_grasp(bolt, first, 2, p)
     assert np.linalg.norm(third.position[:2] - first.position[:2]) > 0.004

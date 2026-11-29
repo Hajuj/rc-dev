@@ -59,7 +59,6 @@ class ControllerParams:
     # Pad half-width (13.5 mm) plus 1 mm: no part of a pad on the head. At 11 mm the M16x50 was gripped with
     # 2.5 mm of each pad on its head (pad-to-head load 88 N, bolt turned 6-7 degrees in the grip).
     bolt_upright_min_head_gap_m: float = 0.0145
-    bolt_regrasp_extra_head_clearance_m: float = 0.003
     # A bolt gripped nearer its tip than bolt_upright_min_tip_span_m (the M16x50 now: 35.5 mm) is pushed less
     # deep into its hole by the difference, at every depth tried (10.5, 5.5 and 2.5 mm instead of 14, 9 and 6):
     # the gripper then comes exactly as low over the fixture as it did with the 39 mm span, so the same

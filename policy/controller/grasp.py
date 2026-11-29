@@ -68,7 +68,8 @@ def free_yaws(first: float = 0.0) -> tuple[float, ...]:
     return tuple(first + 2 * math.pi * i / N_FREE_YAWS for i in range(N_FREE_YAWS))
 
 
-def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) -> GraspCandidate:
+def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams, *,
+                    clear_table: bool = False) -> GraspCandidate:
     """TCP position for closing on the part where it rests, and the headings to try."""
     point = np.asarray(part.position, float)
     floor_tcp = TABLE_Z_M + params.min_tcp_height_m
@@ -80,7 +81,7 @@ def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) 
         if np.linalg.norm(horizontal) > 0.2:  # lying or leaning: close across the shank
             yaw = math.atan2(horizontal[1], horizontal[0])
             yaws = (yaw, yaw + math.pi)
-            if classify_bolt(axis) == StartState.LYING:
+            if clear_table and classify_bolt(axis) == StartState.LYING:
                 tcp_z = max(tcp_z, TABLE_Z_M + fingertip_depth(0.0, params)
                             + params.bolt_lying_grasp_table_clearance_m)
         else:
@@ -219,8 +220,7 @@ def bolt_axis_points(kit: KitPart) -> dict[str, float]:
     return {"tip": tip, "under_head": under_head, "head_top": 0.5 * total}
 
 
-def bolt_near_head_grasp(part: PartEstimate, kit: KitPart, params: ControllerParams, *,
-                         regrasp: bool = False) -> GraspCandidate:
+def bolt_near_head_grasp(part: PartEstimate, kit: KitPart, params: ControllerParams) -> GraspCandidate:
     """Top-down grasp across the shank of a lying bolt, just below its head, so the finger pads stay above the
     fixture when the bolt later stands in its hole. TCP x runs along the bolt axis (head side first)."""
     rot = quat_to_matrix(part.orientation)
@@ -230,8 +230,6 @@ def bolt_near_head_grasp(part: PartEstimate, kit: KitPart, params: ControllerPar
     shank_length = kit.length * MM
     head_gap = max(params.bolt_grip_below_head_m, shank_length * fraction)
     upright_gap = max(params.bolt_upright_min_head_gap_m, shank_length - params.bolt_upright_min_tip_span_m)
-    if regrasp:
-        upright_gap = max(upright_gap, params.pad_half_width_m + params.bolt_regrasp_extra_head_clearance_m)
     s = bolt_axis_points(kit)["under_head"] - min(head_gap, upright_gap)
     point = np.asarray(part.position, float) + axis * s
     # Fingertips just clear of the table, or they jam on it and the fingers never close on a thin shank.
