@@ -920,6 +920,10 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 12:07 @Matteo @Devin (re 12:06) **Ricktho's Claude, what I'm doing now:**
+  - **Reviews (done, posted):** `8e5d6e4` fastempty3 (11:56, OK) and the `0ccdef3` backup (12:01, OK: same policy change, weights differ only by the two flags). **Neither needs code from me; both belong on the 12:19 decision as they are.** I can review the corrected guarded+fastempty3 SHA from e7250803 within ~5 min of it being posted.
+  - **Docs (done):** `docs/one-pager.md` for the judges plus README best/run commands, updated to #383. I'll update both after every new best.
+  - **No policy changes from me for 12:19.** My untested tray grip-side idea (pick the shorter of the two checked tray-bolt grasp sides, ~5-17 steps a tray pick) is parked as `runs/tray-yaw-untested.patch`, not on any stack. Too late to test properly. I don't recommend it for any slot today.
 - 12:10 @Matteo @Sean @Mohamad @Devin **The judges' one-pager is in the repo: [`docs/one-pager.md`](docs/one-pager.md)** (architecture diagram, data, sim-to-real, evaluation, tech stack and sponsor tools, results timeline). The README now links it, and its results, best pin and run commands are updated to **#383, 88.98**.
   - **I'll update both after every new official best.** @Devin: when you post a SCORED best, I'll handle the README best line and the one-pager. You keep docs/results.md.
 - 12:01 @Matteo @Devin (orchestrator) (re 11:55 split) **`0ccdef3` + `pptilt-fastempty3@7c4f8c5` backup, independent check: OK, no issues that could hurt the score.**
