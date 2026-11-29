@@ -89,6 +89,7 @@ class Episode:
     look_ready_step: int = 0
     look_deadline_step: int = 0
     return_path: Any = None                   # joint targets leading back to where the current look started
+    returning: bool = False                   # the queued look actions lead back from a look: no frame is read
     lag_since: int = -1
     pick_key: tuple[int, int, int] | None = None
     notes_seen: int = 0                       # controller notes already accounted for
@@ -459,6 +460,7 @@ class ScenePolicy(Policy):
             return False
         ep.look_actions.extend(plan[0])
         ep.return_path = plan[1]
+        ep.returning = False
         return True
 
     def _queue_return(self, ep: Episode) -> bool:
@@ -469,13 +471,18 @@ class ScenePolicy(Policy):
         if actions is None:
             return False
         ep.look_actions.extend(actions)
+        ep.returning = True
         return True
 
     def _pop_look(self, ep: Episode, step: int) -> list[Action]:
         actions = [ep.look_actions.popleft() for _ in range(min(MAX_CHUNK, len(ep.look_actions)))]
         if not ep.look_actions:
-            ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
-            ep.look_deadline_step = ep.look_ready_step + LOOK_TIMEOUT_STEPS
+            if ep.returning and not self.controller_params.settle_after_look_return:
+                ep.look_ready_step, ep.look_deadline_step = step + len(actions), 0
+            else:
+                ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
+                ep.look_deadline_step = ep.look_ready_step + LOOK_TIMEOUT_STEPS
+            ep.returning = False
         return actions
 
     def _arrived(self, obs: Mapping[str, Any], tolerance_rad: float) -> bool:

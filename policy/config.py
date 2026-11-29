@@ -136,6 +136,9 @@ class ControllerParams:
     # Bore and hex-pocket releases only (-1: same as above). A longer hold there lets the arm stop before the
     # fingers open, so the part does not drop off-centre; tray releases keep the short hold (no precision to gain).
     settle_before_precise_release_steps: int = -1
+    # A camera look waits for the arm to stop before its frame is read. The move back from a look reads no frame,
+    # so it does not wait (1 = wait there as well, as before); the controller's own lag check still applies.
+    settle_after_look_return: int = 0
     # Finger pads against the opening (policy/controller/pads.py): the fingertips move on an arc of this radius
     # about a point this far below the TCP and this far off the centre line; the command for a pad gap is a
     # quadratic in the gap (m).
