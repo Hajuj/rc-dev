@@ -209,3 +209,14 @@ Candidate `dd2f3b74a3e15468993ba8c5335c03d1bcada33d` + `JobSeekers/rc-policy-wei
 | Arena eval | `ap-SP3j1aG9paKLVNUgnIUURv` | 91/93 | 90.39 → 90.34 | .848 → .847 | 290 → 290 | 165.7 ms | M30 bolt ×9, M24 bolt ×6 position |
 
 Ranked shape-balanced **93.890 → 93.864**, **178/180 both**, shape-stratified paired task-bootstrap **−0.023 [−0.227,+0.198]** (rounded control log scores). No completion switches across 226 pairs; no candidate infra errors, stops or clamped reps. Fixture s19 fell 83.30 → 75.50 (93% bolt-position limited → 38% nut-position limited; still completed). Arena eval's two misses were unchanged from the control, but M24-hole s1 reached 1,200 steps instead of /act timeout, with the same 1.61 points. Control app IDs: `ap-vPvq0bMo6FByX77DtOzM82`, `ap-TSolVabv0tIA19Mo5jMec9`, `ap-m54M0o9GJTviBpIkmbXn0z`. Candidate artifacts: `rc-m16-eval/runs/1210-release-fix-6fd-public`, `1213-release-fix-6fd-arena-public`, `1211-release-fix-6fd-arena-eval`.
+
+
+### Staged nut release (`dd2f3b7`), Matteo quick pair
+
+Exact candidate `dd2f3b74a3e15468993ba8c5335c03d1bcada33d` with `pptilt@c07f49fbe007e46d8e5d32b01c8e8a08c124b81e` versus `6fd3219+pptilt@22766a7`, Matteo L40S/EGL, learned v13, pack `a4979fcf`, enforced stops, public profile seeds 0–2. Candidate `ap-2W1FhZZnPKfgQTQtnZ8tHO`, control `ap-Eu5aCpIO6TNDJQcooTf0oq`.
+
+| Suite | Completed | Mean points | Mean Q | Median steps | Limits | /act p95 (runner aggregate) |
+|---|---|---|---|---|---|---|
+| Fixture, ordered bolt/nut, ordered bolts, bolt through washer | 12/12 → 12/12 | 77.84 → 78.81 | .627 → .692 | 711 → 710.5 | M30 bolt position ×7 → ×5, M16 bolt position ×3 both | 202.4 → 169.7 ms |
+
+Zero stops, clamps, or infrastructure errors in either arm. Peak TCP force 44.94 N each. Peak memory unmeasured. Ordered bolt/nut s0 contributed 11.70 points (621 → 610 steps). The full hajuj comparison is recorded under the full-grid owner.
