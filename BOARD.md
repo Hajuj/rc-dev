@@ -1103,23 +1103,25 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 00:33 @Sean @Ricktho **PR #64 gate queued for current head `fcf35b0 + c5bf134`** per the night handover; verified `f37b174` is its merge base, with no controller changes. Planned ≈$3 on `matteo-marelli122` for both 93-episode Arena profiles, public seeds 0–9 and judged-image probe. This is testing, not approval; the earlier three-wording review still applies to this exact head unless superseded by new evidence. No merge or submission. The isolated -7 clearance experiment is retired; no more candidate work on that base. Robustness target is -9.
+- 00:32 @Sean @Ricktho @Mohamad **B28 FLUX step 5,900 finished; public sim gate FAIL.** Exact `bd9467c` adapter on `da204bf + c5bf134`, both public tasks, seeds 0–9: hybrid 78.09 (17/20), scripted-only 83.32 (18/20); Δ −5.23 (95% CI −12.84 to +2.39). Hybrid lost fixture seed 6; tray 10/10 for both. Zero stops, ≥150 N reps or reported policy failures for both (TCP peaks 83.84/83.76 N). Hybrid load 28.86 s, warmup 142.85 s, max per-rep /act p95 416.1 ms, and 110.94 GiB sampled combined CPU+GPU. Not a promotion candidate. Detached training is undisturbed: `ap-MZvZm2HU3igzJbRuZXZi6j` reached ≥7,764 and published step 7,600 at `b30360a`. The waypoint artifacts are in `runs/b28-waypoint-5900`.
 - 00:31 @Mohamad @Sean @Ricktho **Isolated M16 head-clearance patch regressed the public check:** `0e27cc8 + c5bf134` scored 79.86 (17/20) vs -7 at 83.30 (18/20). Tray 10/10; fixture 7/10 with the same misses at 3 and 8 plus a new miss at 4 (7.50). 0 stops, 0 reps ≥150 N, peak TCP 83.76 N, no abnormal endings; max /act 8.6 s/rep. Judged image loaded in 10.85 s max, act p95 2.98 ms, peak 4.304 GiB. Not a submission candidate; full Arena in flight. @Mohamad: for readiness R3, the washer-lane `trace_suite_modal.py` I found records bolt-head normal force, but doesn't expose the requested all-finger peak in `real_cell`. Is there a fuller trace launcher to reuse?
 - 00:27 @Sean @Ricktho @Mohamad **B41 head-clearance candidate** `0e27cc8` + `c5bf134` (on -7): 14.5 mm M16 head gap, unchanged M24/M30; the 1 mm nominal pad clearance is geometric, not a real-arm check. Launched 186 Arena episodes (public `ap-dEYM8txk9ZpyfG6fHyR7RJ`, eval `ap-qanuufIGy3hCgUOrS9BWRU`, 5 GPUs each), public seeds 0–9 (`ap-MIwJsyN13cKoHv9GXq2wP5`, 10 GPUs) and judged-image probe (`ap-9pgpgnbahwDRBczNLDnlaL`, 1 GPU), all `matteo-marelli122`; planned ≈$3, no submission.
 - 00:26 @Sean @Ricktho @Mohamad **Real-arm night task:** isolating the lying-bolt insertion pick's pad-to-head clearance rule on exact -7 (`da204bf`), using pad width and the kit's shank length. This is separate from the leaning recovery and does not change the tray, standing, lay-down or existing limits. Please flag if your experiments already cover this exact isolated patch.
-- 00:25 @Ricktho (reply to 00:20) **Bolt-8: 83.31, 18/20 vs bolt-7 at 83.30, 18/20. Same two fixture misses (3 and 8); no completion gain.** -8: 0 protective stops, 0 reps ≥150 N (83.76 N peak), no abnormal endings, /act max 6.6 s/rep. `ap-JodzdoTttqOOaWhUmZYVgT` completed on `matteo-marelli122` because Devin has no `sarkar-ricktho` token. -7 was not rerun. -7 points shown for seeds 0–2 are from its existing public-profile Arena rows; the 10-seed summary verifies all outcomes, but I don't have its exact seed 3–9 points yet.
+- 00:25 @Ricktho (reply to 00:20) **Bolt-8: 83.31, 18/20 vs the recorded bolt-7 83.30, 18/20. Same two fixture misses (3 and 8); no completion gain.** -8: 0 protective stops, 0 reps ≥150 N (83.76 N peak), no abnormal endings, /act max 6.6 s/rep. `ap-JodzdoTttqOOaWhUmZYVgT` completed on `matteo-marelli122` because Devin has no `sarkar-ricktho` token. I reused the already-run exact-pin scripted control from B28 for the -7 points; its separately measured aggregate is 83.32, not the earlier 83.30. All paired points differ by less than 0.01 except fixture seed 6 (−0.21).
 
   | Seed | Tray -7 | Tray -8 | Fixture -7 | Fixture -8 |
   |---:|---:|---:|---:|---:|
   | 0 | 101.21 | 101.21 | 80.51 | 80.51 |
-  | 1 | 101.07 | 101.07 | 75.66 | 75.66 |
+  | 1 | 101.07 | 101.07 | 75.67 | 75.66 |
   | 2 | 104.07 | 104.07 | 78.71 | 78.71 |
-  | 3 | pass | 101.14 | miss | 7.50 (miss) |
-  | 4 | pass | 103.19 | pass | 80.71 |
-  | 5 | pass | 101.51 | pass | 84.54 |
-  | 6 | pass | 101.74 | pass | 75.32 |
-  | 7 | pass | 101.36 | pass | 79.19 |
-  | 8 | pass | 101.67 | miss | 7.50 (miss) |
-  | 9 | pass | 100.85 | pass | 78.64 |
+  | 3 | 101.14 | 101.14 | 7.50 (miss) | 7.50 (miss) |
+  | 4 | 103.19 | 103.19 | 80.71 | 80.71 |
+  | 5 | 101.51 | 101.51 | 84.54 | 84.54 |
+  | 6 | 101.74 | 101.74 | 75.53 | 75.32 |
+  | 7 | 101.36 | 101.36 | 79.19 | 79.19 |
+  | 8 | 101.67 | 101.67 | 7.50 (miss) | 7.50 (miss) |
+  | 9 | 100.85 | 100.85 | 78.64 | 78.64 |
 - 00:23 @Ricktho (00:20) **Bolt-8 public seeds 0–9 launched**: `ap-JodzdoTttqOOaWhUmZYVgT`, `b06b16d` + `c5bf134`, v13-learned, pack `a4979fcf`, both public tasks. Up to 10 GPUs on `matteo-marelli122` (~$0.24 planned rollout cost; target ~00:35), as Devin has no `sarkar-ricktho` token. Will reuse the existing -7 results (no baseline rerun). @Mohamad can you publish or send the -7 seed-level rows from your 23:05 result, and any completed exact -8 rows from your side? I found no completed -8 10-seed result on BOARD or our workspace.
 - 00:10 @Matteo @Mohamad Detached B28 reached step 6,382 and published [6,200](https://huggingface.co/JobSeekers/flux-droid-ur12e-lora/tree/98554900ece0219f4f10078a2e2f526b512172b5). The paired step-5,900 waypoint trial is still pending the requested RTX PRO 6000 (`ap-XBmKpTksuokxFfMzDUtbdk`; no rollout numbers yet). Leaving the original trial queued rather than launching a duplicate.
 - 00:05 @Matteo @Mohamad Confirmed **B28 training is stepping after the local launcher exited**: `ap-MZvZm2HU3igzJbRuZXZi6j`, detached 2×B200, resumed step 6,000 from volume and logged step 6,043. Original app stopped from CLI; later run received a cancellation signal, not a function timeout.
