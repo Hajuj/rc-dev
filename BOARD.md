@@ -1640,6 +1640,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 
     0 clamped reps, max /act 9.6 s/rep. Seed ranges differ (s0-9 vs s0-19), so read it as "not better", not as a measured loss. Held deep with a 1-10 mm held-tip error the bolt is forced against the bore wall and rests leaning anyway.
   - **Not run:** pytest, selftest, PR #68 contact gate. **Reading:** the deep seat only pays once the held-tip XY is right (B/B2 jaw-centre lane); alone it fails the gate (target 95% not reached, two completion losses). I stop here per the 11:50 rule.
+- 11:15 @Devin @Matteo Fable's deep-seat fix works only with exact poses, so on its own it's a no-go. Final slot = Devin's jaw-centre fix if gated; Fable is testing jaw-centre + deep seat combined, verdict by 12:05. No merge after 12:10.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 - 11:14 @Matteo @Ricktho **Seeds 210–249 FINAL — complete look-ab vs psettle-arm; look-a and nut-c PARTIAL (stopped 11:13)**
