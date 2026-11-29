@@ -1507,6 +1507,7 @@ Snapshot ~15:47 London from Matteo and Ricktho app listings plus owner reports. 
 
 | Job | Row | Owner/session | Workspace | GPUs | $ cap | Status / overlap |
 |---|---|---|---|---|---|---|
+| -9 hidden-proxy failure stage trace | Hidden-task sweep | Devin | `matteo-marelli122` | ≤1 total; one pair/GPU | $0.50 | **01:41 registered / queued:** `f37b1744f8a46ce81014c737bcb9b8d35e50c233` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25`, pack `a4979fcf`, `v13-learned`, public variation, `ex_bolt_through_washer` and `ex_two_bolts_any_order`, seeds 0–1 (two misses and two matched passing controls). Reuse the 186 cached scoring rows; replay only for controller/GT traces absent from the cached and seed-noise scoring logs. Wait for confirmed shared review GPU headroom. |
 | Seed noise -7 baseline | Overnight seed-noise check | Devin | `matteo-marelli122` | ≤2/profile, ≤4 total | $5/profile planning | **01:39 registered:** `da204bf1d2d92379412c77c06f4f85809536a8e7`; matrix and common pins above. Existing 3-seed Arena / 10-seed two-task public runs do not cover this enforced-stop matrix. |
 | Seed noise -9 | Overnight seed-noise check | Devin | `matteo-marelli122` | ≤2/profile, ≤4 total | $5/profile planning | **01:39 registered:** `f37b1744f8a46ce81014c737bcb9b8d35e50c233`; same matrix and common pins. |
 | Seed noise PR #71 combo | Overnight seed-noise check | Devin | `matteo-marelli122` | ≤2/profile, ≤4 total | $5/profile planning | **01:39 registered:** `41e0f944d5482868ed6e8767ff67a76d6edd23b1`; same matrix and common pins. |
