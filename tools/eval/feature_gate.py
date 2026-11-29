@@ -18,7 +18,9 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 import statistics
+import subprocess
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -61,6 +63,11 @@ class Run:
     room: str | None
     commit: str | None
     weights: str | None
+    act_budget_s: float | None
+    max_steps: int | None
+    scene_trace: bool
+    privileged: bool
+    contact_tested: bool
 
 
 @dataclass(frozen=True)
@@ -95,6 +102,23 @@ def normalize(row: dict[str, Any], default_profile: str | None, default_room: st
     )
 
 
+FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def full_commit(raw: str | None) -> str | None:
+    """Expand a short commit when the object is available locally; keep `+dirty` visible for validation."""
+    if not raw:
+        return None
+    raw = str(raw)
+    if FULL_SHA.match(raw) or "+dirty" in raw:
+        return raw
+    if re.fullmatch(r"[0-9a-f]{7,39}", raw):
+        out = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{raw}^{{commit}}"], cwd=REPO_ROOT,
+                             capture_output=True, text=True)
+        return out.stdout.strip() or raw
+    return raw
+
+
 def load_run(path: Path, name: str) -> Run:
     payload = json.loads(path.read_text())
     config = payload.get("config") or {}
@@ -104,24 +128,26 @@ def load_run(path: Path, name: str) -> Run:
     for row in payload.get("episodes") or []:
         ep = normalize(row, default_profile, config.get("room"))
         episodes[ep.key] = ep
-    weights = meta.get("weights") or payload.get("weights_repo") or ""
-    revision = payload.get("revision") or ""
     weight_shas = payload.get("weights_sha") or []
-    if weight_shas and weights and "@" in str(weights):
-        weights = str(weights).rsplit("@", 1)[0] + "@" + str(sorted(weight_shas)[0])
-    elif weight_shas and not revision:
-        revision = str(sorted(weight_shas)[0])
-    if revision and str(revision) not in str(weights):
-        weights = f"{weights}@{revision}" if weights else str(revision)
+    revision = str(payload.get("revision") or (sorted(weight_shas)[0] if weight_shas else ""))
+    weights = str(meta.get("weights") or payload.get("weights_repo") or "")
+    if revision:
+        repo = weights.rsplit("@", 1)[0] if "@" in weights else weights
+        weights = f"{repo}@{revision}" if repo else revision
     return Run(
         name=name,
         path=path,
         episodes=episodes,
         pack=meta.get("pack") or payload.get("pack"),
         image=meta.get("image") or payload.get("image"),
-        room=config.get("room"),
-        commit=meta.get("commit") or payload.get("sha"),
-        weights=str(weights) if weights else None,
+        room=str(config.get("room") or "default"),
+        commit=full_commit(meta.get("commit") or payload.get("sha")),
+        weights=weights or None,
+        act_budget_s=(float(config["act_budget_s"]) if config.get("act_budget_s") is not None else None),
+        max_steps=(int(config["max_steps"]) if config.get("max_steps") is not None else None),
+        scene_trace=bool(config.get("scene_trace") or payload.get("scene_trace") or False),
+        privileged=bool(config.get("privileged") or payload.get("privileged") or False),
+        contact_tested=bool(payload.get("contact") or payload.get("contact_gate") or payload.get("enforced_contact")),
     )
 
 
@@ -223,6 +249,8 @@ def compare_runs(candidate: Run, baseline: Run) -> dict[str, Any]:
 
     if new_stops or new_peaks:
         evidence = "safety_regression"
+    elif only_cand or only_base or act_overruns or policy_failures:
+        evidence = "incomplete_or_failed"
     elif losses:
         evidence = "mixed_completion_loss"
     elif points.delta is not None and points.delta > 0:
@@ -254,14 +282,30 @@ def compare_runs(candidate: Run, baseline: Run) -> dict[str, Any]:
     }
 
 
-def metadata_warnings(runs: list[Run]) -> list[str]:
-    warnings: list[str] = []
+def validate_runs(runs: list[Run]) -> list[str]:
+    """Hard compatibility/identity errors. A comparison with missing or inconsistent run identity is refused."""
+    errors: list[str] = []
     for field in ("pack", "image", "room"):
-        values = {(getattr(run, field) or "unknown") for run in runs}
-        if len(values) > 1:
-            warnings.append(f"{field} differs: " + ", ".join(f"{run.name}={getattr(run, field) or 'unknown'}"
-                                                             for run in runs))
-    return warnings
+        values = {getattr(run, field) or "unknown" for run in runs}
+        if "unknown" in values:
+            errors.append(f"unknown {field}: " + ", ".join(f"{run.name}={getattr(run, field) or 'unknown'}"
+                                                            for run in runs))
+        elif len(values) > 1:
+            errors.append(f"{field} differs: " + ", ".join(f"{run.name}={getattr(run, field)}" for run in runs))
+    for run in runs:
+        if not run.commit or "+dirty" in run.commit or not FULL_SHA.match(run.commit):
+            errors.append(f"{run.name}: exact clean full commit required, got {run.commit or 'missing'}")
+        revision = run.weights.rsplit("@", 1)[-1] if run.weights and "@" in run.weights else ""
+        if not run.weights or not FULL_SHA.match(revision):
+            errors.append(f"{run.name}: weights repo plus full 40-character revision required, "
+                          f"got {run.weights or 'missing'}")
+    base = runs[0]
+    for run in runs[1:]:
+        for field in ("act_budget_s", "max_steps", "scene_trace", "privileged"):
+            left, right = getattr(base, field), getattr(run, field)
+            if left is not None and right is not None and left != right:
+                errors.append(f"run setting {field} differs: {base.name}={left}, {run.name}={right}")
+    return errors
 
 
 def _fmt(value: float | None, digits: int = 2, signed: bool = True) -> str:
@@ -273,12 +317,22 @@ def _fmt(value: float | None, digits: int = 2, signed: bool = True) -> str:
 def markdown_report(baseline: Run, comparisons: list[dict[str, Any]], warnings: list[str]) -> str:
     lines = ["# Feature evaluation gate", "",
              f"Baseline `{baseline.name}`: `{baseline.path}`; commit `{baseline.commit or '?'}`; weights "
-             f"`{baseline.weights or '?'}`; pack `{baseline.pack or '?'}`; image `{baseline.image or '?'}`.", ""]
+             f"`{baseline.weights or '?'}`; pack `{baseline.pack or '?'}`; image `{baseline.image or '?'}`; "
+             f"room `{baseline.room or '?'}`.", "",
+             "Points/completion deltas here are **macro task means**: each task has equal weight. The pre-submit "
+             "`gate.py` instead reports episode-weighted paired means while resampling whole tasks for its CI; do "
+             "not compare the two tools' mean deltas as if they were the same estimand.", "",
+             "Safety limits checked in episodes: protective stops plus peaks over "
+             f"tcp_force {SAFETY_PEAK_LIMITS['tcp_force_n']:.0f} N, momentum "
+             f"{SAFETY_PEAK_LIMITS['momentum_kg_m_s']:.0f} kg m/s and power {SAFETY_PEAK_LIMITS['power_w']:.0f} W. "
+             + ("Contact probe results are included." if baseline.contact_tested else
+                "Contact probe results are not in these episode files: **contact not tested**."), ""]
     if warnings:
         lines += ["**Metadata warnings**"] + [f"- {warning}" for warning in warnings] + [""]
     lines += ["Evidence labels are descriptive, not submission approval. `positive_unvalidated` means a positive "
-              "paired mean with no observed completion loss or new safety regression in these runs; it still needs "
-              "the agreed final-seed, public, contact and pre-submission checks.", "",
+              "paired mean with no observed completion loss, missing episodes, policy failures, /act overruns or "
+              "new safety regression in these runs; it still needs the agreed final-seed, public, contact and "
+              "pre-submission checks.", "",
               "| candidate | evidence | paired episodes | points Δ [task bootstrap CI] | completion Δ | "
               "Q Δ (both done) | steps Δ (both done) | gained/lost | new stops/peaks | /act overruns |",
               "|---|---|---|---|---|---|---|---|---|---|"]
@@ -308,15 +362,23 @@ def compare_command(args: argparse.Namespace) -> int:
     baseline_path = Path(args.baseline)
     baseline = load_run(baseline_path, args.baseline_name)
     candidates = [load_run(path, label) for label, path in args.candidate]
-    warnings = metadata_warnings([baseline, *candidates])
+    runs = [baseline, *candidates]
+    errors = validate_runs(runs)
+    if errors:
+        raise SystemExit("refusing feature comparison:\n- " + "\n- ".join(errors))
+    warnings: list[str] = []
     comparisons = [compare_runs(candidate, baseline) for candidate in candidates]
     out_dir = Path(args.out) if args.out else RUNS / f"{time.strftime('%H%M')}-feature-gate"
     out_dir.mkdir(parents=True, exist_ok=True)
     payload = {"baseline": {"name": baseline.name, "path": str(baseline_path), "commit": baseline.commit,
                             "weights": baseline.weights, "pack": baseline.pack, "image": baseline.image},
                "candidates": [{"name": run.name, "path": str(run.path), "commit": run.commit,
-                               "weights": run.weights, "pack": run.pack, "image": run.image} for run in candidates],
-               "warnings": warnings, "comparisons": comparisons}
+                               "weights": run.weights, "pack": run.pack, "image": run.image, "room": run.room,
+                               "act_budget_s": run.act_budget_s, "max_steps": run.max_steps,
+                               "scene_trace": run.scene_trace, "privileged": run.privileged,
+                               "contact_tested": run.contact_tested} for run in candidates],
+               "warnings": warnings, "comparisons": comparisons,
+               "statistics": "feature_gate macro task means; gate.py episode-weighted paired means"}
     (out_dir / "feature_gate.json").write_text(json.dumps(payload, indent=1) + "\n")
     report = markdown_report(baseline, comparisons, warnings)
     (out_dir / "report.md").write_text(report)

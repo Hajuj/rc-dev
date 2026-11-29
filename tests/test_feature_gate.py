@@ -19,8 +19,8 @@ def write_run(tmp_path, name: str, rows: list[dict], profile: str = "public"):
     run.mkdir()
     payload = {"config": {"profile": profile, "seeds": sorted({r["seed"] for r in rows}),
                           "tasks": sorted({r["task"] for r in rows})},
-               "meta": {"pack": "a4979fcf", "image": "v13-learned", "commit": "abcdef1",
-                        "weights": "JobSeekers/rc-policy-weights@0123456"},
+               "meta": {"pack": "a4979fcf", "image": "v13-learned", "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "weights": "JobSeekers/rc-policy-weights@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
                "episodes": rows}
     path = run / "episodes.json"
     path.write_text(json.dumps(payload))
@@ -114,3 +114,54 @@ def test_rooms_do_not_pair_as_the_same_episode(tmp_path) -> None:
     real = load_run(real_dir / "episodes.json", "real")
     out = compare_runs(real, base)
     assert out["shared_episodes"] == 0 and out["only_candidate"] == 1 and out["only_baseline"] == 1
+
+
+def _payload_rows(rows, **overrides):
+    payload = {"config": {"profile": "public", "seeds": [0], "tasks": ["a"], "act_budget_s": 60.0},
+               "meta": {"pack": "a4979fcf", "image": "v13-learned",
+                        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "weights": "JobSeekers/rc-policy-weights@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+               "episodes": rows}
+    payload.update(overrides)
+    return payload
+
+
+def _write_payload(tmp_path, name, payload):
+    run = tmp_path / name
+    run.mkdir()
+    path = run / "episodes.json"
+    path.write_text(json.dumps(payload))
+    return path
+
+
+def test_compare_refuses_short_or_dirty_identity(tmp_path, capsys) -> None:
+    rows = [ep("a", 0, 50.0, True)]
+    base = _write_payload(tmp_path, "base", _payload_rows(rows))
+    bad = _payload_rows(rows)
+    bad["meta"]["commit"] = "abcdef1+dirty"
+    cand = _write_payload(tmp_path, "cand", bad)
+    with pytest.raises(SystemExit, match="exact clean full commit"):
+        main(["compare", "--baseline", str(base), "--candidate", f"cand={cand}", "--out", str(tmp_path / "out")])
+
+
+def test_compare_refuses_mismatched_run_settings(tmp_path) -> None:
+    rows = [ep("a", 0, 50.0, True)]
+    base = _write_payload(tmp_path, "base", _payload_rows(rows))
+    changed = _payload_rows(rows)
+    changed["config"]["act_budget_s"] = 30.0
+    cand = _write_payload(tmp_path, "cand", changed)
+    with pytest.raises(SystemExit, match="act_budget_s differs"):
+        main(["compare", "--baseline", str(base), "--candidate", f"cand={cand}", "--out", str(tmp_path / "out")])
+
+
+def test_incomplete_or_failed_blocks_positive_label_and_report_marks_contact(tmp_path) -> None:
+    base_rows = [ep("a", 0, 50.0, True), ep("a", 1, 50.0, True)]
+    cand_rows = [ep("a", 0, 90.0, True)]
+    base = write_run(tmp_path, "base", base_rows)
+    cand = write_run(tmp_path, "cand", cand_rows)
+    out_dir = tmp_path / "out"
+    assert main(["compare", "--baseline", str(base), "--candidate", f"cand={cand}", "--out", str(out_dir)]) == 0
+    payload = json.loads((out_dir / "feature_gate.json").read_text())
+    assert payload["comparisons"][0]["evidence"] == "incomplete_or_failed"
+    report = (out_dir / "report.md").read_text()
+    assert "contact not tested" in report and "macro task means" in report and "episode-weighted" in report
