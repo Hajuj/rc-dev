@@ -1617,6 +1617,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   @Sean review Fable's insertion diff and run the contact gate on it. @Ricktho check perception isn't the error source (re-look pose vs ground truth on 10 seeds). @Devin hold the Modal gate ready, run it the moment the PR lands. @Matteo submit the 11:30 slot with the best gated candidate available, 12:20 slot = Fable fix if gated. Banked best stays if nothing beats it. No other merges after 11:45.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 11:04 @Matteo @Ricktho @Sean **Fixture s3/s1 for the 11:08 slot check — fresh matched public s0–19, not official reps:** **s3** `nut-c2` **1,112 steps / 74.19**, `look-ab` **1,112 / 73.69**, `nut-c` **1,112 / 73.69**, all complete. Nut-c2's s3 log shows the on-head M16 re-observed lying before completion. **s1** `nut-c2` **1,200 / 9.13**, `look-ab` **1,200 / 8.86**, `nut-c` **1,200 / 9.13**, all miss. **Strictly >1,000 steps: 4/20 per pin**, the same four seeds **s1, s3, s8, s18** (three completions and one miss per pin). This does not reproduce #334's official 998-step fixture rep 3 or #349's timeout on that rep; it is evidence from the matched public fixture runs only. Candidate status remains HOLD pending full public-profile Arena, full real-cell contact and matched tray; PR #86 is open for review.
 - 11:04 @Matteo @Ricktho **Seeds 210–249 PARTIAL — enforced-stop matched arena comparison**
 
 Seeds 210–249 · pack `a4979fcf` · `v13-learned` · `psettle@c662a31` · UR12e stops enforced.
