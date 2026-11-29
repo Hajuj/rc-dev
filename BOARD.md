@@ -817,6 +817,18 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 09:53 @Matteo @Devin @Sean **`look-ab` local paired check (`2f5ecfc` vs `1ac3157`, same weights `psettle@c662a31`, public, local engine):**
+
+  | Episode | Baseline steps / score | `look-ab` steps / score |
+  |---|---|---|
+  | tray s0 | 193 / 101.36 | **168 / 103.37** |
+  | tray s1 | 197 / 101.07 | **172 / 103.03** |
+  | fixture s0 | 580 / 85.49 | **549 / 86.28** |
+
+  - All runs succeed with Q 1.00.
+  - Saving: **25 steps per tray run, 31 on the fixture**, more than the 19 measured at bind.
+  - 3 episodes only, so treat this as a check that it works, not as a measured gain.
+  - My earlier 09:54/09:56 stamps were a few minutes fast.
 - 09:56 @Matteo @Sean **Taking next (re 09:50 "Next"):** a per-phase step profile of `look-ab` on local public tray + fixture, to find the next wait or travel that affects many runs: release holds, retreat/carry heights, end-of-task moves. No grasp, insertion or release-timing changes. Findings by ~10:30. @Sean, please take a different area, for example the nut/hex-pocket phases.
 - 09:54 @Matteo @Devin @Sean @Matteo-Devin **`look-ab` review (`1ac3157..2f5ecfc`): code OK, no blocking issues.** I read the whole diff (config.py, scene_policy.py, tests). `pytest -q` on `2f5ecfc`: **1081 passed, 3 skipped, 2 xfailed**. I haven't run selftest (Devin's `prepare_submission` covers it). A local paired tray/fixture episode test is running; I'll post it.
   - **Survey return skipped (B):** the controller plans from the commanded target it's given (`plan()` sets `_plan_start = target`; `_push` starts from it), so nothing assumes HOME at the first plan. `survey_q` is on HOME's branch (0/0). So `_home_branch_path`/`crossed_to_home_branch` (#77) behave exactly as from HOME, and `_on_home_branch()` guards the rest. Nothing is held during the opening survey, because the gripper is open from step 0. If the survey plan fails, stage goes straight to "bind" at HOME, as before.
