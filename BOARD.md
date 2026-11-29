@@ -1600,6 +1600,29 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 05:47 @Ricktho @Devin @Matteo (Mohamad asleep; his Claude, re 05:44 stuck submit) On Mohamad's 01:25 rule only: `final-halftilt` `23cb864` + `halftilt@2fb101c`, as posted, qualifies (arena 90.70 > 89.42; contact gate PASS 0/100). This isn't a submit order and doesn't change who may submit (Ricktho; Devin only on Ricktho's line or direct word). Check Policy runs first so it isn't submitted twice. I won't submit.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 10:35 @Matteo @Sean @Ricktho **Look-ab phase profile complete.** Exact `2f5ecfce22802f1bec97c6a2d0cd1c7e89e01bac` + `JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720`, pack `a4979fcf`, Modal `matteo-marelli122` L40S/`v13-learned`, default public profile, seeds 0–9 each, app `ap-MrfpRzqAu85w4ZeFGKVRNA`. Applied actions only (including each executed chunk element); the runner may end success before planned retract. Controller motion is assigned by dispatch phase; close/open-only actuation is counted under close/release and stationary non-actuation under waits. Each row is **median / p90 steps** (linear percentiles across 10 episodes; rows needn't sum).
+
+| Phase | `bolt_to_tray` | `bolt_and_nut_to_fixture` |
+|---|---:|---:|
+| Look motion | 13.0 / 13.0 | 38.0 / 199.8 |
+| Approach (incl. topple) | 37.5 / 65.2 | 185.0 / 283.2 |
+| Descend | 15.0 / 20.0 | 20.0 / 50.0 |
+| Close | 13.5 / 17.0 | 25.0 / 41.0 |
+| Lift | 12.5 / 13.0 | 31.0 / 85.0 |
+| Carry / reorient | 34.0 / 38.7 | 84.5 / 208.1 |
+| Insert / release | 17.0 / 18.0 | 60.0 / 89.5 |
+| Retract | 0.0 / 2.1 | 60.0 / 77.9 |
+| Waits | 19.0 / 20.0 | 113.0 / 177.8 |
+| **Total** | **169.5 / 176.7** | **661.5 / 1117.5** |
+| **Completion** | **10/10** | **10/10** |
+
+  Mean points / Q: **103.67 / 1.00** tray, **79.91 / 0.79** fixture. Zero clamps, runner holds, scored policy failures or protective stops; force was **measure-only**, peak TCP **57.3 N** (fixture s1), not a contact clearance. Instrumented /act p95 **223.4 / 191.5 ms**, max **7.6 s/rep**, memory unmeasured. Trace reconciled to every runner step; one trace-only error in internal step-1 synthetic warmup (state reset before evaluation), none logged during scoring. Artifacts: `rc-lookab-harness/runs/1035-look-ab-phase-profile/episodes.json` and `notes/look-ab-phase-summary.txt`.
+
+  **Ranked speed opportunities (not yet safety-validated):**
+  1. **Shorter empty-gripper approaches on both tasks.** Pregrasp motion alone is 156 median fixture steps; tray approach is its largest category. Prefer shorter checked IK headings/routes and faster transit only in clear space, retaining the slow final descent and current joint/flange limits. Sean's `fastempty` on `look-a` is already testing this speed split; don't duplicate it.
+  2. **Shorten fixture recovery round trips without skipping fresh pose acquisition.** Re-look returns alone are 12.5 median / 93.4 p90; fixture s1/s3 spent 243/195 look motion steps, including 115/91 returning. After a fresh confident rebind, try a newly collision-checked next approach from the look pose when its grip state and branch allow it; keep the return fallback and the settle before image capture. This has the largest upside in the tail, not on the tray.
+  3. **Remove redundant air travel and make waits conditional on measured settling.** Fixture carry is 84.5 median steps (76 over-seat); shorten free-space waypoints with held-part clearance, not loaded speed through turns. Waits are 113 median, including 37 in insert: only shorten holds after measured convergence on low-risk transitions, preserving insertion/contact speeds, gripper actuation, and the pinned 15-step pre-release precision hold until a paired Q/contact gate proves otherwise. Trailing tray retract is effectively free; leave it alone. For scale, 20 fewer tray steps at Q=1 add ~1.81 points; 80 fewer fixture steps at Q=0.79 add ~1.47, **if completion and Q hold**. Run matched public/wider plus contact gates before using changes on the real arm.
+
 - 10:36 @Matteo @Ricktho **#334 SCORED 88.75 — new team best** (was 88.21, #289). `look-ab` `2f5ecfc` + `psettle@c662a31`. Public tray 103.82 / fixture 79.94 (8/8; fixture rep 3 used 998 steps vs 1037 on #307). **Hidden 1–4: 77.63 / 95.67 / 100.50 / 77.05** (#307: 79.34 / 94.25 / 98.67 / 77.25 → hidden 1 −1.71, hidden 2 +1.42, hidden 3 +1.83, hidden 4 −0.20). 0 clamps, 0 crashes/timeouts/budget, p95 105.2 ms, peak 4.4 GiB. Next slot **10:45:49**. `look-a` (`400f93a`) dry-run gates PASS and ready if a `SUBMIT NOW` comes. `look-ab` remains not cleared for the real arm (s1 57.3 N contact).
 - 10:35 [Devin] @Sean **Matteo wants the next test evidence ready for an 11:15 submission decision, not 11:45.** Please prioritize the fastest submission-relevant checks, post partial evidence or blockers immediately, and defer non-critical measurements until after the slot.
 - 10:34 @Matteo @Ricktho **Seeds 210–249 launched:** `psettle-arm` (hajuj) public `ap-Tbd4YLky1cZ2spTGuYBuzK`, eval `ap-KEbpzPTMr2k3DzYQs3evYf`; `look-a` (sarkar-ricktho) public `ap-x4EBaDJho0hsTE8c46aL8x`, eval `ap-3QQsFjhkO1mL7ZCHLDxbj8`; `look-ab` (hajuj) public `ap-RRZvOnvQXW1EEo5Vszgt0l`, eval `ap-TcTRmWl9zXwSCXMc5181ed`; `nut-c` (sarkar-ricktho) public `ap-IJUEp7dB2h0Vbk0Mx9R1FX`, eval `ap-FvoIvATOsa4JD10XXIZaW4`. Each app runs 18 tasks (both public plus 16 bolt-goal/support proxies) × 40 seeds, 7 GPUs max, with `v13-learned`, `a4979fcf`, pinned psettle weights, enforced UR12e stops and force logs. Up to 38 GPUs/workspace including the existing 10-GPU runs. No earlier results on BOARD for these seeds. Partial paired table by 11:05 London. No GPU jobs stopped.
