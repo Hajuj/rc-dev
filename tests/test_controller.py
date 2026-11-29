@@ -140,6 +140,31 @@ def test_bolt_retreat_clears_fixture_while_backing_off_in_camera_mode(kin, monke
                                + [0, 0, p.retreat_height_m])
 
 
+@pytest.mark.parametrize(
+    ("tilt", "near_head", "calibrated_y", "expected_shift"),
+    [
+        (0.0, False, -0.0083, 0.0),
+        (0.3, False, -0.0083, -0.010),
+        (-0.3, False, -0.0083, -0.010),
+        (0.3, True, 0.0, -0.010),
+        (0.3, True, -0.0083, 0.0),
+        (-0.3, True, -0.0083, 0.0),
+    ],
+)
+def test_jaw_centre_corrects_only_uncalibrated_tilted_grasps(kin, tilt, near_head, calibrated_y, expected_shift) -> None:
+    from dataclasses import replace
+
+    c, s = np.cos(tilt), np.sin(tilt)
+    rotation = np.array([[1, 0, 0], [0, -c, s], [0, -s, -c]])
+    grasp = Pose(np.zeros(3), rotation)
+    part = PartEstimate("bolt", "bolt_m16x50", tuple(rotation @ [0.0, 0.010, 0.124]), (1, 0, 0, 0))
+    params = replace(DEFAULT_PARAMS, bolt_pick_tilt_rad=0.3, bolt_held_tilted_offset_y_m=calibrated_y)
+    controller = Controller(kin, params)
+    controller.state.bolt_grasp_tcp = grasp
+    controller.state.near_head_pick = near_head
+    assert controller._bolt_jaw_center_shift(part) == pytest.approx(expected_shift)
+
+
 @pytest.mark.parametrize("on_edge", [False, True])
 @pytest.mark.parametrize("blocked", [False, True])
 def test_hex_pickup_checks_transit_before_queuing_motion(kin, monkeypatch, on_edge, blocked) -> None:

@@ -1195,17 +1195,22 @@ class Controller:
             raise PlanningError("missing bolt grasp pose")
         rotation = tcp.rotation @ grasp_tcp.rotation.T
         held = tcp.position + rotation @ (position - grasp_tcp.position)
+        offset_y, offset_z = self._held_bolt_offset(grasp_tcp)
+        if offset_y or offset_z:
+            held = held + tcp.rotation @ np.array([0.0, offset_y, offset_z])
+        return held, rotation @ axis
+
+    def _held_bolt_offset(self, grasp_tcp: Pose) -> tuple[float, float]:
         # Measured for top-down near-head picks of a lying bolt; standing, leaning or tip picks sit differently.
         p = self.params
         if self.state.near_head_pick and grasp_tcp.rotation[2, 2] < -0.996:
-            held = held + tcp.rotation @ np.array([0.0, p.bolt_held_offset_y_m, p.bolt_held_offset_z_m])
+            return p.bolt_held_offset_y_m, p.bolt_held_offset_z_m
         elif self.state.near_head_pick and abs(grasp_tcp.rotation[2, 2] + np.cos(p.bolt_pick_tilt_rad)) < 0.01:
             # The closing-axis shift follows the tilt direction about the TCP x axis: it was measured on picks
             # whose closing axis tips down (rotation[2, 1] < 0) and is mirrored for the opposite tilt.
             side = 1.0 if grasp_tcp.rotation[2, 1] <= 0.0 else -1.0
-            held = held + tcp.rotation @ np.array([0.0, side * p.bolt_held_tilted_offset_y_m,
-                                                   p.bolt_held_tilted_offset_z_m])
-        return held, rotation @ axis
+            return side * p.bolt_held_tilted_offset_y_m, p.bolt_held_tilted_offset_z_m
+        return 0.0, 0.0
 
     def _align_bolt(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
         st, p = self.state, self.params
@@ -1235,6 +1240,19 @@ class Controller:
         st.align_repeats += 1
         st.release_rot = r
 
+    def _bolt_jaw_center_shift(self, part: PartEstimate) -> float:
+        grasp, p = self.state.bolt_grasp_tcp, self.params
+        if grasp is None or grasp.rotation[2, 2] <= p.bolt_jaw_center_tilt_z:
+            return 0.0
+        if self._held_bolt_offset(grasp)[0]:
+            return 0.0
+        centre = grasp.rotation.T @ (np.asarray(part.position) - grasp.position)
+        axis = grasp.rotation.T @ quat_to_matrix(part.orientation)[:, 0]
+        if abs(axis[0]) < p.bolt_jaw_center_min_axis_x:
+            return 0.0
+        lateral = centre[1] - centre[0] * axis[1] / axis[0]
+        return -float(lateral) if abs(lateral) <= p.bolt_max_grip_shift_m else 0.0
+
     def _insert_bolt(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
         """Lower the measured tip as far as the pads, IK and retreat clearance allow."""
         st, p = self.state, self.params
@@ -1242,14 +1260,24 @@ class Controller:
         position, head_dir = self._held_bolt(scene, part, self.kin.tcp(target))
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
-        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, st.release_rot)
+        correction = mouth - tip
+        lateral = 0.0 if scene.privileged else self._bolt_jaw_center_shift(part)
+        if lateral:
+            try:
+                insert, path, retreat = self._plan_bolt_insert(
+                    scene, target, correction - lateral * st.release_rot[:, 1], st.release_rot, lift_first=True)
+            except PlanningError:
+                insert, path, retreat = self._plan_bolt_insert(scene, target, correction, st.release_rot)
+        else:
+            insert, path, retreat = self._plan_bolt_insert(scene, target, correction, st.release_rot)
         self._push(path + hold_for(path[-1], self._release_settle(placement)), CLOSED)
         st.release = GraspCandidate(insert, (st.release_yaw,), st.grasp.drop_m)
         st.lay_exit = tuple(retreat)
         st.phase = Phase.RELEASE
 
     def _plan_bolt_insert(self, scene: SceneEstimate, target: np.ndarray, correction: np.ndarray,
-                          r: np.ndarray) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray]]:
+                          r: np.ndarray, *, lift_first: bool = False
+                          ) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray]]:
         p = self.params
         tcp = self.kin.tcp(target)
         lowest_pad = min(0.0, p.fingertip_below_tcp_m * r[2, 2]) - p.pad_half_width_m * abs(r[2, 0])
@@ -1275,7 +1303,7 @@ class Controller:
                                          p.bolt_joint_step_rad)
                 back = insert - r[:, 2] * p.bolt_retreat_back_m
                 rise = 0.0 if scene.privileged else p.bolt_camera_retreat_rise_m
-                escape = back + [0.0, 0.0, rise]
+                escape = (insert if lift_first else back) + [0.0, 0.0, rise]
                 retreat = cartesian_line(self.kin, descent[-1], Pose(escape, r), p.insert_speed_mps,
                                          p.bolt_joint_step_rad)
                 retreat += cartesian_line(self.kin, retreat[-1], Pose(back + [0.0, 0.0, p.retreat_height_m], r),
