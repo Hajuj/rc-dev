@@ -1,0 +1,8 @@
+name: combo-held75
+owner: Ricktho
+branch: ricktho/hole-precise-look
+sha: a4fbe52211e321de9350aebef0dee4c53393dbc2
+weights_repo: JobSeekers/rc-policy-weights-held75
+revision: 5185faf789ba500edfcfb05ae14aefe1a79a82c7
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "combo-heldoff code (top-down near-head held-bolt offset) at reduced strength: y/z 0.525/1.125 mm. Full strength failed eval M24 insertions; half fixed eval M24 s0/s2 and longer s0 (Q 1.0) locally."
