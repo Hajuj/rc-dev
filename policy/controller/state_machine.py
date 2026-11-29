@@ -95,6 +95,7 @@ class ControllerState:
     bolt_laid_xy: tuple[float, float] | None = None
     fixture_pick_track: str | None = None
     nut_toppled_xy: tuple[float, float] | None = None
+    crossed_to_home_branch: bool = False    # this placement used the HOME wrist branch fallback (grasp or push)
     drop_xy: tuple[float, float] | None = None   # where a held part was lost (visual recovery)
     empty_bolt_grasps: int = 0                   # bolt grasps of this placement that closed on nothing
     slow_retry: bool = False                     # moves after an empty closure go at the bolt speed
@@ -577,6 +578,7 @@ class Controller:
                 lead = []
             else:
                 found = self._reach_push(scene, placement, lead[-1], start, end, yaw, above)
+                st.crossed_to_home_branch = st.crossed_to_home_branch or found is not None
         if found is not None:
             path = lead + found
             self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
@@ -655,7 +657,10 @@ class Controller:
         retries = st.retries + st.bore_retries
         if len(yaws) > 2 and retries:  # symmetric part missed: close across a different chord
             yaws = tuple(y + retries * np.pi / 8 for y in yaws)
-        found = self._reach_grasp(scene, part, placement, target, grasp, yaws, above)
+        # Replans after a fallback (a pre-grasp relook, the grasp after a topple) start on HOME's branch and need
+        # the same descent check.
+        found = self._reach_grasp(scene, part, placement, target, grasp, yaws, above,
+                                  check_descent=st.crossed_to_home_branch)
         lead: list[np.ndarray] = []
         if found is None and wrist_branch(target) != wrist_branch(HOME_Q):
             try:
@@ -664,6 +669,7 @@ class Controller:
                 lead = []
             else:
                 found = self._reach_grasp(scene, part, placement, lead[-1], grasp, yaws, above, check_descent=True)
+                st.crossed_to_home_branch = st.crossed_to_home_branch or found is not None
         if found is not None:
             path, yaw = found
             st.grasp, st.grasp_yaw = grasp, yaw
@@ -1287,6 +1293,7 @@ class Controller:
         st.retries = st.bore_retries = 0
         st.stack_laid_down = False
         st.nut_toppled_xy = None
+        st.crossed_to_home_branch = False
         st.drop_xy = None
         st.fixture_pick_track = None
         st.empty_bolt_grasps = 0
