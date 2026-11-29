@@ -94,6 +94,7 @@ class ControllerState:
     bolt_laid_xy: tuple[float, float] | None = None
     fixture_pick_track: str | None = None
     nut_toppled_xy: tuple[float, float] | None = None
+    nut_reach_reset: bool = False                # the one HOME-branch reset already spent on this nut
     drop_xy: tuple[float, float] | None = None   # where a held part was lost (visual recovery)
     empty_bolt_grasps: int = 0                   # bolt grasps of this placement that closed on nothing
     slow_retry: bool = False                     # moves after an empty closure go at the bolt speed
@@ -457,7 +458,7 @@ class Controller:
         HOME branch once lets the ordinary planner try the same pose again without loosening any limit.
         """
         st = self.state
-        if (st.phase != Phase.PREGRASP or st.retries or part is None or part.kit is None
+        if (st.phase != Phase.PREGRASP or st.nut_reach_reset or part is None or part.kit is None
                 or part.kit.kind != PartKind.NUT or not self._into_hex(placement)
                 or "no reachable" not in str(error)):
             return False
@@ -469,7 +470,7 @@ class Controller:
         except PlanningError as exc:
             st.notes.append(f"nut reach reset: {exc}")
             return False
-        st.retries += 1
+        st.nut_reach_reset = True
         st.notes.append("resetting wrist branch before retrying the nut")
         self._push(path, OPEN)
         st.phase = Phase.PREGRASP
@@ -1244,6 +1245,7 @@ class Controller:
         st = self.state
         st.placement_index += 1
         st.retries = st.bore_retries = 0
+        st.nut_reach_reset = False
         st.stack_laid_down = False
         st.nut_toppled_xy = None
         st.drop_xy = None

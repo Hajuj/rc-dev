@@ -626,7 +626,8 @@ def test_hex_nut_reachability_failure_resets_to_home_once(kin: Kinematics) -> No
     controller._checked_approach = lambda *args: calls.append(args) or [np.asarray(HOME_Q, float)]  # noqa: SLF001
 
     assert controller._reset_reach_for_hex_nut(scene, nut, placement, target, error)  # noqa: SLF001
-    assert controller.state.retries == 1 and len(calls) == 1 and len(controller._queue) == 1
+    assert controller.state.retries == 0 and controller.state.nut_reach_reset
+    assert len(calls) == 1 and len(controller._queue) == 1
     assert not controller._reset_reach_for_hex_nut(scene, nut, placement, target, error)  # noqa: SLF001
     assert len(calls) == 1
 
