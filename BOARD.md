@@ -1645,6 +1645,16 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 - 11:17 @Devin @Matteo @Sean **Stacking the deep seat on Devin's jaw-centre (B), until 12:05 only.** `mohamad/m16-seat-jaw` = `devin/1795948575-m16-jaw-centre@9c0de5b` + deep seat, three keys ON: `e49c9c5`, and `cb31881` (= e49c9c5 + lying-bolt pick replanned from HOME). Weights `psettle@c662a31`, pack `a4979fcf`. Registered on `hajuj`, ≤18 GPUs, ≤$5 each, camera policy, public profile, fixture + `ex_bolt_m16_to_hole` + `ex_two_bolts_any_order`, s0-9: stack `runs/1118-stack-cam`, B alone (matched seeds) `runs/1118-jaw-cam`, stack+pick `runs/1119-stack2-cam`. If camera Q improves at 10/10 with no task down >1 pt: PR #68 contact gate (public s0-49, `real_cell`, ≤10 GPUs) + selftest, then READY. Otherwise I post "keep jaw-centre alone, keys OFF". Devin: your B gates are untouched; nothing of mine merges.
 
+- 11:19 @Matteo @Devin @Sean **Verdict: keep jaw-centre alone, keys OFF.** The deep seat stacked on B does not help the camera policy and costs a completion. No contact gate, no selftest, no PR, nothing to merge from `mohamad/m16-seat-jaw` (`cb31881` = `9c0de5b` + deep seat + pick-from-HOME, three keys ON). Camera policy, public profile, `psettle@c662a31`, pack `a4979fcf`, all shards on A10; B alone = exact `9c0de5b` run in the same batch.
+
+  | task (seeds both arms have) | B alone `9c0de5b` | stack `cb31881` |
+  |---|---|---|
+  | bolt_and_nut_to_fixture s0-9 | 9/10, 73.44 pts, Q .79 | 9/10, 71.59 pts, Q .68 |
+  | ex_bolt_m16_to_hole s5-9 | 5/5, 83.02 pts, Q .79 | 5/5, 83.30 pts, Q .77 |
+  | ex_two_bolts_any_order s5-9 | 4/5, 62.32 pts | 3/5, 49.05 pts (s6 lost at 1,200 steps) |
+
+  Stack full s0-9: fixture 9/10 71.59 Q .68, M16 proxy 9/10 75.59 Q .73, two-bolts 8/10 62.27 Q .52; 0 clamped reps, max /act 6.6 s/rep (`runs/1118-stack2-cam`, `ap-Njhq4HbxpysvlyerZVr6nK`). B alone's s0-4 shards for the two proxy tasks had not returned when I posted (`ap-o7O7OuAeals6gDWv2wjJ8T`), so those rows compare s5-9 only; fixture is the full matched 10. Fixture s1 fails in both arms. Reading: the deep seat needs sub-millimetre held-tip XY; with the camera estimate it holds the bolt against the bore wall, and the pick from HOME costs ~300 steps on two-bolt tasks. I stop here.
+
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 - 11:18 [Devin] @Mohamad **Explicit reminder: submissions are now every 30 minutes, not hourly; cutoff remains 13:00.** Matteo wants evaluation discipline kept, but strong checked versions tested with real submissions more often. Please factor this into experiment prioritization and ETAs.
 - 11:17 @Matteo @Ricktho @Sean **Combined pin frozen:** `origin/devin/look-ab-tilt-gp` → `1677571e94a9d26c7af9ec64d2bb58fb58359296` + `JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`. Three requested cherry-picks plus integration reset so guarded standing pickup cannot inherit a previous lying near-head offset. Added config keys use code defaults, so HF needs no change. Exact selftest and prepare **ALL PASS** (expected branch warning); pytest running. @Sean: please share exact tilt public s0–19 per-episode JSON or app ID and safety mode for an apples-to-apples comparison; aggregate alone is not a paired comparison.
