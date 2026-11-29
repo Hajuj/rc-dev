@@ -146,11 +146,31 @@ def _action_anaphor(tokens: list[str], i: int) -> bool:
     return not (_mentions_part([after]) or _is_size_word(after))
 
 
+def _previous_placement_reference(tokens: list[str], i: int) -> int:
+    if tokens[i + 1:i + 2] != ["it"]:
+        return 0
+    if tokens[i] == "after":
+        end = i + 2
+        next_clause = {"the", "a", "an"} | _PLACEMENT_VERBS | _CLAUSE_SPLIT | C.ORDER_WORDS
+        return 1 if end == len(tokens) or tokens[end] in next_clause else 0
+    if tokens[i] == "once" and tokens[i + 2:i + 3] == ["is"] and i + 3 < len(tokens):
+        if tokens[i + 3] in {"done", "seated", "placed", "inserted"}:
+            end = i + 4
+            if end == len(tokens) or tokens[end] in _PLACEMENT_VERBS | _CLAUSE_SPLIT | C.ORDER_WORDS:
+                return 3
+            if len(tokens) > end + 1 and tokens[end + 1] in C.PRONOUNS:
+                stop = next((j for j in range(end, len(tokens)) if tokens[j] in _CLAUSE_SPLIT), len(tokens))
+                if (step := _parse_clause(tokens[end:stop])) and step.part.pronoun and step.pose:
+                    return 3
+    return 0
+
+
 def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     """Split on separators and order words. Returns clauses in execution order, whether an order was
     stated, and how many clauses came before a colon (a heading such as "Use the bolt and the nut:")."""
     clauses: list[list[str]] = []
-    swaps: list[int] = []          # swap clause i with i + 1
+    swaps: list[tuple[int, bool]] = []
+    continuations: set[int] = set()
     ordered = False
     heading = 0
     current: list[str] = []
@@ -182,6 +202,7 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     while i < len(tokens):
         tok = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+        previous = _previous_placement_reference(tokens, i) if tok in _TRAILING_CONDITION and after_comma() else 0
         if delayed is not None and not (tok == "next" and nxt == "to"):
             if (tok in _ORDER_SPLIT or tok in C.ORDER_WORDS or tok in _NEG_SPLIT or tok in _DESC_SPLIT
                     or (tok in _CLAUSE_SPLIT and
@@ -195,27 +216,33 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             i += 1
         elif tok == "when" and not _has_until_placement(tokens, i + 1):
             current.append(tok)                    # "When you're done, ...": not a condition on a placement
-        elif tok in _TRAILING_CONDITION and _action_anaphor(tokens, i):
+        elif tok in _TRAILING_CONDITION and (previous or _action_anaphor(tokens, i)):
             ordered = True                         # "..., after that the nut", "once this is done": plain sequence
             if _only_connectives(current):
                 current = []
             close()
-            i += 1
+            if previous:
+                continuations.add(len(clauses))
+            i += previous or 1
         elif tok == "before" and _action_anaphor(tokens, i) and after_comma_or_stop(clauses, last_sep, current):
             ordered = True                         # "A. Before that, B": B runs first
             current = []
-            swaps.append(len(clauses) - 1)
+            swaps.append((len(clauses) - 1, False))
             i += 1
         elif tok in _ORDER_SPLIT:
             ordered = True
             if tok in _TRAILING_CONDITION and after_comma():
                 current = []
-                swaps.append(len(clauses) - 1)     # "A, after B" / "A, but only once B"
+                swaps.append((len(clauses) - 1, False))  # "A, after B" / "A, but only once B"
             elif tok in _TRAILING_CONDITION and current:
-                swaps.append(len(clauses))         # "A after B", "A once B": B runs first
+                swaps.append((len(clauses), False))      # "A after B", "A once B": B runs first
             if tok == "first" and after_comma():
-                current = []
-                swaps.append(len(clauses) - 1)     # "A, but first B": B runs first
+                start = i + (2 if nxt == "," else 1)
+                boundary = _CLAUSE_SPLIT | _ORDER_SPLIT | C.ORDER_WORDS | _CONNECTIVES
+                if (_has_until_placement(tokens, i + 1)
+                        or ("but" in current and start < len(tokens) and tokens[start] not in boundary)):
+                    current = []
+                    swaps.append((len(clauses) - 1, True))
             if tok == "until" and current:
                 start = i + (2 if nxt == "after" else 1)
                 if _has_until_placement(tokens, start):
@@ -227,7 +254,7 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
                     current = []
                     i = start - 1
             if tok == "before" and not current and not clauses:
-                swaps.append(0)                    # "Before A, B": B runs first
+                swaps.append((0, False))           # "Before A, B": B runs first
             close()
         elif tok in C.ORDER_WORDS:
             ordered = True
@@ -248,9 +275,18 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             current.append(tok)
         i += 1
     finish_prerequisites()
-    for idx in reversed(swaps):
-        if idx + 1 < len(clauses):
-            clauses[idx], clauses[idx + 1] = clauses[idx + 1], clauses[idx]
+    for idx, first in reversed(swaps):
+        if idx + 1 >= len(clauses):
+            continue
+        end = idx + 2
+        if first:
+            clauses[idx:idx + 2] = _complete_ellipsis(clauses[idx:idx + 2], replace_one=True)
+            while end in continuations and end < len(clauses):
+                step = _parse_clause(clauses[end])
+                if step is None or not step.part.pronoun:
+                    break
+                end += 1
+        clauses[idx:end] = clauses[idx + 1:end] + [clauses[idx]]
     return clauses, ordered, heading
 
 
@@ -279,7 +315,7 @@ def _kind_in(clause: list[str]) -> str | None:
     return next((t for t in clause if t in C.KIND_WORDS), None)
 
 
-def _complete_ellipsis(clauses: list[list[str]]) -> list[list[str]]:
+def _complete_ellipsis(clauses: list[list[str]], *, replace_one: bool = False) -> list[list[str]]:
     """"the shorter and the longer bolt", "Of the two bolts, the longer goes ...": give a noun-less sized
     clause the part noun of the nearest clause that has one (the next one first)."""
     out = [list(c) for c in clauses]
@@ -287,13 +323,18 @@ def _complete_ellipsis(clauses: list[list[str]]) -> list[list[str]]:
         dangling = [j for j, t in enumerate(clause)
                     if (_is_size_word(t) or (t in C.OTHER_WORDS and j == len(clause) - 1
                                              and j > 0 and clause[j - 1] == "the"))
-                    and not any(_noun(n) for n in clause[j + 1:j + 3])]
-        if _mentions_part([t for t in clause if t not in C.PRONOUNS]) or not dangling:
+                    and not any(_noun(n) and not (replace_one and n == "one") for n in clause[j + 1:j + 3])]
+        if not dangling:
+            continue
+        pos = dangling[-1] + 1
+        one = replace_one and clause[pos:pos + 1] == ["one"]
+        context = clause[:pos] + clause[pos + 1:] if one else clause
+        if _mentions_part([t for t in context if t not in C.PRONOUNS]):
             continue
         noun = next((k for c in out[i + 1:] if (k := _kind_in(c))), None) or \
             next((k for c in reversed(out[:i]) if (k := _kind_in(c))), None)
         if noun is not None:
-            clause.insert(dangling[-1] + 1, noun)
+            clause[pos:pos + int(one)] = [noun]
     return out
 
 

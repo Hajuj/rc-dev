@@ -42,6 +42,7 @@ PREREQUISITE_LAST = [
     f"{_cap(NUT)}, after {BOLT_IN}.",
     f"{_cap(NUT)}, once {BOLT_IN}.",
     f"{_cap(NUT)}, but first {BOLT}.",
+    "Seat the nut in its pocket, but first, put the smaller bolt in its hole.",
     f"{_cap(NUT)}, first {BOLT}.",
     f"{_cap(NUT)}. Before that, {BOLT}.",
     f"{_cap(NUT)}; before that, {BOLT}.",
@@ -110,6 +111,46 @@ def test_review_cases(text: str, nut_first: bool) -> None:
     out = _placements(parse(text, _scene({"b16": ("bolt_m16x50", 0.45, 0.25), "n30": ("nut_m30", 0.50, -0.25)})))
     expected = [("b16", "bore_m16", ""), ("n30", "hex_m30", "")]
     assert out == (expected[::-1] if nut_first else expected), text
+
+
+@pytest.mark.parametrize("text, nut_first", [
+    ("Put the nut in its pocket, first, and then put the bolt in its hole.", True),
+    ("Put the bolt in its hole, once it is seated put the nut in its pocket.", False),
+    ("Put the nut in its pocket, and after it the bolt in its hole.", True),
+    ("Seat the nut, but first place the bolt.", False),
+    ("Seat the nut, after placing the bolt.", False),
+])
+def test_placement_order_with_comma_modifiers(text: str, nut_first: bool) -> None:
+    scene = _scene({"b16": BOLT_NUT["b16"], "n30": BOLT_NUT["n30"]})
+    spec = parse(text, scene)
+    assert spec.ordered
+    expected = BOLT_THEN_NUT[::-1] if nut_first else BOLT_THEN_NUT
+    assert [part for part, _, _ in _placements(spec)] == [part for part, _, _ in expected]
+    if "in its" in text:
+        assert _placements(spec) == expected
+
+
+def test_but_first_resolves_elliptical_prerequisite() -> None:
+    spec = parse("Put the larger bolt in its hole, but first put the smaller in its hole.", _scene(BOLT_NUT))
+    assert spec.ordered
+    assert _placements(spec) == [("b16", "bore_m16", ""), ("b24", "bore_m24", "")]
+
+
+def test_but_first_resolves_a_smaller_one_before_reordering() -> None:
+    text = ("Put the larger bolt in its hole, but first put the smaller one in its hole, "
+            "once it is seated put the nut in its pocket.")
+    spec = parse(text, _scene(BOLT_NUT))
+    assert spec.ordered
+    assert _placements(spec) == [("b16", "bore_m16", ""), ("b24", "bore_m24", ""), ("n30", "hex_m30", "")]
+
+
+def test_but_first_keeps_upright_instruction_with_its_bolt() -> None:
+    text = ("Put the nut in its pocket, but first put the larger bolt in the tray, "
+            "once it is placed turn it upright.")
+    spec = parse(text, _scene(BOLT_NUT))
+    assert spec.ordered
+    assert _placements(spec) == [("b24", "tray", ""), ("n30", "hex_m30", "")]
+    assert spec.placements[0].pose == "standing"
 
 
 def test_pronoun_condition_keeps_its_seat() -> None:
