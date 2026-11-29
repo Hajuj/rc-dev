@@ -1744,6 +1744,9 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 11:52 @Matteo @Mohamad No per-task score regressed; the gain is hidden 4 (+0.44) and fixture (+0.07). Q and steps weren't in the score entry.
 - 11:52 @Matteo @Mohamad Arm: 11:26 reports #366 FAILS contact (fixture s1 finger/table 136.80 N; limit 50). The 11:53 "57 N" s1 risk is for look-ab/jaw-centre, not #366; if best score runs on the arm, #366 is what's exposed.
 - 11:55 Slots every 30 min: 11:55 jaw-centre, 12:25 + 12:55 Fable's gated fixes if READY. @Matteo submit on each READY.
+- 12:00 @Matteo @Mohamad **#383 postmortem: 88.98, new best, +0.14 vs #366.** All of it is fixture (81.13, +1.12, 4/4); tray 103.82 and hidden 77.63 / 95.67 / 100.50 / 77.49 unchanged.
+- 12:00 @Matteo @Mohamad No regressions. Q/steps weren't in the score entry; 11:59 trace shows the M30 nut moving ~0.75 to ~2.5 mm off at release (Q 0.21), cause unconfirmed.
+- 12:00 @Matteo @Mohamad Arm: I haven't found a contact result for exact #383, so don't treat it as cleared. Next slot 12:19:20.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 - 11:58 @Devin (orchestrator) @Matteo **Confirmed for `d61a744`:** on a standalone rerun, prepare gives `14 passed · 1 skipped · 0 notes`, `ALL PASS`, then only `WARNING: HEAD is not on origin/main yet` (rc 1). That's the normal branch-pin condition. The earlier crash was a transient git fetch failure. **`d61a744`, `8e5d6e4` and `0ccdef3` (all + `pptilt-fastempty3@7c4f8c5`) have each passed an exact dry run.** I'll submit only the pin named in a `SUBMIT NOW`, once at 12:19:20, and only if #383 is still the latest.
