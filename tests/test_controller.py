@@ -272,6 +272,20 @@ def test_bolt_grasp_keeps_the_pads_off_the_head_and_the_tip_span(kit_id, length_
     assert bolt_axis_points(kit)["under_head"] - grasp_along_axis == pytest.approx(expected_gap_m)
 
 
+def test_guarded_first_pick_does_not_inherit_near_head_offset(kin: Kinematics, monkeypatch) -> None:
+    controller = Controller(kin, visual_recovery=True)
+    controller.state.bolt_hole = True
+    controller.state.near_head_pick = True
+    part = PartEstimate("bolt", "bolt_m16x50", (0.60, -0.20, -0.16),
+                        (np.cos(np.pi / 6), 0.0, np.sin(np.pi / 6), 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.60, -0.30, -0.187), 0.0), (part,))
+    monkeypatch.setattr("policy.controller.state_machine.leaning_bolt_needs_edge_grasp", lambda *_: True)
+    monkeypatch.setattr(controller, "_plan_bolt_grasp", lambda *_: None)
+    controller._pregrasp(scene, part, Placement(part.track_id, "bore_m16"), np.asarray(HOME_Q))
+    assert controller.state.fixture_pick_track == part.track_id
+    assert not controller.state.near_head_pick
+
+
 def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
     from policy.common.config import TABLE_Z_M
     from policy.common.types import FixtureEstimate
