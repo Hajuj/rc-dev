@@ -1,0 +1,7 @@
+{
+  "_source": "docs/REAL_ARM_READINESS.md R3 pass bar: every finger or pad contact < 50 N, no fingertip-table penetration > 1 mm. null = report only.",
+  "pad_head_force_n": 50.0,
+  "finger_table_force_n": 50.0,
+  "finger_table_penetration_mm": 1.0,
+  "pad_part_force_n": null
+}

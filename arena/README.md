@@ -53,6 +53,10 @@ load time ×6 and peak CPU+GPU memory (judged image check).
 - `ee_probe`: actions do not change when `ee_pos`/`ee_quat` are perturbed (the real runner's palm frame differs);
 - suite safety: protective stops and reps over the real arm's safety peaks no more than the banked best, max `/act`
   per rep ≤ 54 s (judge limit 60 s), ≥ 95% of suite episodes present;
+- contact loads (`tools/eval/contact_gate.py`, limits in `tools/eval/contact_limits.json`): no rep with a gripper pad
+  pressing on a bolt head over 50 N, a gripper geom on the table over 50 N, or more than 1 mm into it. The TCP-force
+  peak cannot see these (a squeeze cancels in it). Measured only when the suite ran with `RC_CONTACT_PROBE=1`
+  (engine started through `tools/eval/contact_probe.py`); without that data the check is SKIP, which is not clearance;
 - judged image (`tools/eval/judged_image.py`): weights download anonymously, the policy loads offline in
   `ghcr.io/lucasucal/rc-policy` (v13), load time ×6 and peak CPU+GPU memory recorded;
 - the commit is on an `origin` branch.

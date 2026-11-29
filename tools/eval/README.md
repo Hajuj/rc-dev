@@ -73,3 +73,22 @@ python -m tools.eval.packs>`.
 
 Peak memory is not measured by either path: the judged-image check before every submission is the pack's practice
 tool (`pack/contestants/PRACTICE.md`, B25).
+
+## Contact loads (real-arm check, docs/REAL_ARM_READINESS.md R3)
+
+The engine's TCP-force peak is the net force on the gripper, so a pad pressing on a bolt head or a fingertip pushed into
+the table by the grip does not show in it. `contact_probe.py` starts the unmodified engine with a wrapper that reads
+MuJoCo's contact list every substep and adds per-rep peaks (control-step means, like the engine's own peaks) to
+`info.safety_peaks`; `run_eval.py` keeps them per episode as `contact_peaks`; `contact_gate.py` checks them against
+`contact_limits.json` (50 N pad on head, 50 N and 1 mm gripper on table; `pad_part_force_n` is report-only).
+
+```sh
+RC_CONTACT_PROBE=1 RC_EVAL_COMMIT=<sha> modal run -m tools.eval.modal_eval --revision <model sha> \
+    --tasks public --seeds 0-49 --room real_cell --label contact-<name>
+python -m tools.eval.contact_gate runs/<HHMM>-contact-<name>     # exit 0 PASS, 1 FAIL, 2 no contact data
+```
+
+Local engine: `cd pack/engine && MUJOCO_GL=cgl .venv/bin/python <repo>/tools/eval/contact_probe.py --task-packs <dir>`.
+`python -m tools.eval.arena gate <name>` runs the same check as `contact_loads` (SKIP when the suite ran without the
+probe; `RC_CONTACT_GATE=warn` reports without failing). `RC_SAFETY_STOP` and `RC_CONTACT_PROBE` set where `modal run`
+is typed now reach the engines in the container.

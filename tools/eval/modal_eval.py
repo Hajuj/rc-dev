@@ -60,6 +60,8 @@ GPUS: list[str] | None = None if GPU is None else [
     if g.strip()]
 # Score a committed policy (e.g. the last submission, for the pre-submit gate) instead of the working tree.
 SOURCE_COMMIT = os.environ.get("RC_EVAL_COMMIT", "")
+# Engine switches set where `modal run` is typed and needed inside the container (the image env carries them).
+ENGINE_ENV = {name: os.environ[name] for name in ("RC_CONTACT_PROBE", "RC_SAFETY_STOP") if os.environ.get(name)}
 POLICY_PATHS = ("policy", "rc_sdk", "manifest.json")
 SKIP = ["**/__pycache__", "**/.pytest_cache"]
 
@@ -96,6 +98,7 @@ eval_image = (
         "RC_EMBODIMENT": "ur12e_robotiq_2f140",
         "RC_PACK_DIR": REMOTE_PACK,
         "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+        **ENGINE_ENV,
     })
     .add_local_dir(PACK_DIR / "engine" / "rc_engine", f"{REMOTE_ENGINE}/rc_engine", ignore=SKIP)
     .add_local_dir(PACK_DIR / "runner" / "rc_runner", f"{REMOTE_PACK}/runner/rc_runner", ignore=SKIP)

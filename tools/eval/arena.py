@@ -249,7 +249,8 @@ def compact(row: dict[str, Any], profile: str) -> dict[str, Any]:
             "quality": row.get("quality"), "limit": row.get("quality_limit"), "end": row.get("end_reason"),
             "failure": row.get("failure_code"), "clamps": _count(row.get("clamps")),
             "act_s": round(float(row.get("policy_seconds") or act.get("total_s") or 0.0), 3),
-            "act_p95_ms": act.get("p95_ms"), "peaks": row.get("safety_peaks") or {}}
+            "act_p95_ms": act.get("p95_ms"), "peaks": row.get("safety_peaks") or {},
+            **({"contact": row["contact_peaks"]} if row.get("contact_peaks") else {})}  # RC_CONTACT_PROBE=1 runs
 
 
 def _count(value: Any) -> int:
@@ -683,12 +684,21 @@ def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
                        "detail": f"max {m['act_s_max_rep']:.1f} s /act per rep (gate {ACT_GATE_S:.0f} s, judge "
                                  f"{ACT_BUDGET_S:.0f} s); worst-episode p95 {m['act_p95_ms']} ms"},
         "policy_failures": policy_failure_check(m, base),
+        "contact_loads": _contact_check(result),
         "complete": {"status": "PASS" if result.get("complete") else "FAIL",
                      "detail": f"{m['n']} of {result['expected']} episodes"},
     }
     if stops:
         out["stops"]["detail"] += " (WARN: any stop is a stop on the real arm)"
     return out
+
+
+def _contact_check(result: dict[str, Any]) -> dict[str, Any]:
+    """Grip and fingertip-table loads per rep against tools/eval/contact_limits.json (SKIP without probe data)."""
+    from tools.eval.contact_gate import contact_check
+
+    check = contact_check(result.get("episodes") or [])
+    return {"status": check["status"], "detail": check["detail"]}
 
 
 def fisher_greater(a: int, n1: int, b: int, n2: int) -> float:

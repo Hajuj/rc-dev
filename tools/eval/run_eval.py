@@ -72,6 +72,7 @@ def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_ac
     practice, episode, engine_client, policy_client = _runner()
     engine = engine_client.EngineClient(engine_url)
     stops = record_protective_stops(engine)
+    contacts = record_contact_peaks(engine)
     policy = policy_client.PolicyClient(policy_url, act_timeout=10.0, connect_timeout=5.0, retries=0)
     settings = episode.EpisodeSettings(episode_timeout=config.act_budget_s, judged=True, max_steps=config.max_steps)
     try:
@@ -91,6 +92,7 @@ def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_ac
         row["act_ms"] = [round(float(x), 2) for x in result.act_ms]
         row["policy_seconds"] = round(float(result.policy_seconds), 3)
         row["protective_stop"] = stops.get(result.episode_id)  # {limit, value, step} or None
+        row["contact_peaks"] = contacts.get(result.episode_id)  # None unless RC_CONTACT_PROBE=1
     return rows
 
 
@@ -109,6 +111,29 @@ def record_protective_stops(engine: Any) -> dict[str, dict[str, Any]]:
 
     engine.step = recording_step
     return stops
+
+
+def record_contact_peaks(engine: Any) -> dict[str, dict[str, float]]:
+    """Wrap the engine client's /step so the contact probe's keys in `info.safety_peaks` (tools/eval/contact_probe.py)
+    are kept per episode id; the runner keeps only the engine's own three peaks. Empty when the probe is off."""
+    from tools.eval.contact_probe import CONTACT_KEYS
+
+    peaks: dict[str, dict[str, float]] = {}
+    step = engine.step
+
+    def recording_step(episode_id: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        data = step(episode_id, *args, **kwargs)
+        seen = (data.get("info") or {}).get("safety_peaks")
+        if isinstance(seen, dict):
+            for key in CONTACT_KEYS:
+                value = seen.get(key)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    rep = peaks.setdefault(episode_id, {})
+                    rep[key] = max(rep.get(key, 0.0), float(value))
+        return data
+
+    engine.step = recording_step
+    return peaks
 
 
 def _end_label(row: dict[str, Any]) -> str | None:
