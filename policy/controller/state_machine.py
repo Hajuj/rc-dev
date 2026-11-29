@@ -20,12 +20,12 @@ from policy.config import DEFAULT_PARAMS, ControllerParams
 from policy.controller.bolt_clearance import BoltClearance
 from policy.controller.grasp import (
     GraspCandidate, bolt_axis_points, bolt_near_head_grasp, bolt_standing_grasp, bolt_tip_grasp, classify_bolt, classify_nut,
-    grasp_candidate, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, retry_grasp, rotation_for_axis,
+    grasp_candidate, head_clear_tcp_z, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, retry_grasp, rotation_for_axis,
     tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.nut_on_edge import nut_edge_grasp, tray_slot_offset
-from policy.controller.pads import fingertip_low_point, opening_for_gap
+from policy.controller.pads import fingertip_depth, fingertip_low_point, opening_for_gap
 from policy.controller.standing_tray import (bolt_near_tip_grasp, standing_bolt_grasp, standing_in_tray,
                                              standing_tray_release, upend_in_tray, upend_pick_raise,
                                              upend_pick_rotation, upend_release_height, upend_releases,
@@ -92,6 +92,7 @@ class ControllerState:
     bolt_reorient_retries: int = 0
     bolt_grasp_tcp: Pose | None = None
     bolt_laid_xy: tuple[float, float] | None = None
+    fixture_pick_track: str | None = None
     nut_toppled_xy: tuple[float, float] | None = None
     drop_xy: tuple[float, float] | None = None   # where a held part was lost (visual recovery)
     empty_bolt_grasps: int = 0                   # bolt grasps of this placement that closed on nothing
@@ -133,6 +134,25 @@ class Controller:
 
     def confirm_bolt_regrasp(self) -> None:
         self.state.bolt_laid_xy = None
+
+    def record_fixture_relook(self, spec: TaskSpec, part: PartEstimate, *, beside: bool) -> bool:
+        """Accept an outside-footprint re-look only for a bolt using the guarded bore pick."""
+        st = self.state
+        if not beside:
+            st.fixture_pick_track = None
+            return True
+        if not self.visual_recovery or st.phase != Phase.PREGRASP or st.placement_index >= len(spec.placements):
+            return False
+        placement = spec.placements[st.placement_index]
+        if (placement.part_track_id != part.track_id or placement.on or not self._into_hole(placement)
+                or part.kit is None or part.kit.kind != PartKind.BOLT):
+            return False
+        axis = quat_to_matrix(part.orientation)[:, 0]
+        if (classify_bolt(axis) != StartState.LYING
+                and (axis[2] >= 0 or np.linalg.norm(axis[:2]) < self.params.bolt_lean_min_sin)):
+            return False
+        st.fixture_pick_track = part.track_id
+        return True
 
     @property
     def nut_refresh_xy(self) -> tuple[float, float] | None:
@@ -278,6 +298,7 @@ class Controller:
                     stacking or through_washer or st.standing_tray or st.bolt_upend
                     or self._supported(placement, part)):
                 st.notes.append(f"skipped unsupported placement {placement.part_track_id} -> {placement.seat}")
+                st.fixture_pick_track = None
                 st.placement_index += 1
                 st.phase, st.retries, st.bore_retries = Phase.PREGRASP, 0, 0
             elif st.phase == Phase.PREGRASP:
@@ -594,7 +615,8 @@ class Controller:
             if st.bolt_lay:
                 if st.retries >= p.max_grasp_retries:
                     raise PlanningError(f"could not lay down {part.track_id}")
-                grasp = bolt_standing_grasp(part, part.kit, scene.fixture, p)
+                grasp = bolt_standing_grasp(part, part.kit, scene.fixture, p,
+                                            beside_fixture=part.track_id == st.fixture_pick_track)
                 st.bolt_pick_opening = p.bolt_standing_preopen
             else:
                 grasp = bolt_near_tip_grasp(part, p) if st.bolt_upend else bolt_near_head_grasp(part, part.kit, p)
@@ -712,11 +734,12 @@ class Controller:
         raises = (0.0, p.bolt_pick_raise_m) if st.bolt_lay else (0.0,)
         shank = part.kit.shank_diameter * MM
         axis = quat_to_matrix(part.orientation)[:, 0]
+        guarded = part.track_id == st.fixture_pick_track
         tip = np.asarray(part.position) + axis * bolt_axis_points(part.kit)["tip"]
         st.bolt_tip_span_m = None if st.bolt_lay else abs(float((grasp.position[:2] - tip[:2]) @ axis[:2])
                                                           / max(float(np.linalg.norm(axis[:2])), 1e-9))
         tilts = (0.0, p.bolt_pick_tilt_rad, -p.bolt_pick_tilt_rad)
-        if st.empty_bolt_grasps:               # the first choice closed on nothing: start from the next ones
+        if st.empty_bolt_grasps and not guarded:  # a fixture-side re-look already changed the grasp
             shift = st.empty_bolt_grasps % len(tilts)
             tilts, raises = tilts[shift:] + tilts[:shift], raises[::-1]
         rotations = [
@@ -725,6 +748,7 @@ class Controller:
         ]
         small_shank = part.kit.shank_diameter * MM <= p.bolt_tip_max_shank_m
         finger_clearance = p.bolt_pick_transit_finger_clearance_m if small_shank and st.retries else None
+        minimum_tip_z = head_clear_tcp_z(part, part.kit, p) - fingertip_depth(shank, p) if guarded else -np.inf
         # Beside the fixture the open fingers (140 mm) do not fit: a lying bolt is then taken with them just wide
         # of the shank. Each tilt is tried wide, then narrow, before the next: a tilted grasp shifts the bolt in
         # the hand by 5-9 mm, which the camera policy cannot see, so the upright narrow grasp comes first.
@@ -737,9 +761,10 @@ class Controller:
             attempts = [(opening, rotations), (narrow, rotations)]
         for width, tilted in attempts:
             if self._try_bolt_grasp(scene, target, grasp, width, raises, tilted,
-                                    finger_clearance=finger_clearance, grip_gap_m=shank):
+                                    finger_clearance=finger_clearance, grip_gap_m=shank, sweep_closure=guarded,
+                                    minimum_tip_z=minimum_tip_z):
                 return
-        if st.bolt_lay:
+        if st.bolt_lay and not guarded:
             tip_grasp = bolt_tip_grasp(part, part.kit, grasp.yaws[0], p)
             if tip_grasp is not None:
                 a = -p.bolt_tip_pitch_rad
@@ -753,9 +778,11 @@ class Controller:
     def _try_bolt_grasp(self, scene: SceneEstimate, target: np.ndarray, grasp: GraspCandidate,
                         opening: float, raises: tuple[float, ...], rotations: list[np.ndarray],
                         reach: float | None = None, finger_clearance: float | None = None,
-                        grip_gap_m: float | None = None) -> bool:
+                        grip_gap_m: float | None = None, *, sweep_closure: bool = False,
+                        minimum_tip_z: float = -np.inf) -> bool:
         st, p = self.state, self.params
         reach = p.pad_center_below_tcp_m if reach is None else reach
+        closure_clearance = -p.bolt_grip_table_interference_m if sweep_closure else None
         for raise_m in raises:
             for tilt_r in rotations:
                 for yaw in grasp.yaws:
@@ -764,8 +791,9 @@ class Controller:
                     position = grasp.position + reach * (down[:, 2] - r[:, 2])
                     position[2] += raise_m
                     if grip_gap_m is not None:      # fingertips closed on the shank must not end in the table
-                        low = position[2] + fingertip_low_point(r, grip_gap_m, p) - TABLE_Z_M
-                        position[2] += max(0.0, -p.bolt_grip_table_interference_m - low)
+                        low = position[2] + fingertip_low_point(r, grip_gap_m, p)
+                        floor = max(TABLE_Z_M - p.bolt_grip_table_interference_m, minimum_tip_z)
+                        position[2] += max(0.0, floor - low)
                     above = position + [0.0, 0.0, p.approach_height_m]
                     result = self.kin.solve_ik(Pose(above, r), target)
                     if not result.ok:
@@ -776,8 +804,11 @@ class Controller:
                                                  self._joint_step())
                         self._check_bolt_path(scene, path, opening, finger_clearance)
                         self._check_bolt_path(scene, descent, opening)
-                        self._check_bolt_path(scene, [descent[-1]], opening / 2)
-                        self._check_bolt_path(scene, [descent[-1]], CLOSED)
+                        closing = (np.linspace(opening, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]
+                                   if sweep_closure else (opening / 2, CLOSED))
+                        for aperture in closing:
+                            self._check_bolt_path(scene, [descent[-1]], float(aperture), closure_clearance,
+                                                  allow_pad_contact=sweep_closure and aperture != CLOSED)
                         st.grasp = GraspCandidate(position, (yaw,), position[2] - TABLE_Z_M)
                         up = np.array([*position[:2], self._carry_z()])
                         lift = cartesian_line(self.kin, descent[-1], Pose(up, r), p.cart_speed_mps,
@@ -1144,10 +1175,11 @@ class Controller:
         return self.state.bolt_pick_opening
 
     def _check_bolt_path(self, scene: SceneEstimate, path: list[np.ndarray], opening: float,
-                         finger_clearance: float | None = None) -> None:
+                         finger_clearance: float | None = None, *, allow_pad_contact: bool = False) -> None:
         if self._bolt_clearance is None:
             self._bolt_clearance = BoltClearance(self.params)
-        if not self._bolt_clearance.clear(path, scene.fixture, opening, finger_clearance):
+        if not self._bolt_clearance.clear(path, scene.fixture, opening, finger_clearance,
+                                          allow_pad_contact=allow_pad_contact):
             raise PlanningError("bolt motion lacks fixture, arm or finger clearance")
         for q in path:
             if not joints_in_safety_ranges(q) or self.kin.safety_box_margin(q) < SAFETY_BOX_MARGIN_M:
@@ -1175,6 +1207,7 @@ class Controller:
         st.stack_laid_down = False
         st.nut_toppled_xy = None
         st.drop_xy = None
+        st.fixture_pick_track = None
         st.empty_bolt_grasps = 0
         st.phase = Phase.PREGRASP
 

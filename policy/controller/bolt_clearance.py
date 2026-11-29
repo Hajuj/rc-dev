@@ -53,6 +53,7 @@ class BoltClearance:
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)
         self.finger_pads = np.array([self.model.geom(f"gripper/{side}_pad1").id for side in ("left", "right")])
+        self.followers = frozenset(self.model.geom_bodyid[self.finger_pads])
         grip_joints = ("driver", "spring_link", "follower")
         self.jaws = np.array([
             int(self.model.joint(f"gripper/{side}_{link}_joint").qposadr[0])
@@ -62,7 +63,7 @@ class BoltClearance:
         self.data.mocap_pos[0, 2] = TABLE_Z_M
 
     def clear(self, path: Sequence[np.ndarray], fixture: FixtureEstimate, opening: float,
-              finger_clearance: float | None = None) -> bool:
+              finger_clearance: float | None = None, *, allow_pad_contact: bool = False) -> bool:
         self.data.mocap_pos[0, :2] = fixture.position[:2]
         self.data.mocap_quat[0] = (cos(fixture.yaw / 2), 0.0, 0.0, sin(fixture.yaw / 2))
         angle = (1.0 - opening) * self.gripper_range
@@ -70,7 +71,9 @@ class BoltClearance:
         for q in path:
             self.data.qpos[:6] = q
             mujoco.mj_fwdPosition(self.model, self.data)
-            if self.data.ncon:
+            # The simplified opposing follower bounds overlap briefly as the pads close against one another.
+            if self.data.ncon and (not allow_pad_contact or any(
+                    frozenset(self.model.geom_bodyid[contact.geom]) != self.followers for contact in self.data.contact)):
                 return False
             if finger_clearance is not None:
                 pads = self.finger_pads
