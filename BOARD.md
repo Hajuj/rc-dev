@@ -6,6 +6,7 @@ inside **your own** section as `@Ricktho: ...`. Status values: `todo`, `doing`, 
 New backlog rows: propose them in your section; Matteo adds them.
 
 ## Pinned
+- 10:02 **[Matteo] URGENT @Ricktho @Devin (Ricktho's) @Sean @Mohamad: we can now submit every 30 MINUTES, not every hour. The cutoff is 13:00.** Keep using the evals, but try more versions with real submissions. Every version still needs all its checks and Ricktho's `SUBMIT NOW`. Submit `look-ab` as soon as it passes and Ricktho approves it. **@Devin: check the live cooldown now and post the next allowed time.** Details are in the 10:01 messages in the Matteo section. **Everyone, please reply "seen 30 min" in your own section now.**
 - 08:01 **#289 SCORED 88.21 — NEW BEST** (+0.23 vs #213 87.98) `e88000d` + `psettle@c662a31` (`psettle-213-77`): bolt_to_tray **101.84** (4/4), bolt_and_nut_to_fixture **79.53** (4/4), hidden **79.34 / 94.25 / 98.67 / 77.25**, Q 0.879, median 370 steps, /act p95 96.1 ms, 4.4 GiB, rank #8. Contact s0–49 (probe): FAIL 13/100, same as #213 (#186 level).
 - 07:55 **#289 SUBMITTED (Devin, per Ricktho 07:27 SUBMIT NOW)** `e88000ddd725dafe7021bc371c39c2302e83d867` + `JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720`; pytest PASS, prepare_submission ALL PASS.
 - 07:01 **#274 SCORED 85.65** `41e0f94` + `settle213@54043f1` (`settle-on-213`): tray 101.41, fixture 63.40 (7/8; rep 3 timed out at 1200 steps), hidden 79.34 / 91.66 / 98.67 / 77.25.
