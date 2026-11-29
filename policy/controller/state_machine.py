@@ -664,7 +664,7 @@ class Controller:
         found = self._reach_grasp(scene, part, placement, target, grasp, yaws, above,
                                   check_descent=st.crossed_to_home_branch)
         lead: list[np.ndarray] = []
-        if found is None and wrist_branch(target) != wrist_branch(HOME_Q):
+        if found is None and (wrist_branch(target) != wrist_branch(HOME_Q) or p.home_before_unreachable_pick):
             try:
                 lead = self._home_branch_path(scene, target, self._pregrasp_opening())
             except PlanningError:
@@ -1047,7 +1047,8 @@ class Controller:
         bearing = np.arctan2(mouth[1], mouth[0])
         if st.bolt_reorient_retries:
             bearing = st.release_yaw + np.pi / p.bolt_heading_samples
-        for k in range(p.bolt_heading_samples):
+        # A heading that lets the bolt be held deep into the bore is taken before the first clear one.
+        for k, seated in [(k, seated) for seated in self._seat_passes() for k in range(p.bolt_heading_samples)]:
             yaw = bearing + k * 2 * np.pi / p.bolt_heading_samples
             r = self._bolt_upright(tcp.rotation.T @ head_dir, yaw)
             above = mouth - r @ tip_in_tcp + [0.0, 0.0, lift]
@@ -1057,7 +1058,7 @@ class Controller:
             path = joint_move(target, result.q, p.bolt_joint_step_rad)
             try:
                 self._check_bolt_path(scene, path, CLOSED)
-                self._plan_bolt_insert(scene, result.q, mouth - (above + r @ tip_in_tcp), r)
+                self._plan_bolt_insert(scene, result.q, mouth - (above + r @ tip_in_tcp), r, seated)
             except PlanningError:
                 continue
             st.release_yaw, st.release_rot = yaw, r
@@ -1185,14 +1186,24 @@ class Controller:
         position, head_dir = self._held_bolt(scene, part, self.kin.tcp(target))
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
-        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, st.release_rot)
+        for seated in self._seat_passes():
+            try:
+                insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, st.release_rot, seated)
+                break
+            except PlanningError:
+                if not seated:
+                    raise
         self._push(path + hold_for(path[-1], self._release_settle(placement)), CLOSED)
         st.release = GraspCandidate(insert, (st.release_yaw,), st.grasp.drop_m)
         st.lay_exit = tuple(retreat)
         st.phase = Phase.RELEASE
 
-    def _plan_bolt_insert(self, scene: SceneEstimate, target: np.ndarray, correction: np.ndarray,
-                          r: np.ndarray) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray]]:
+    def _seat_passes(self) -> tuple[bool, ...]:
+        """Planning passes for a bolt insert: the deep held seat first when it is on, then the usual depth."""
+        return (True, False) if self.params.bolt_seat_depth_m > 0.0 else (False,)
+
+    def _plan_bolt_insert(self, scene: SceneEstimate, target: np.ndarray, correction: np.ndarray, r: np.ndarray,
+                          seated: bool = False) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray]]:
         p = self.params
         tcp = self.kin.tcp(target)
         lowest_pad = min(0.0, p.fingertip_below_tcp_m * r[2, 2]) - p.pad_half_width_m * abs(r[2, 0])
@@ -1207,6 +1218,12 @@ class Controller:
         depth = min(p.bolt_max_insert_depth_m - short, available_depth)
         if depth < min_depth:
             raise PlanningError("insufficient pad clearance for bolt insertion")
+        if seated:
+            # Held deep, the bolt has little free fall left and comes to rest near the bore axis. The pads still
+            # stop pad_fixture_margin_m above the top face (available_depth) and every depth is path-checked.
+            depth, min_depth = min(p.bolt_seat_depth_m, available_depth), max(min_depth, p.bolt_seat_min_depth_m)
+            if depth < min_depth:
+                raise PlanningError("insufficient pad clearance for a seated bolt insertion")
         above_mouth = tcp.position + np.array([correction[0], correction[1], 0.0])
         path = cartesian_line(self.kin, target, Pose(above_mouth, r), p.cart_speed_mps,
                               p.bolt_joint_step_rad)

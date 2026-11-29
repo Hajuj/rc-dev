@@ -125,6 +125,16 @@ class ControllerParams:
     bolt_grip_table_interference_m: float = 0.0015
     bolt_short_grasp_fraction: float = 0.34
     bolt_max_insert_depth_m: float = 0.014
+    # Deep held seat (0 = off). Released 2-5 mm deep (what the first clear heading usually allows) the M16x50
+    # falls ~50 mm and comes to rest leaning in its bore, 0.6-1.0 mm off the axis. With this on, a heading
+    # whose path check allows the tip at least bolt_seat_min_depth_m into the bore is taken first and the bolt
+    # is lowered up to bolt_seat_depth_m; with no such heading the insert is planned exactly as before.
+    bolt_seat_depth_m: float = 0.03
+    bolt_seat_min_depth_m: float = 0.014
+    # 1 = a pick with no grasp IK from where the arm stands is planned again from HOME (up, then the checked
+    # joint move) on the home wrist branch too: the retreat from a deep-seat heading can end stretched out over
+    # the fixture, from where the next part has no grasp. 0 = only when the arm is on the other wrist branch.
+    home_before_unreachable_pick: int = 1
     bolt_fixture_wall_m: float = 0.004
     bolt_fixture_tray_height_m: float = 0.022
     bolt_collision_margin_m: float = 0.003
