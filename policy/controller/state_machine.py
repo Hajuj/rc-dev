@@ -620,7 +620,7 @@ class Controller:
                 st.bolt_pick_opening = p.bolt_standing_preopen
             else:
                 grasp = (bolt_near_tip_grasp(part, p) if st.bolt_upend
-                         else bolt_near_head_grasp(part, part.kit, p, regrasp=bool(st.retries)))
+                         else bolt_near_head_grasp(part, part.kit, p, regrasp=st.retries > 1))
         else:
             grasp = grasp_candidate(part, part.kit, p)
         if self.visual_recovery and not st.bolt_hole and grasp_override is None:
