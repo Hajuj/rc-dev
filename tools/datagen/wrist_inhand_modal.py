@@ -465,7 +465,6 @@ the TCP frame. `gt_axis_tcp` points along the bolt body +x axis (towards the hea
             "provenance": provenance, "parquet_files": files}
 
 
-@app.local_entrypoint()
 def package(message: str = "wrist in-hand bolt pose labels v1") -> None:
     result = package_dataset.remote(message)
     print(json.dumps(result, indent=1), flush=True)
