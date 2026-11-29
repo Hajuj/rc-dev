@@ -409,7 +409,8 @@ class Controller:
                 elif st.bolt_hole:
                     try:
                         self._insert_bolt(scene, placement, target)
-                    except PlanningError:
+                    except PlanningError as exc:
+                        st.notes.append(f"insert retry: {exc}")
                         if st.bolt_reorient_retries >= p.max_grasp_retries:
                             raise
                         st.bolt_reorient_retries += 1
