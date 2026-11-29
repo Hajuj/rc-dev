@@ -2721,3 +2721,4 @@ Snapshot ~15:47 London from Matteo and Ricktho app listings plus owner reports. 
 </details>
 
 - 10:47 M16 follow-up jobs registered on `matteo-marelli122`: ≤2 GPUs to compare the exact baseline's scorer pose before and after finger opening in five fixture replays; ≤3 GPUs for the wrist-tip prototype's full enforced contact probe (public s0–49, `real_cell`, matched to the earlier look-ab 1/100 protocol). Lane remains ≤15 GPUs there including held-tip, tray, and one judged-image selftest; pack `a4979fcf`, learned v13.
+- 10:49 M16 wrist-tip prototype `867332f` + `97e631c3`: registered arena v2 public profile (93 reps, exact s0–2 suite, learned v13, enforced, 1 matteo GPU now freed from the judged-image selftest). Prototype local suite: **1022 passed, 39 skipped, 2 xfailed**; judged-image model selftest **18 passed, 0 skipped, ALL PASS**.
