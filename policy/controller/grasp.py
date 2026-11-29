@@ -29,6 +29,7 @@ class GraspCandidate:
     position: np.ndarray
     yaws: tuple[float, ...]
     drop_m: float  # TCP height above the part's lowest point at the grasp
+    head_clearance_raise_m: float = 0.0
 
 
 def quat_to_matrix(q: tuple[float, float, float, float]) -> np.ndarray:
@@ -72,6 +73,7 @@ def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) 
     point = np.asarray(part.position, float)
     floor_tcp = TABLE_Z_M + params.min_tcp_height_m
     tcp_z = max(point[2] + params.pad_center_below_tcp_m, floor_tcp)
+    head_raise = 0.0
     if kit.kind == PartKind.BOLT:
         axis = quat_to_matrix(part.orientation)[:, 0]
         horizontal = np.array([axis[0], axis[1], 0.0])
@@ -80,11 +82,12 @@ def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) 
             yaws = (yaw, yaw + math.pi)
         else:
             yaws = free_yaws()
-        tcp_z = max(tcp_z, head_clear_tcp_z(part, kit, params))
+        head_raise = max(0.0, head_clear_tcp_z(part, kit, params) - tcp_z)
     else:
         yaws = free_yaws()
+    tcp_z += head_raise
     position = np.array([point[0], point[1], tcp_z])
-    return GraspCandidate(position, yaws, drop_m=tcp_z - TABLE_Z_M)
+    return GraspCandidate(position, yaws, tcp_z - TABLE_Z_M, head_raise)
 
 
 def retry_grasp(part: PartEstimate, grasp: GraspCandidate, attempt: int,
@@ -104,7 +107,7 @@ def retry_grasp(part: PartEstimate, grasp: GraspCandidate, attempt: int,
             if attempt > 1:
                 position[:2] -= axis[:2] * min(params.pad_half_width_m, kit.length * MM / 8)
     position[2] += lift
-    return GraspCandidate(position, grasp.yaws, grasp.drop_m + lift)
+    return GraspCandidate(position, grasp.yaws, grasp.drop_m + lift, grasp.head_clearance_raise_m)
 
 
 def tray_center(fixture: FixtureEstimate) -> tuple[np.ndarray, float]:
@@ -117,11 +120,15 @@ def tray_center(fixture: FixtureEstimate) -> tuple[np.ndarray, float]:
 
 
 def tray_release(fixture: FixtureEstimate, drop_m: float, axial_grasp: bool,
-                 params: ControllerParams) -> GraspCandidate:
+                 params: ControllerParams, *, head_clearance_raise_m: float = 0.0) -> GraspCandidate:
     """TCP release position over the tray. A bolt held across its shank lies along the tray's long side."""
     centre, long_yaw = tray_center(fixture)
+    # A higher grip changes how a leaning bolt lands. Spend some of the extra release gap to shorten the
+    # fall, while still reserving the full height of the held bolt and a gap over the block.
+    available_gap = max(0.0, params.release_clearance_m - params.tray_bolt_min_release_clearance_m)
+    release_gap = params.release_clearance_m - min(head_clearance_raise_m, available_gap)
     centre[2] = (TABLE_Z_M + FIXTURE_TOP_Z * MM + max(drop_m, params.fingertip_below_tcp_m)
-                 + params.release_clearance_m)
+                 + release_gap)
     yaws = (long_yaw, long_yaw + math.pi) if axial_grasp else free_yaws(long_yaw)
     return GraspCandidate(centre, yaws, drop_m)
 

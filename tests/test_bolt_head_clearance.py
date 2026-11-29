@@ -154,3 +154,26 @@ def test_lying_and_head_up_bolts_are_not_raised() -> None:
     np.testing.assert_allclose(grasp_candidate(lying, lying.kit, p).position, grasp_candidate(lying, lying.kit, off).position)
     leaning = _standing("bolt_m16x50", lean_rad=0.5)
     assert head_clear_tcp_z(leaning, leaning.kit, p) > head_clear_tcp_z(_standing("bolt_m16x50"), leaning.kit, p) - 0.01
+
+
+@pytest.mark.parametrize("kit_id", ["bolt_m16x50", "bolt_m24x70", "bolt_m30x100"])
+def test_tray_release_from_raised_pick_shortens_fall_above_block(kit_id: str) -> None:
+    from policy.controller.grasp import grasp_candidate, head_clear_tcp_z, tray_release
+    from policy.controller.pads import fingertip_depth
+
+    p = DEFAULT_PARAMS
+    bolt, kit = _standing(kit_id, lean_rad=0.5), KIT[kit_id]
+    fixture = FixtureEstimate((0.62, 0.05, TABLE_Z_M), 0.0)
+    grasp = grasp_candidate(bolt, kit, p)
+    assert grasp.position[2] == pytest.approx(head_clear_tcp_z(bolt, kit, p))
+    assert grasp.head_clearance_raise_m >= 0.010
+
+    standard_release = tray_release(fixture, grasp.drop_m, True, p)
+    raised_pick_release = tray_release(fixture, grasp.drop_m, True, p,
+                                      head_clearance_raise_m=grasp.head_clearance_raise_m)
+    assert standard_release.position[2] - raised_pick_release.position[2] == pytest.approx(0.010)
+    top = TABLE_Z_M + FIXTURE_TOP_Z * MM
+    assert raised_pick_release.position[2] - grasp.drop_m == pytest.approx(top + 0.005)
+    assert raised_pick_release.position[2] - fingertip_depth(0.0, p) >= top + 0.005
+    np.testing.assert_allclose(raised_pick_release.position[:2], standard_release.position[:2])
+    assert raised_pick_release.yaws == standard_release.yaws
