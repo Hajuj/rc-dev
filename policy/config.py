@@ -91,6 +91,10 @@ class ControllerParams:
     # (high approach before grasp descent, and retreat after fingers clear the bolt); 0 = slow cap on all
     # bolt_hole moves (default). Never applies to descent, closing, release wait, first retreat, or slow_retry.
     bolt_slow_only_when_held: int = 0
+    # 1 = also use max_joint_step_rad (0.045) instead of bolt_joint_step_rad (0.025) on those exact two
+    # clear empty-gripper moves (PREGRASP approach and post-escape RETREAT rise); 0 = keep 0.025 (default).
+    # Never applies to descent, held-bolt moves, escape/first retreat, or slow_retry.
+    bolt_fast_empty_step: int = 0
     bolt_joint_step_rad: float = 0.025
     bolt_standing_grasp_fraction: float = 0.72
     bolt_lean_min_sin: float = 0.17

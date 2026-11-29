@@ -933,7 +933,7 @@ class Controller:
                     if not result.ok:
                         continue
                     try:
-                        path = joint_move(target, result.q, self._joint_step())
+                        path = joint_move(target, result.q, self._fast_empty_joint_step())
                         descent = cartesian_line(self.kin, result.q, Pose(position, r), p.cart_speed_mps,
                                                  self._joint_step())
                         self._check_bolt_path(scene, path, opening, finger_clearance)
@@ -1288,8 +1288,11 @@ class Controller:
                 escape = back + [0.0, 0.0, rise]
                 escape_path = cartesian_line(self.kin, descent[-1], Pose(escape, r), p.insert_speed_mps,
                                              p.bolt_joint_step_rad)
+                rise_step = (p.max_joint_step_rad
+                             if (p.bolt_fast_empty_step and not self.state.slow_retry)
+                             else p.bolt_joint_step_rad)
                 rise_path = cartesian_line(self.kin, escape_path[-1], Pose(back + [0.0, 0.0, p.retreat_height_m], r),
-                                           p.cart_speed_mps, p.bolt_joint_step_rad)
+                                           p.cart_speed_mps, rise_step)
                 self._check_bolt_path(scene, path + descent, CLOSED)
                 self._check_bolt_path(scene, [descent[-1], *escape_path, *rise_path], OPEN)
             except PlanningError:
@@ -1321,6 +1324,11 @@ class Controller:
 
     def _joint_step(self) -> float:
         return self.params.bolt_joint_step_rad if self.state.bolt_hole else self.params.max_joint_step_rad
+
+    def _fast_empty_joint_step(self) -> float:
+        if self.params.bolt_fast_empty_step and not self.state.slow_retry:
+            return self.params.max_joint_step_rad
+        return self._joint_step()
 
     def _pregrasp_opening(self) -> float:
         return self.state.bolt_pick_opening

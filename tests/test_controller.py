@@ -960,3 +960,105 @@ def test_bolt_slow_only_when_held_phase_speeds_and_guards(
         assert retry_ctrl.state.slow_retry
         assert recorded and all(spd == slow_cap for _, spd in recorded)
 
+
+def test_bolt_fast_empty_step_config_default_and_load(tmp_path: Path) -> None:
+    assert DEFAULT_PARAMS.bolt_fast_empty_step == 0
+    cfg = tmp_path / "config.json"
+    cfg.write_text('{"bolt_slow_only_when_held": 1, "bolt_fast_empty_step": 1}', encoding="utf-8")
+    loaded = load_params(cfg)
+    assert loaded.bolt_slow_only_when_held == 1
+    assert loaded.bolt_fast_empty_step == 1
+
+
+@pytest.mark.parametrize("step_flag", [0, 1])
+def test_bolt_fast_empty_step_only_on_clear_empty_moves(
+    kin: Kinematics, monkeypatch: pytest.MonkeyPatch, step_flag: int,
+) -> None:
+    """bolt_fast_empty_step uses max_joint_step_rad ONLY on clear PREGRASP approach and post-escape RETREAT rise;
+    descent, lift, held-bolt moves, escape/first retreat, and slow_retry stay at bolt_joint_step_rad."""
+    import policy.controller.state_machine as sm
+    from dataclasses import replace
+    from policy.common.config import TABLE_Z_M
+
+    params = replace(DEFAULT_PARAMS, bolt_slow_only_when_held=1, bolt_fast_empty_step=step_flag)
+    controller = Controller(kin, params, visual_recovery=False)
+    survey_q = np.array([-3.211, -1.452, -2.003, -0.865, 1.597, 0.329])
+    fixture = FixtureEstimate((0.60, -0.30, TABLE_Z_M), 0.0)
+    bolt = PartEstimate("part0", "bolt_m16x50", (0.48, -0.05, TABLE_Z_M + 0.012), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (bolt,), step=19, privileged=False)
+    spec = TaskSpec((Placement("part0", "bore_m16"),))
+
+    jm_steps: list[tuple[Phase, float]] = []
+    cl_steps: list[tuple[Phase, float]] = []
+    real_jm = sm.joint_move
+    real_cl = sm.cartesian_line
+
+    def spy_jm(a, b, max_step):
+        jm_steps.append((controller.state.phase, max_step))
+        return real_jm(a, b, max_step)
+
+    def spy_cl(k, start, target_pose, speed_mps, max_step, *args, **kwargs):
+        cl_steps.append((controller.state.phase, max_step))
+        return real_cl(k, start, target_pose, speed_mps, max_step, *args, **kwargs)
+
+    monkeypatch.setattr(sm, "joint_move", spy_jm)
+    monkeypatch.setattr(sm, "cartesian_line", spy_cl)
+
+    slow_step = params.bolt_joint_step_rad
+    fast_step = params.max_joint_step_rad
+
+    # 1. PREGRASP: joint_move uses fast_step iff step_flag=1; descent & lift cartesian_line stay at slow_step
+    controller._plan_start = survey_q.copy()
+    controller._plan_gripper = 1.0
+    controller._advance(scene, spec, survey_q, 1.0, 1.0)
+    assert controller.state.bolt_hole
+    assert controller._joint_step() == slow_step
+    assert jm_steps and all(s == (fast_step if step_flag else slow_step) for _, s in jm_steps)
+    assert cl_steps and all(s == slow_step for _, s in cl_steps)
+    q_cur = controller._queue[-1][0]
+
+    # 2. Walk through DESCEND -> GRASP -> LIFT -> OVER_SEAT -> ALIGN_BOLT -> INSERT
+    for grip, obs_grip in [(1.0, 1.0), (1.0, 1.0), (0.0, 0.5), (0.0, 0.5), (0.0, 0.5)]:
+        phase_before = controller.state.phase
+        jm_steps.clear()
+        cl_steps.clear()
+        controller._queue.clear()
+        controller._plan_start = q_cur
+        controller._advance(scene, spec, q_cur, grip, obs_grip)
+        assert all(s == slow_step for _, s in jm_steps), f"held/descent joint_move used {jm_steps}"
+        if phase_before is not Phase.OVER_SEAT:
+            assert all(s == slow_step for _, s in cl_steps), f"{phase_before} cartesian_line used {cl_steps}"
+        if controller._queue:
+            q_cur = controller._queue[-1][0]
+    while controller.state.phase == Phase.ALIGN_BOLT:
+        jm_steps.clear()
+        cl_steps.clear()
+        controller._queue.clear()
+        controller._plan_start = q_cur
+        controller._advance(scene, spec, q_cur, 0.0, 0.5)
+        assert all(s == slow_step for _, s in jm_steps + cl_steps)
+        if controller._queue:
+            q_cur = controller._queue[-1][0]
+
+    # 3. INSERT plans [above_mouth (slow), descent (slow), escape (slow), rise (fast if step_flag else slow)]
+    assert controller.state.phase == Phase.INSERT
+    cl_steps.clear()
+    controller._queue.clear()
+    controller._plan_start = q_cur
+    controller._advance(scene, spec, q_cur, 0.0, 0.5)
+    assert len(cl_steps) >= 4
+    assert [s for _, s in cl_steps[-3:]] == [slow_step, slow_step, fast_step if step_flag else slow_step]
+    assert all(s == slow_step for _, s in cl_steps[:-1])
+
+    # 4. slow_retry guard: even when step_flag=1, slow_retry keeps PREGRASP at slow_step
+    if step_flag:
+        retry_ctrl = Controller(kin, params, visual_recovery=True)
+        retry_ctrl.state.retries = 1
+        jm_steps.clear()
+        retry_ctrl._plan_start = survey_q.copy()
+        retry_ctrl._plan_gripper = 1.0
+        retry_ctrl._advance(scene, spec, survey_q, 1.0, 1.0)
+        assert retry_ctrl.state.slow_retry
+        assert jm_steps and all(s == slow_step for _, s in jm_steps)
+
+
