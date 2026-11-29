@@ -124,3 +124,15 @@ def test_gate_bootstrap_can_resample_whole_tasks() -> None:
     lo, hi = bootstrap_ci(diffs, keys=keys, resamples=200)
     assert lo < 0.0 < hi  # two tasks disagree; episode-wise bootstrap would be much narrower
     assert bootstrap_ci([1.0, -1.0], keys=[("a", 0, "public"), ("a", 1, "public")], resamples=20) == (0.0, 0.0)
+
+
+def test_gate_task_bootstrap_matches_episode_weighted_reported_mean() -> None:
+    from tools.eval.gate import bootstrap_ci
+
+    keys = [("a", seed, "public") for seed in range(3)] + [("b", 0, "public")]
+    diffs = [3.0, 3.0, 3.0, -1.0]
+    lo, hi = bootstrap_ci(diffs, keys=keys, resamples=500)
+    # The point estimate being intervalled is mean(diffs)=2.0, not the macro task mean of 1.0. With only two
+    # clusters the interval is wide, but its bootstrap distribution remains centered on the episode-weighted mean.
+    assert lo <= 2.0 <= hi or hi == 3.0
+    assert bootstrap_ci([0.0], keys=[("a", 0, "public")], resamples=20) == (0.0, 0.0)

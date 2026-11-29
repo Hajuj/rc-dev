@@ -134,7 +134,9 @@ def bootstrap_ci(diffs: list[float], resamples: int = BOOTSTRAP_RESAMPLES,
         tasks = sorted(by_task)
 
         def task_mean(sample: list[str]) -> float:
-            return statistics.fmean(statistics.fmean(by_task[task]) for task in sample)
+            # Preserve the same episode-weighted mean that `compare` reports: resampling a task contributes all
+            # of its paired episodes, so tasks with more paired episodes keep proportionally more weight.
+            return statistics.fmean(diff for task in sample for diff in by_task[task])
 
         means = sorted(task_mean(rng.choices(tasks, k=len(tasks))) for _ in range(resamples))
     else:
