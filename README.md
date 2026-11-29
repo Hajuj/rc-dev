@@ -145,35 +145,90 @@ arena/                 candidates, results and leaderboard behind each submissio
 docs/                  results ledger, decisions, pitch                              [docs]
 ```
 
-TODO: ScenePolicy (`policy/learned/scene_policy.py`) and its readers are in the submitted commits (tags `sub-2039`
-onward) but not yet on `main`, whose `manifest.json` still names `policy.entry:TeamPolicy` until the merge.
+## How to run it
 
-## Quickstart
-
-Pull the submitted weights and run the starter's selftest on the submitted commit (`uv` supplies Python 3.12 and
-the packages; it should end with `ALL PASS`):
-
-```bash
-git checkout sub-2141
-```
+**Use a submitted commit, not `main`.** `main` is where the team works, and its `manifest.json` may still name the
+older `policy.entry:TeamPolicy`. Each submission pins one commit of this repo plus one revision of a Hugging Face
+weights repo. Its `manifest.json` names `policy.learned.scene_policy:ScenePolicy`. The best pin is under
+[Results](#results). The commands below use #334:
 
 ```bash
-python3 tools/hf_pull.py JobSeekers/rc-policy-weights --revision c5bf1347983bb2f64cca7b5d9370902bb5440f25
+COMMIT=2f5ecfce22802f1bec97c6a2d0cd1c7e89e01bac
+WEIGHTS=JobSeekers/rc-policy-weights-psettle
+REVISION=c662a31969a636f4b6c25005372ab9a9d9418720
 ```
+
+### 1. Set up (once)
+
+You need Linux or macOS, `git`, [`uv`](https://docs.astral.sh/uv/) and about 1 GB free for the weights.
 
 ```bash
-uv run --no-project --python 3.12 --with huggingface_hub --with numpy --with safetensors --with opencv-python-headless --with scipy --with mujoco==4.0.1 --with pillow==13.0.0 --with mink --with daqp --with qpsolvers --with torch --with torchvision --with httpx==0.28.1 python scripts/selftest.py --weights weights/JobSeekers__rc-policy-weights@c5bf1347983b
+git clone https://github.com/Hajuj/rc-dev.git && cd rc-dev
+git checkout "$COMMIT"
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r tools/local/requirements-dev.txt
+uv pip install --python .venv/bin/python torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
+source tools/local/dev_env.sh      # activates .venv and clears a ROS PYTHONPATH if one is set
 ```
 
-One evaluation of that commit on the two public tasks, on Modal GPUs in the judged image (needs the contestant pack
-unzipped in `pack/` and a Modal account):
+The contestant pack (`reality-check-contestant-pack.zip`) is needed for the simulator and the eval tasks, but not
+for the selftest. Unzip it into `pack/`, which git ignores and nobody edits:
 
 ```bash
-RC_EVAL_COMMIT=7f2acfce9f85d4d88eff0464bcc708db090416d3 RC_EVAL_IMAGE=v13-learned modal run -m tools.eval.modal_eval --revision c5bf1347983bb2f64cca7b5d9370902bb5440f25 --tasks public --seeds 0 --pairs 1
+bash tools/get_pack.sh /path/to/reality-check-contestant-pack.zip
 ```
 
-It prints a table per task (completion, points, Q, steps, limiting measurement, `/act` p95) and saves it under
-`runs/`. Our check run: both episodes completed, 101.21 and 78.47 points.
+### 2. Download the weights
+
+```bash
+python tools/hf_pull.py "$WEIGHTS" --revision "$REVISION"
+```
+
+The snapshot goes in `weights/<org>__<repo>@<short revision>/`, laid out exactly like the judge's `/weights` mount.
+The repos are public, so you don't need a token.
+
+### 3. Check the policy (selftest)
+
+```bash
+python scripts/selftest.py --weights weights/JobSeekers__rc-policy-weights-psettle@c662a31969a6
+```
+
+This loads the policy offline from that folder, sends it sample observations and checks every reply. It must end
+with `ALL PASS`. `pytest -q` runs the fast unit tests: contract, kinematics, safety, parser and latency.
+
+### 4. Run episodes in the simulator
+
+**On Modal GPUs, in the judged image** (needs a Modal account and `pack/`). This runs both public tasks once:
+
+```bash
+RC_EVAL_COMMIT="$COMMIT" RC_EVAL_IMAGE=v13-learned modal run -m tools.eval.modal_eval \
+  --revision "$REVISION" --tasks public --seeds 0 --pairs 1
+```
+
+It prints, for each task: completion, points, Q, steps, the limiting measurement and `/act` p95. It saves the
+results under `runs/`.
+
+**The full proxy suite (the arena):** 31 tasks x 3 seeds x 2 variation profiles. Add a candidate file
+`arena/candidates/<name>.yaml` (see [`arena/README.md`](arena/README.md)), then run:
+
+```bash
+python -m tools.eval.arena eval <name> --gpus 10 --image v13-learned
+```
+
+The result goes in `arena/results/v13-learned/<name>.json` and a row in `arena/ARCH_LEADERBOARD.md`.
+
+**Locally:** start the pack's engine as the pack's own `docs/api.md` describes. It serves HTTP on
+`127.0.0.1:8090`. Then drive it with the same policy class the judge loads, from `manifest.json`. For one episode:
+`/reset` with a `task_id` and `seed`, then call `act()` and post each action to `/step` until `done`.
+
+### 5. Prepare a submission
+
+```bash
+python tools/prepare_submission.py "$WEIGHTS" --revision "$REVISION"
+```
+
+This pulls the weights, runs the selftest on a clean copy and prints the four values to paste into EngineExchange:
+repo, commit, model and revision. It never submits. Only the team member assigned on `BOARD.md` submits.
 
 ## Team
 
