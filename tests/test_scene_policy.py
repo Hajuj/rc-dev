@@ -3,6 +3,7 @@ observations and missing weights, per-episode caching/reset, and the look -> bin
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_
 from policy.common.config import HOME_Q, TABLE_Z_M  # noqa: E402
 from policy.common.types import FixtureEstimate  # noqa: E402
 from policy.learned.scene_geometry import rest_height  # noqa: E402
-from policy.learned.scene_policy import ScenePolicy  # noqa: E402
+from policy.learned.scene_policy import LOOK_SETTLE_STEPS, LOOK_TIMEOUT_STEPS, ScenePolicy  # noqa: E402
 from policy.learned.scene_reader import PartDetection, ViewReading  # noqa: E402
 from tests.test_entry import _fuzz_cases, assert_well_formed, is_hold, sample_obs  # noqa: E402
 
@@ -122,6 +123,63 @@ def test_looks_then_binds_then_controls(policy: ScenePolicy, monkeypatch: pytest
     assert [p.part_id for p in ep.scene.parts] == ["bolt_m24x70"]            # the two views merged into one part
     assert [(p.part_track_id, p.seat) for p in ep.spec.placements] == [("part0", "tray")]
     assert not is_hold(action) or ep.controller.state.notes == []
+
+
+def _steps_until_bound(policy: ScenePolicy, episode: str) -> int:
+    """The step at which the TaskSpec is bound, with an arm that is always exactly on its commanded target."""
+    step = 0
+    while step < 200:
+        obs = sample_obs(step, episode)
+        obs["proprio"]["joint_pos"] = [float(v) for v in policy.state.target] if step else list(HOME_Q)
+        action = policy.act(obs)
+        assert_well_formed(action)
+        if policy.episode.spec is not None:
+            return step
+        step += len(action["actions"]) if action["type"] == "action_chunk" else 1
+    raise AssertionError("never bound")
+
+
+def test_only_the_way_back_from_a_look_skips_the_settle(policy: ScenePolicy,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """A look settles before its frame is read; the move back reads none and does not wait."""
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    old = replace(policy.controller_params, settle_after_look_return=1)
+    new = replace(policy.controller_params, settle_after_look_return=0)
+    monkeypatch.setattr(policy, "controller_params", new)
+    policy.act(sample_obs(0, "settle-look"))
+    ep = policy.episode
+    for params, returning, settles in ((new, False, True), (new, True, False), (old, True, True)):
+        monkeypatch.setattr(policy, "controller_params", params)
+        ep.look_actions.clear()
+        ep.look_actions.extend([{"values": [0.0] * 6, "gripper": 1.0}] * 5)
+        ep.returning = returning
+        policy._pop_look(ep, 100)
+        assert ep.look_ready_step == 105 + (LOOK_SETTLE_STEPS if settles else 0)
+        assert ep.look_deadline_step == (ep.look_ready_step + LOOK_TIMEOUT_STEPS if settles else 0)
+        assert not ep.returning
+
+
+def test_the_first_pick_is_planned_from_the_survey_pose(policy: ScenePolicy,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Binding at the survey pose saves the way back to HOME (and its settle); the frames read are the same."""
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    bound = {}
+    for back, settle in ((1, 1), (1, 0), (0, 0)):
+        reader = _StubReader()
+        monkeypatch.setattr(policy, "scene_reader", reader)
+        monkeypatch.setattr(policy, "controller_params", replace(
+            policy.controller_params, return_after_survey=back, settle_after_look_return=settle))
+        bound[back, settle] = _steps_until_bound(policy, f"survey-{back}-{settle}")
+        assert reader.calls == 2 and policy.episode.stage == "run" and policy.episode.return_path is None
+    assert bound == {(1, 1): 38, (1, 0): 32, (0, 0): 19}
+
+
+def test_the_survey_goes_back_when_it_is_on_another_wrist_branch(policy: ScenePolicy,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(policy, "scene_reader", _StubReader())
+    monkeypatch.setattr(policy, "controller_params", replace(policy.controller_params, return_after_survey=0))
+    monkeypatch.setattr(policy, "_on_home_branch", lambda: False)
+    assert _steps_until_bound(policy, "other-branch") == 32
 
 
 def test_relook_only_when_the_same_pick_restarts(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:

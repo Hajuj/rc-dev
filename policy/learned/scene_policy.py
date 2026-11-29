@@ -89,6 +89,7 @@ class Episode:
     look_ready_step: int = 0
     look_deadline_step: int = 0
     return_path: Any = None                   # joint targets leading back to where the current look started
+    returning: bool = False                   # the queued look actions lead back from a look: no frame is read
     lag_since: int = -1
     pick_key: tuple[int, int, int] | None = None
     notes_seen: int = 0                       # controller notes already accounted for
@@ -243,7 +244,9 @@ class ScenePolicy(Policy):
         if ep.stage == "survey":
             self._read_view(ep, obs)
             ep.stage = "bind"
-            if self._queue_return(ep):
+            if not self.controller_params.return_after_survey and self._on_home_branch():
+                ep.return_path = None
+            elif self._queue_return(ep):
                 return self._pop_look(ep, step)
         if ep.stage == "bind":
             self._bind(ep, step)
@@ -459,7 +462,14 @@ class ScenePolicy(Policy):
             return False
         ep.look_actions.extend(plan[0])
         ep.return_path = plan[1]
+        ep.returning = False
         return True
+
+    def _on_home_branch(self) -> bool:
+        """The commanded target is on HOME's wrist branch, so planning from it reaches what planning from HOME does."""
+        from policy.kinematics import wrist_branch
+
+        return wrist_branch(self.state.target) == wrist_branch(HOME_Q)
 
     def _queue_return(self, ep: Episode) -> bool:
         """After a look, go back to where the look started, so the controller plans from the pose it left (its
@@ -469,13 +479,18 @@ class ScenePolicy(Policy):
         if actions is None:
             return False
         ep.look_actions.extend(actions)
+        ep.returning = True
         return True
 
     def _pop_look(self, ep: Episode, step: int) -> list[Action]:
         actions = [ep.look_actions.popleft() for _ in range(min(MAX_CHUNK, len(ep.look_actions)))]
         if not ep.look_actions:
-            ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
-            ep.look_deadline_step = ep.look_ready_step + LOOK_TIMEOUT_STEPS
+            if ep.returning and not self.controller_params.settle_after_look_return:
+                ep.look_ready_step, ep.look_deadline_step = step + len(actions), 0
+            else:
+                ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
+                ep.look_deadline_step = ep.look_ready_step + LOOK_TIMEOUT_STEPS
+            ep.returning = False
         return actions
 
     def _arrived(self, obs: Mapping[str, Any], tolerance_rad: float) -> bool:
