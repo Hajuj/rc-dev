@@ -55,3 +55,10 @@
 ### B28 — FLUX waypoint step 5,900
 
 Public task pair, seeds 0–9, on `da204bf + c5bf134`: adapter `bd9467c` hybrid **78.09 (17/20)** vs scripted-only **83.32 (18/20)**, paired Δ −5.23 (95% CI −12.84 to +2.39). Net loss: fixture seed 6. Zero stops, ≥150 N reps (83.84/83.76 N max) or reported policy failures. Hybrid max per-rep /act p95 416.1 ms, load 28.86 s, warmup 142.85 s and sampled peak 110.94 GiB CPU+GPU. **Public sim gate FAIL.**
+
+### B41 — PR #64 ordered-goal parser on Bolt-9
+
+| When (London) | Code / weights | Suite | Completed | Mean Q | Median completed steps | Result |
+|---|---|---|---|---|---|---|
+| Sun 00:43 | `fcf35b0` / `JobSeekers/rc-policy-weights@c5bf134` | Arena v2 learned, pack a4979fcf, 2 public + 29 proxy tasks, both profiles, seeds 0–2 | 173/186 | 0.807 | 310 | **Gate PASS, no promotion:** ranked 88.78 vs −7 89.42 and −9 88.80, paired +0/−2 vs −7 and +0/−0 vs −9. Zero stops, clamps, policy failures or ≥150 N reps (89.19 N peak); max /act 7.9 s/rep. Judged max load 11.65 s, peak 4.289 GiB, /act p95 3.0 ms. |
+| Sun 00:35 | Same pin | `bolt_to_tray`, `bolt_and_nut_to_fixture`; public profile, v13-learned, pack a4979fcf, seeds 0–9 | 18/20 | 0.84 | 198 | **83.27**, tray 10/10 (101.79), fixture 8/10 (64.75, misses 3 and 8), limited by bolt M16 position ×5 and nut M30 position ×3. Zero stops, clamps, policy failures or ≥150 N reps (83.76 N peak); /act p95 56.1 ms, max 8.4 s/rep. |
