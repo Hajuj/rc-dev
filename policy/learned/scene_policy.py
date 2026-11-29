@@ -319,7 +319,7 @@ class ScenePolicy(Policy):
         goal = "none" if ep.goal_state is None else f"{ep.goal_state.confidence:.2f}"
         _log(f"{ep.episode_id} step {step}: fixture ({ep.fixture.position[0]:.3f}, {ep.fixture.position[1]:.3f}) "
              f"yaw {ep.fixture.yaw:.3f} conf {ep.fixture.confidence:.2f}; parts "
-             f"[{', '.join(f'{p.track_id}={p.part_id}/{p.start_state.value}' for p in ep.scene.parts)}]; goal reader "
+             f"[{', '.join(f'{p.track_id}={p.part_id}/{p.start_state.value}@({p.position[0]:.3f},{p.position[1]:.3f},{p.position[2]:.3f})' for p in ep.scene.parts)}]; goal reader "
              f"{goal}; placements [{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in ep.spec.placements)}]")
 
     # ----------------------------------------------------------------- looks
