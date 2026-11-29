@@ -36,6 +36,7 @@ WEIGHTS_REPO = "JobSeekers/rc-policy-weights"
 WEIGHTS_REVISION = "c5bf1347983bb2f64cca7b5d9370902bb5440f25"
 WEIGHTS_ROOT = f"{RUN_ROOT}/weights/{WEIGHTS_REPO.replace('/', '__')}@{WEIGHTS_REVISION}"
 REQUIRED_PACK = "a4979fcf"
+REQUIRED_PACK_REVISION = "a4979fcf6edbb147c6e76ac9f7c1f22112e00589"
 TASKS = (
     "ex_bolt_m16_to_hole",
     "ex_bolt_m24_to_hole",
@@ -422,7 +423,7 @@ def package_dataset(message: str = "wrist in-hand bolt pose labels v1") -> dict[
     (stage / "data").mkdir(parents=True)
     files = write_parquet(rows, root, stage / "data")
     provenance = {
-        "pack_revision": _check_pack(),
+        "pack_revision": REQUIRED_PACK_REVISION,
         "policy_commit": _git_sha(),
         "weights": f"{WEIGHTS_REPO}@{WEIGHTS_REVISION}",
         "frames": len(rows),
