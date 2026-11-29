@@ -303,6 +303,62 @@ def test_guarded_first_pick_uses_shank_clearance_not_bolt_centre(kin: Kinematics
     assert checks == [True]
 
 
+@pytest.mark.parametrize("reject_guarded", [False, True])
+def test_guarded_fastempty_approach_stays_slow_and_can_fall_back(
+    kin: Kinematics, monkeypatch: pytest.MonkeyPatch, reject_guarded: bool,
+) -> None:
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import policy.controller.state_machine as sm
+
+    params = replace(DEFAULT_PARAMS, bolt_slow_only_when_held=1, bolt_fast_empty_step=1)
+    controller = Controller(kin, params, visual_recovery=True)
+    controller.state.bolt_hole = True
+    fixture = FixtureEstimate((0.450, -0.300, -0.187), 0.0)
+    pitch = np.arccos(0.244)
+    part = PartEstimate("bolt", "bolt_m16x50", (0.609, -0.300, -0.160),
+                        (np.cos(pitch / 2), 0.0, np.sin(pitch / 2), 0.0))
+    home = np.array(HOME_Q)
+    approach = home + np.array([0.18, 0.0, 0.0, 0.0, 0.0, 0.0])
+    monkeypatch.setattr(kin, "solve_ik", lambda *_args: SimpleNamespace(ok=True, q=approach))
+    monkeypatch.setattr(sm, "cartesian_line", lambda _kin, start, *_args: [start])
+    joint_move, push = sm.joint_move, controller._push
+    joint_steps, fast_pushes, guarded_checks = [], [], []
+
+    def move(start, end, step):
+        joint_steps.append(step)
+        return joint_move(start, end, step)
+
+    def check(_scene, _path, _opening, _clearance=None, *, allow_pad_contact=False):
+        if allow_pad_contact:
+            guarded_checks.append(True)
+            if reject_guarded:
+                raise PlanningError("guarded sweep blocked")
+
+    def record_push(path, opening, *, fast_empty=False):
+        fast_pushes.append(fast_empty)
+        push(path, opening, fast_empty=fast_empty)
+
+    monkeypatch.setattr(sm, "joint_move", move)
+    monkeypatch.setattr(controller, "_check_bolt_path", check)
+    monkeypatch.setattr(controller, "_push", record_push)
+    controller._pregrasp(SceneEstimate(fixture, (part,)), part, Placement(part.track_id, "bore_m16"), home)
+
+    assert guarded_checks
+    assert controller.state.phase == Phase.DESCEND
+    assert controller.state.fixture_pick_track == (None if reject_guarded else part.track_id)
+    assert fast_pushes == [reject_guarded]
+    waypoints = [home, *(q for q, _ in controller._queue)]
+    np.testing.assert_allclose(waypoints[-1], approach)
+    if reject_guarded:
+        assert joint_steps[-1] == params.max_joint_step_rad
+        assert all(step == params.bolt_joint_step_rad for step in joint_steps[:-1])
+    else:
+        assert joint_steps == [params.bolt_joint_step_rad]
+        assert np.max(np.abs(np.diff(waypoints, axis=0))) <= params.bolt_joint_step_rad + 1e-9
+
+
 def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
     from policy.common.config import TABLE_Z_M
     from policy.common.types import FixtureEstimate
@@ -1153,6 +1209,5 @@ def test_bolt_fast_empty_step_densifies_collision_check_and_catches_mid_segment_
     assert len(dense) == 2
     assert np.allclose(dense[0], 0.5 * (q0 + q1))
     assert np.allclose(dense[-1], q1)
-
 
 

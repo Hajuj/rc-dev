@@ -917,6 +917,7 @@ class Controller:
         st, p = self.state, self.params
         reach = p.pad_center_below_tcp_m if reach is None else reach
         closure_clearance = -p.bolt_grip_table_interference_m if sweep_closure else None
+        approach_step = self._joint_step() if sweep_closure else self._fast_empty_joint_step()
         for raise_m in raises:
             for tilt_r in rotations:
                 for yaw in grasp.yaws:
@@ -933,7 +934,7 @@ class Controller:
                     if not result.ok:
                         continue
                     try:
-                        path = joint_move(target, result.q, self._fast_empty_joint_step())
+                        path = joint_move(target, result.q, approach_step)
                         descent = cartesian_line(self.kin, result.q, Pose(position, r), p.cart_speed_mps,
                                                  self._joint_step())
                         check_path = self._densify_joint_path(target, path, p.bolt_joint_step_rad)
@@ -955,7 +956,7 @@ class Controller:
                     st.bolt_descent, st.bolt_lift_path = tuple(descent), tuple(lift)
                     st.bolt_grasp_tcp = self.kin.tcp(descent[-1])
                     st.bolt_pick_opening = opening
-                    self._push(path, opening, fast_empty=True)
+                    self._push(path, opening, fast_empty=not sweep_closure)
                     st.phase = Phase.DESCEND
                     return True
         return False
