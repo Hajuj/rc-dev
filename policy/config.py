@@ -133,6 +133,9 @@ class ControllerParams:
     # Measured against render_pose at the insert (M16/M24/M30): closing on the shank shifts it about 0.7 / 1.5 mm.
     bolt_held_offset_y_m: float = 0.0
     bolt_held_offset_z_m: float = 0.0
+    # The same for near-head picks tilted by `bolt_pick_tilt_rad` (thick bolts): measured y +8.3 / z -1.6 mm off.
+    bolt_held_tilted_offset_y_m: float = 0.0
+    bolt_held_tilted_offset_z_m: float = 0.0
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
