@@ -582,14 +582,35 @@ class Controller:
                 st.crossed_to_home_branch = st.crossed_to_home_branch or found is not None
         if found is not None:
             path = lead + found
-            self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
+            if not self._closes_on_the_way(scene, target, path, start[2]):
+                self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
             self._push(path, CLOSED)
-            self._push(hold_for(path[-1], p.settle_steps), OPEN)
+            settle = p.settle_steps if scene.privileged else p.topple_camera_settle_steps
+            self._push(hold_for(path[-1], max(1, settle)), OPEN)
             if not scene.privileged:
                 st.nut_toppled_xy = tuple((start[:2] + end[:2]) / 2)
             st.phase = Phase.PREGRASP
             return
         raise PlanningError(f"no reachable push for {part.track_id}")
+
+    def _closes_on_the_way(self, scene: SceneEstimate, target: np.ndarray, path: list[np.ndarray],
+                           push_z: float) -> bool:
+        """The empty gripper can close during the first steps of `path`: they are clear of the fixture, the arm and
+        the table at every opening, and stay high above the push until the gripper has closed. The speed limit only
+        ever adds steps to `path`, so it has at least this long to close."""
+        p = self.params
+        count = p.grasp_wait_steps + p.topple_close_spare_steps
+        if not p.topple_close_on_the_way or len(path) < count:
+            return False
+        way = path[:count]
+        if min(self.kin.tcp(q).position[2] for q in way) < push_z + p.topple_close_min_height_m:
+            return False
+        try:
+            for opening in (OPEN, 0.5 * (OPEN + CLOSED), CLOSED):
+                self._check_bolt_path(scene, [target, *way], opening)
+        except PlanningError:
+            return False
+        return True
 
     def _reach_push(self, scene: SceneEstimate, placement: Placement, start_q: np.ndarray, start: np.ndarray,
                     end: np.ndarray, yaw: float, above: np.ndarray, *, check: bool = False) -> list[np.ndarray] | None:
