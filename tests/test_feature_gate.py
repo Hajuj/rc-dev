@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 
+from tools import hf_pull
+from tools.eval import run_eval
 from tools.eval.feature_gate import clustered_ci, compare_runs, load_run, main, normalize, seed_usage
 
 
@@ -165,3 +169,79 @@ def test_incomplete_or_failed_blocks_positive_label_and_report_marks_contact(tmp
     assert payload["comparisons"][0]["evidence"] == "incomplete_or_failed"
     report = (out_dir / "report.md").read_text()
     assert "contact not tested" in report and "macro task means" in report and "episode-weighted" in report
+
+
+def test_compare_refuses_default_vs_explicit_step_limit(tmp_path) -> None:
+    rows = [ep("a", 0, 50.0, True)]
+    base = _write_payload(tmp_path, "base", _payload_rows(rows))
+    changed = _payload_rows(rows)
+    changed["config"]["max_steps"] = 200
+    cand = _write_payload(tmp_path, "cand", changed)
+    with pytest.raises(SystemExit, match="max_steps differs"):
+        main(["compare", "--baseline", str(base), "--candidate", f"cand={cand}", "--out", str(tmp_path / "out")])
+
+
+def test_shared_missing_episodes_block_positive_label(tmp_path) -> None:
+    config = {"profile": "public", "room": "real_cell", "tasks": ["a", "b"], "seeds": [0, 1]}
+    base = _write_payload(tmp_path, "base", _payload_rows([ep("a", 0, 50.0, True)], config=config))
+    cand = _write_payload(tmp_path, "cand", _payload_rows([ep("a", 0, 90.0, True)], config=config))
+    result = compare_runs(load_run(cand, "cand"), load_run(base, "base"))
+    assert result["points"]["delta"] == 40.0
+    assert result["only_candidate"] == result["only_baseline"] == 0
+    assert result["missing_candidate"] == result["missing_baseline"] == 3
+    assert result["unexpected_candidate"] == result["unexpected_baseline"] == 0
+    assert result["evidence"] == "incomplete_or_failed"
+
+
+@pytest.mark.parametrize(("failure", "counter"), [
+    ({"failure_code": "policy_timeout"}, "policy_failures"),
+    ({"policy_seconds": 60.0}, "act_overruns"),
+])
+def test_baseline_policy_issue_blocks_positive_label(tmp_path, failure, counter) -> None:
+    base = _write_payload(tmp_path, "base", _payload_rows([ep("a", 0, 5.0, False) | failure]))
+    cand = _write_payload(tmp_path, "cand", _payload_rows([ep("a", 0, 90.0, True)]))
+    result = compare_runs(load_run(cand, "cand"), load_run(base, "base"))
+    assert result["points"]["delta"] == 85.0
+    assert result[counter] == 0 and result[f"baseline_{counter}"] == 1
+    assert result["evidence"] == "incomplete_or_failed"
+
+
+def test_pinned_local_evaluations_produce_comparable_artifacts(tmp_path, monkeypatch) -> None:
+    repo, sha = "JobSeekers/rc-policy-weights", "b" * 40
+    build = {"mujoco": "4.0.1", "safety_stop": "measure"}
+    checkout = "a" * 40
+    score = 75.0
+
+    def pull(name, revision, *, out_dir):
+        assert (name, revision) == (repo, sha)
+        out_dir.mkdir()
+        return out_dir, sha
+
+    def policy(weights):
+        assert weights.is_dir()
+        return nullcontext(SimpleNamespace(url="http://policy"))
+
+    def episodes(engine, policy, config, *, engine_identity):
+        assert engine == "http://127.0.0.1:8090" and policy == "http://policy"
+        engine_identity.update({"build": build, "schema_version": 3, "scorer": "practice"})
+        return [ep(config.tasks[0], config.seeds[0], score, True)]
+
+    monkeypatch.setattr(hf_pull, "pull", pull)
+    monkeypatch.setattr(run_eval, "PolicyServer", policy)
+    monkeypatch.setattr(run_eval, "run_episodes", episodes)
+    monkeypatch.setattr(run_eval, "_git_commit", lambda *, full=False: checkout)
+    monkeypatch.setattr(run_eval, "_pack_revision", lambda: "a4979fcf")
+    monkeypatch.setattr(run_eval, "_runner", lambda: (SimpleNamespace(parse_seeds=lambda _: [0]),))
+    monkeypatch.setattr(run_eval, "REPO_ROOT", tmp_path)
+    args = ["--start-policy", "--weights-ref", f"{repo}@{sha}", "--tasks", "a", "--seeds", "0"]
+    assert run_eval.main([*args, "--label", "base"]) == 0
+    score, checkout = 85.0, "c" * 40
+    assert run_eval.main([*args, "--label", "cand"]) == 0
+    base = next(tmp_path.glob("runs/*-base/episodes.json"))
+    cand = next(tmp_path.glob("runs/*-cand/episodes.json"))
+    payload = json.loads(cand.read_text())
+    assert payload["meta"]["weights"] == f"{repo}@{sha}" and payload["meta"]["commit"] == checkout
+    assert payload["local_runtime"]["engine"]["build"] == build
+    assert main(["compare", "--baseline", str(base), "--candidate", f"cand={cand}", "--out", str(tmp_path / "out")]) == 0
+    result = json.loads((tmp_path / "out/feature_gate.json").read_text())["comparisons"][0]
+    assert result["points"]["delta"] == 10.0 and result["evidence"] == "positive_unvalidated"

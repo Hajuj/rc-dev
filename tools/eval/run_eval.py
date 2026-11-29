@@ -14,13 +14,17 @@ image, mounts and checks (the pack's `practice run --judged` does those) and can
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
+import importlib.metadata
 import json
 import os
+import platform
 import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from collections import Counter
@@ -67,7 +71,8 @@ class EvalConfig:
         return options or None
 
 
-def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_acts: int = 3) -> list[dict[str, Any]]:
+def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_acts: int = 3, *,
+                 engine_identity: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Every (task, seed) through rc_runner.practice in judged mode; one row per episode (runner fields + raw act_ms)."""
     practice, episode, engine_client, policy_client = _runner()
     engine = engine_client.EngineClient(engine_url)
@@ -76,6 +81,11 @@ def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_ac
     settings = episode.EpisodeSettings(episode_timeout=config.act_budget_s, judged=True, max_steps=config.max_steps)
     try:
         practice.wait_for_engine(engine, READY_TIMEOUT_S, engine_url)
+        if engine_identity is not None:
+            readiness = engine.readyz()
+            if not readiness.get("ready") or not readiness.get("build"):
+                raise RuntimeError("engine /readyz does not report a ready runtime build")
+            engine_identity.update({key: readiness[key] for key in ("build", "schema_version", "scorer")})
         practice._wait("policy", practice._policy_ready(policy), READY_TIMEOUT_S)
         if warmup_acts > 0:
             practice.startup_and_warmup(engine, policy, task_id=config.tasks[0], acts=warmup_acts,
@@ -213,10 +223,11 @@ def save_run(rows: list[dict[str, Any]], config: EvalConfig, meta: dict[str, str
     return out_dir
 
 
-def _git_commit() -> str:
-    out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True)
-    dirty = subprocess.run(["git", "status", "--porcelain", "--", "policy"], cwd=REPO_ROOT, capture_output=True,
-                           text=True).stdout.strip()
+def _git_commit(*, full: bool = False) -> str:
+    flags = [] if full else ["--short"]
+    out = subprocess.run(["git", "rev-parse", *flags, "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True)
+    dirty = subprocess.run(["git", "status", "--porcelain", "--", "policy", "rc_sdk", "manifest.json"],
+                           cwd=REPO_ROOT, capture_output=True, text=True).stdout.strip()
     return out.stdout.strip() + ("+dirty" if dirty else "")
 
 
@@ -275,13 +286,54 @@ class PolicyServer:
         return "\n".join([line for line in text if not ACCESS_LINE.search(line)][-lines:])
 
 
+def _weights_ref(value: str) -> tuple[str, str]:
+    if not re.fullmatch(r"[^/@\s]+/[^/@\s]+@[0-9a-f]{40}", value):
+        raise argparse.ArgumentTypeError("use OWNER/REPO@<full 40-character Hugging Face revision>")
+    repo, revision = value.split("@")
+    return repo, revision
+
+
+def _local_runtime(engine: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "engine": engine,
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "packages": sorted((dist.metadata["Name"], dist.version) for dist in importlib.metadata.distributions()
+                           if dist.metadata["Name"]),
+    }
+
+
+def _run_pinned_local(engine_url: str, config: EvalConfig, ref: tuple[str, str]
+                      ) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, Any]]:
+    from tools.hf_pull import pull
+
+    commit, pack = _git_commit(full=True), _pack_revision()
+    if not re.fullmatch(r"[0-9a-f]{40}", commit) or pack == "?":
+        raise SystemExit("--weights-ref requires a clean policy/SDK/manifest and a known contestant pack")
+    repo, revision = ref
+    engine_identity: dict[str, Any] = {}
+    with tempfile.TemporaryDirectory(prefix="rc-eval-weights-") as directory:
+        weights, resolved = pull(repo, revision, out_dir=Path(directory) / "snapshot")
+        if resolved != revision:
+            raise RuntimeError(f"expected weights revision {revision}, resolved {resolved}")
+        with PolicyServer(weights) as server:
+            rows = run_episodes(engine_url, server.url, config, engine_identity=engine_identity)
+    runtime = _local_runtime(engine_identity)
+    fingerprint = hashlib.sha256(json.dumps(runtime, sort_keys=True).encode()).hexdigest()
+    meta = {"commit": commit, "pack": pack, "weights": f"{repo}@{revision}", "image": f"local:{fingerprint}"}
+    return rows, meta, {"local_runtime": runtime}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="tools.eval.run_eval", description=__doc__.split("\n\n")[0])
     ap.add_argument("--engine", default="http://127.0.0.1:8090")
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--policy", default=None, help="a policy server you started (default http://127.0.0.1:8080)")
-    src.add_argument("--start-policy", action="store_true", help="start `python -m rc_sdk` with --weights")
-    ap.add_argument("--weights", type=Path, default=None, help="weights dir for --start-policy (the /weights layout)")
+    src.add_argument("--start-policy", action="store_true", help="start `python -m rc_sdk` locally")
+    weights = ap.add_mutually_exclusive_group()
+    weights.add_argument("--weights", type=Path, help="weights dir for --start-policy (the /weights layout)")
+    weights.add_argument("--weights-ref", type=_weights_ref,
+                         help="pull OWNER/REPO@FULL_SHA with --start-policy and record comparable provenance")
     ap.add_argument("--policy-python", default=sys.executable)
     ap.add_argument("--tasks", required=True, help="comma-separated task ids")
     ap.add_argument("--seeds", default="0-3")
@@ -295,21 +347,26 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.room and args.profile == "eval":
         ap.error("the engine refuses options.room with the eval profile")
-    if args.start_policy and args.weights is None:
-        ap.error("--start-policy needs --weights")
+    if args.start_policy and args.weights is None and args.weights_ref is None:
+        ap.error("--start-policy needs --weights or --weights-ref")
+    if args.weights_ref and (not args.start_policy or args.policy_python != sys.executable):
+        ap.error("--weights-ref requires --start-policy using this interpreter (omit --policy-python)")
 
     practice = _runner()[0]
     config = EvalConfig(tasks=[t for t in args.tasks.split(",") if t], seeds=practice.parse_seeds(args.seeds),
                         profile=args.profile, room=args.room, act_budget_s=args.act_budget, max_steps=args.max_steps)
     meta = {"commit": _git_commit(), "pack": _pack_revision(),
             "weights": args.weights.name if args.weights else (args.policy or "running server")}
-    if args.start_policy:
+    extra = None
+    if args.weights_ref:
+        rows, meta, extra = _run_pinned_local(args.engine, config, args.weights_ref)
+    elif args.start_policy:
         with PolicyServer(args.weights, args.policy_python) as server:
             rows = run_episodes(args.engine, server.url, config)
     else:
         rows = run_episodes(args.engine, args.policy or f"http://127.0.0.1:{POLICY_PORT}", config)
 
-    save_run(rows, config, meta, args.label, record=args.record, note=args.note)
+    save_run(rows, config, meta, args.label, record=args.record, note=args.note, extra=extra)
     return 0
 
 

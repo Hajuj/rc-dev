@@ -68,6 +68,7 @@ class Run:
     scene_trace: bool
     privileged: bool
     contact_tested: bool
+    planned: frozenset[Key] | None = None
 
 
 @dataclass(frozen=True)
@@ -83,14 +84,15 @@ def _first(row: dict[str, Any], *names: str, default: Any = None) -> Any:
     return next((row[name] for name in names if row.get(name) is not None), default)
 
 
+def episode_key(task: str, seed: int, profile: str, room: str | None) -> Key:
+    return str(task), int(seed), f"{profile} room:{room}" if room else profile
+
+
 def normalize(row: dict[str, Any], default_profile: str | None, default_room: str | None = None) -> Episode:
-    profile = str(row.get("profile") or default_profile or "unknown")
-    room = row.get("room") or default_room
-    if room:
-        profile = f"{profile} room:{room}"
     peaks = row.get("safety_peaks") or row.get("peaks") or {}
     return Episode(
-        key=(str(row["task"]), int(row["seed"]), profile),
+        key=episode_key(row["task"], row["seed"], str(row.get("profile") or default_profile or "unknown"),
+                        row.get("room") or default_room),
         success=bool(row.get("success")),
         points=float(_first(row, "score", "points", default=0.0) or 0.0),
         quality=float(row["quality"]) if row.get("quality") is not None else None,
@@ -117,6 +119,13 @@ def full_commit(raw: str | None) -> str | None:
                              capture_output=True, text=True)
         return out.stdout.strip() or raw
     return raw
+
+
+def planned_keys(config: dict[str, Any]) -> frozenset[Key] | None:
+    tasks, seeds, profile = config.get("tasks"), config.get("seeds"), config.get("profile")
+    if not isinstance(tasks, list) or not isinstance(seeds, list) or not profile:
+        return None
+    return frozenset(episode_key(task, seed, profile, config.get("room")) for task in tasks for seed in seeds)
 
 
 def load_run(path: Path, name: str) -> Run:
@@ -148,6 +157,7 @@ def load_run(path: Path, name: str) -> Run:
         scene_trace=bool(config.get("scene_trace") or payload.get("scene_trace") or False),
         privileged=bool(config.get("privileged") or payload.get("privileged") or False),
         contact_tested=bool(payload.get("contact") or payload.get("contact_gate") or payload.get("enforced_contact")),
+        planned=planned_keys(config),
     )
 
 
@@ -208,8 +218,15 @@ def over_peaks(ep: Episode) -> bool:
     return any(ep.peaks.get(name, 0.0) > limit for name, limit in SAFETY_PEAK_LIMITS.items())
 
 
-def over_budget(ep: Episode) -> bool:
-    return ep.end == "act_budget_exceeded" or ep.act_s >= ACT_BUDGET_S
+def over_budget(ep: Episode, limit: float | None) -> bool:
+    budget = min(limit, ACT_BUDGET_S) if limit is not None else ACT_BUDGET_S
+    return ep.end == "act_budget_exceeded" or ep.act_s >= budget
+
+
+def coverage_delta(run: Run) -> tuple[int, int]:
+    if run.planned is None:
+        return 0, 0
+    return len(run.planned - run.episodes.keys()), len(run.episodes.keys() - run.planned)
 
 
 def compare_runs(candidate: Run, baseline: Run) -> dict[str, Any]:
@@ -225,8 +242,12 @@ def compare_runs(candidate: Run, baseline: Run) -> dict[str, Any]:
     new_stops = [key for key in shared if stopped(candidate.episodes[key]) and not stopped(baseline.episodes[key])]
     new_peaks = [key for key in shared
                  if over_peaks(candidate.episodes[key]) and not over_peaks(baseline.episodes[key])]
-    act_overruns = [key for key in shared if over_budget(candidate.episodes[key])]
-    policy_failures = [key for key in shared if candidate.episodes[key].failure]
+    act_overruns = sum(over_budget(ep, candidate.act_budget_s) for ep in candidate.episodes.values())
+    policy_failures = sum(bool(ep.failure) for ep in candidate.episodes.values())
+    baseline_act_overruns = sum(over_budget(ep, baseline.act_budget_s) for ep in baseline.episodes.values())
+    baseline_policy_failures = sum(bool(ep.failure) for ep in baseline.episodes.values())
+    missing_candidate, unexpected_candidate = coverage_delta(candidate)
+    missing_baseline, unexpected_baseline = coverage_delta(baseline)
 
     per_task = []
     for task in tasks_for(shared):
@@ -249,10 +270,13 @@ def compare_runs(candidate: Run, baseline: Run) -> dict[str, Any]:
 
     if new_stops or new_peaks:
         evidence = "safety_regression"
-    elif only_cand or only_base or act_overruns or policy_failures:
+    elif (only_cand or only_base or act_overruns or policy_failures or baseline_act_overruns
+          or baseline_policy_failures):
         evidence = "incomplete_or_failed"
     elif losses:
         evidence = "mixed_completion_loss"
+    elif missing_candidate or missing_baseline or unexpected_candidate or unexpected_baseline:
+        evidence = "incomplete_or_failed"
     elif points.delta is not None and points.delta > 0:
         evidence = "positive_unvalidated"
     elif points.delta is not None and points.delta < 0:
@@ -266,6 +290,10 @@ def compare_runs(candidate: Run, baseline: Run) -> dict[str, Any]:
         "shared_episodes": len(shared),
         "only_candidate": len(only_cand),
         "only_baseline": len(only_base),
+        "missing_candidate": missing_candidate,
+        "missing_baseline": missing_baseline,
+        "unexpected_candidate": unexpected_candidate,
+        "unexpected_baseline": unexpected_baseline,
         "points": asdict(points),
         "completion": asdict(completion),
         "quality_jointly_completed": asdict(quality),
@@ -276,8 +304,10 @@ def compare_runs(candidate: Run, baseline: Run) -> dict[str, Any]:
         "loss_examples": [list(key) for key in losses[:10]],
         "new_protective_stops": len(new_stops),
         "new_over_safety_peaks": len(new_peaks),
-        "act_overruns": len(act_overruns),
-        "policy_failures": len(policy_failures),
+        "act_overruns": act_overruns,
+        "policy_failures": policy_failures,
+        "baseline_act_overruns": baseline_act_overruns,
+        "baseline_policy_failures": baseline_policy_failures,
         "per_task": per_task,
     }
 
@@ -303,7 +333,7 @@ def validate_runs(runs: list[Run]) -> list[str]:
     for run in runs[1:]:
         for field in ("act_budget_s", "max_steps", "scene_trace", "privileged"):
             left, right = getattr(base, field), getattr(run, field)
-            if left is not None and right is not None and left != right:
+            if left != right and (field == "max_steps" or (left is not None and right is not None)):
                 errors.append(f"run setting {field} differs: {base.name}={left}, {run.name}={right}")
     return errors
 
@@ -334,8 +364,9 @@ def markdown_report(baseline: Run, comparisons: list[dict[str, Any]], warnings: 
               "new safety regression in these runs; it still needs the agreed final-seed, public, contact and "
               "pre-submission checks.", "",
               "| candidate | evidence | paired episodes | points Δ [task bootstrap CI] | completion Δ | "
-              "Q Δ (both done) | steps Δ (both done) | gained/lost | new stops/peaks | /act overruns |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
+              "Q Δ (both done) | steps Δ (both done) | gained/lost | new stops/peaks | /act overruns cand/base | "
+              "policy failures cand/base | planned missing cand/base | unplanned cand/base |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for comp in comparisons:
         p, c, q, s = (comp["points"], comp["completion"], comp["quality_jointly_completed"],
                       comp["steps_jointly_completed"])
@@ -343,7 +374,11 @@ def markdown_report(baseline: Run, comparisons: list[dict[str, Any]], warnings: 
             f"| {comp['candidate']} | {comp['evidence']} | {comp['shared_episodes']} | {_fmt(p['delta'])} "
             f"[{_fmt(p['lo'])}, {_fmt(p['hi'])}] | {_fmt(c['delta'], 3)} | {_fmt(q['delta'], 3)} | "
             f"{_fmt(s['delta'], 1)} | {comp['gained_completions']}/{comp['lost_completions']} | "
-            f"{comp['new_protective_stops']}/{comp['new_over_safety_peaks']} | {comp['act_overruns']} |")
+            f"{comp['new_protective_stops']}/{comp['new_over_safety_peaks']} | "
+            f"{comp['act_overruns']}/{comp['baseline_act_overruns']} | "
+            f"{comp['policy_failures']}/{comp['baseline_policy_failures']} | "
+            f"{comp['missing_candidate']}/{comp['missing_baseline']} | "
+            f"{comp['unexpected_candidate']}/{comp['unexpected_baseline']} |")
     for comp in comparisons:
         lines += ["", f"## {comp['candidate']} by task", "",
                   "| task | episodes | points Δ | completion Δ | completed cand/base | Q Δ both done | "

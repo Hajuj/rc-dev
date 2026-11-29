@@ -57,6 +57,10 @@ and lost completions, protective stops, force/momentum/power peaks, `/act` overr
 not submission approval: positive small effects still need the agreed final seeds, arena, public, contact and pre-submit
 checks on the exact commit and weights.
 
+Use runs with the same pack, runtime, room and step limit (both default or both the same explicit override).
+With a saved task/seed plan, missing or unplanned episodes are reported even when both arms returned the
+same partial subset. Policy failures and `/act` overruns in either arm block positive evidence.
+
 ## Modal (the default for real numbers)
 
 ```sh
@@ -93,6 +97,14 @@ uv run --no-project --python 3.12 --with httpx==0.28.1 --with safetensors --with
 
 Native engine: `cd pack/engine && MUJOCO_GL=cgl .venv/bin/python -m rc_engine --port 8091 --task-packs <dir from
 python -m tools.eval.packs>`.
+
+For comparable local artifacts, start the engine from the same contestant pack with matching task assets and
+settings, add `--with huggingface_hub` to the `uv run` command, and replace `--weights <dir>` with
+`--weights-ref OWNER/REPO@<40-character SHA>`. This runs the policy from the clean checkout with a freshly pulled
+immutable snapshot and records a native-runtime fingerprint from the evaluator's Python/platform/packages and the
+engine's `/readyz` build. Compare local runs against the same native setup, not against Modal images. Existing
+arbitrary `--weights <dir>` or external `--policy URL` smoke runs lack verifiable policy provenance and are not
+feature-gate inputs.
 
 Peak memory is not measured by either path: the judged-image check before every submission is the pack's practice
 tool (`pack/contestants/PRACTICE.md`, B25).
