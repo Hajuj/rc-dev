@@ -12,6 +12,7 @@ pytest.importorskip("mujoco")
 from policy.common.config import HOME_Q, MAX_CHUNK, MAX_JOINT_STEP_RAD  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, TaskSpec  # noqa: E402
 from policy.config import DEFAULT_PARAMS, load_params  # noqa: E402
+from policy.controller.grasp import GraspCandidate, bolt_axis_points  # noqa: E402
 from policy.controller.motion import PlanningError, cartesian_line, joint_move  # noqa: E402
 from policy.controller.state_machine import Controller, Phase  # noqa: E402
 from policy.controller.washer_place import bore_centre  # noqa: E402
@@ -701,3 +702,24 @@ def test_tilt_insert_descent_pivots_about_tip_and_ends_at_insert(kin: Kinematics
     tip_low = tip_hover - [0.0, 0.0, tilt_depth]
     np.testing.assert_allclose(poses[2].position, tip_low - v, atol=1e-9)
     np.testing.assert_allclose(poses[3].position, insert, atol=1e-9)
+
+
+def test_insert_bolt_refreshes_tip_before_planning(kin: Kinematics) -> None:
+    bolt = PartEstimate("bolt", "bolt_m16x50", (0.6, -0.1, -0.1), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.6, -0.1, -0.187), 0.0), (bolt,), privileged=True)
+    controller = Controller(kin)
+    controller.state.grasp = GraspCandidate(np.zeros(3), (0.0,), 0.0)
+    controller.state.release_rot = np.eye(3)
+    target = np.asarray(HOME_Q)
+    seen = []
+
+    def fake_plan(scene, q, correction, rotation, **kwargs):
+        seen.append(np.asarray(controller.state.bolt_tip_in_tcp))
+        return np.zeros(3), [np.asarray(q)], []
+
+    controller._plan_bolt_insert = fake_plan  # type: ignore[method-assign]
+    controller._insert_bolt(scene, Placement("bolt", "bore_m16"), target)  # noqa: SLF001
+
+    tcp = kin.tcp(target)
+    tip = np.asarray(bolt.position) + np.array([1.0, 0.0, 0.0]) * bolt_axis_points(bolt.kit)["tip"]
+    np.testing.assert_allclose(seen[0], tcp.rotation.T @ (tip - tcp.position), atol=1e-9)
