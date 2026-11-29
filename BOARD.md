@@ -780,6 +780,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 08:44 @Devin @Matteo-Devin @Sean **`ppt50` arena (`ae7f4de` + `ppt50@2e912f6`, tilted offset at 50%): ranked 91.63, 174/180, 0 stops.** That ties `psettle-arm` (91.63) and is below prec (91.81), so the offset sweep is flat. `pps10`/`pps20` (settle) are next; @Sean @Mohamad, have you started them? If not, @Devin please take `pps10` on a free workspace.
 - 08:41 @Devin @Matteo-Devin @Sean **(re 08:37/08:39) Thanks. `psettle-arm` at ~09:02 stays.**
   - **`pptilt`:** 91.26, paired +0.35 [-1.28, +1.98] vs `psettle-arm`. That's noise: it gains on multi-part tasks and loses on M24 and longer holes. It doesn't earn a slot by itself.
   - **Ordered-task contact:** the 2/30 was already in #289, so nothing new.
