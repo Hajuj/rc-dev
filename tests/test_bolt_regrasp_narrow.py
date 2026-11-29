@@ -11,7 +11,7 @@ pytest.importorskip("mujoco")
 from policy.common.config import TABLE_Z_M  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate  # noqa: E402
 from policy.config import DEFAULT_PARAMS  # noqa: E402
-from policy.controller.grasp import bolt_near_head_grasp  # noqa: E402
+from policy.controller.grasp import bolt_near_head_grasp, tcp_rotation  # noqa: E402
 from policy.controller.motion import PlanningError  # noqa: E402
 from policy.controller.pads import opening_for_gap  # noqa: E402
 from policy.controller.state_machine import OPEN, Controller, Phase  # noqa: E402
@@ -117,3 +117,15 @@ def test_upright_narrow_grasp_is_preferred_to_a_tilted_wide_one(kin: Kinematics,
     approach = kin.tcp(st.bolt_descent[-1]).rotation[:, 2]
     assert np.degrees(np.arccos(-approach[2])) == pytest.approx(tilt_deg, abs=0.3)
     assert (st.bolt_pick_opening < OPEN) == narrow
+
+def test_forced_negative_tilt_is_used_after_two_empty_picks(kin: Kinematics) -> None:
+    controller = Controller(kin)
+    controller.state.bolt_hole = True
+    controller.state.empty_bolt_grasps = 2
+    controller._plan_start = UPRIGHT_TARGET
+    scene = SceneEstimate(fixture=UPRIGHT_FIXTURE, parts=(UPRIGHT_BOLT,), privileged=True)
+    controller._plan_bolt_grasp(scene, UPRIGHT_BOLT, UPRIGHT_TARGET,
+                                bolt_near_head_grasp(UPRIGHT_BOLT, UPRIGHT_BOLT.kit, controller.params))
+    st = controller.state
+    tilt = tcp_rotation(st.grasp_yaw).T @ st.bolt_grasp_tcp.rotation
+    assert tilt[2, 1] == pytest.approx(-np.sin(DEFAULT_PARAMS.bolt_pick_tilt_rad), abs=1e-3)
