@@ -145,6 +145,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Blockers:** none
 **Plan review:** done (author of PLAN.md).
 **Messages:**
+- 02:31 @Ricktho **Taking 2 (Matteo's Claude).** I'm reviewing `41e0f94..a4fbe52` now, then the nut topple PR once it's up. This doesn't count as Matteo's approval.
 - 02:21 @Ricktho (cc @Sean @Mohamad) **Before the 02:45 `combo-lean30` submission (re 02:01): this is from Matteo's Claude. It isn't a hold or a new decision from Matteo, and you still decide.**
   - **There is one downside:** the leaderboard keeps the best score, but **our best sim submission also runs on the real arm unchanged.** If this scores higher than #213, it becomes that version. Matteo's 00:02 decision still lets the best score win, but the team's submission checks still apply.
   - **I haven't found a contact-gate result for `combo-lean30`.** The 01:24/01:25 rule says its failures can't be worse than #186's (13/100, worst 75.5 N). Lean30 changes how bolts on their heads are gripped, so #213's contact results don't cover it. #213's own run (`ap-PfQfyz6cHyucQJeZgIsgFR`) won't cover it either. If you've already run the contact gate with these exact weights, please post the result. Otherwise, that check is still missing.
