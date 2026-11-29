@@ -402,14 +402,25 @@ def test_cached_runs_must_cover_the_engine_switches(monkeypatch) -> None:
     assert not eval_gate.matches(probed, arm, ["t"], [0], "public", "a4979fcf")  # measured, not enforced
 
 
-def test_a_carried_gate_verdict_follows_the_new_contact_data() -> None:
+def _arena_result(contact: list[dict | None], act_s: float = 1.0, lost: int = 0) -> dict:
+    """An arena result as `evaluate` builds it: one public rep per entry of `contact` (None = not measured)."""
     from tools.eval import arena
 
+    rows = [arena.compact({"task": "bolt_to_tray", "seed": i, "success": True, "score": 80.0, "steps": 400,
+                           "quality": 0.9, "policy_seconds": act_s, "contact_peaks": c}, "public")
+            for i, c in enumerate(contact)]
+    return {"episodes": rows, "metrics": arena.summarize(rows), "expected": len(rows) + lost, "complete": True}
+
+
+def test_a_carried_gate_verdict_follows_the_new_episodes(monkeypatch) -> None:
+    from tools.eval import arena
+
+    monkeypatch.setattr(arena, "load_banked", lambda: None)
     stored = {"verdict": "PASS", "failed": [], "pending": [], "at": "Sun 00:10",
               "checks": {"pytest": {"status": "PASS", "detail": ""}, "contact_loads": {"status": "SKIP", "detail": ""}}}
-    violating = [{"task": "t", "seed": 0, "profile": "public", "contact": peaks(pad_head_force_n=88.0)}]
-    clean = [{"task": "t", "seed": 0, "profile": "public", "contact": peaks(pad_head_force_n=5.0)}]
-    plain = [{"task": "t", "seed": 0, "profile": "public"}]
+    violating = _arena_result([peaks(pad_head_force_n=88.0)])
+    clean = _arena_result([peaks(pad_head_force_n=5.0)])
+    plain = _arena_result([None])
 
     failed = arena.carried_gate(stored, violating)
     assert failed["verdict"] == "FAIL" and failed["failed"] == ["contact_loads"] and failed["at"] == "Sun 00:10"
@@ -419,6 +430,25 @@ def test_a_carried_gate_verdict_follows_the_new_contact_data() -> None:
     assert arena.carried_gate(failed, plain)["verdict"] == "FAIL"  # a re-run without the probe clears nothing
     assert arena.carried_gate(failed, clean)["verdict"] == "PASS"  # measured clean episodes do
     assert arena.carried_gate(None, violating) is None
+
+    # Clean contact loads do not clear a candidate whose new episodes break another episode check.
+    slow = arena.carried_gate(failed, _arena_result([peaks(pad_head_force_n=5.0)], act_s=arena.ACT_GATE_S + 1.0))
+    assert slow["verdict"] == "FAIL" and slow["failed"] == ["act_budget"]
     legacy = {"verdict": "FAIL", "failed": ["pytest"], "pending": [],
               "checks": {"pytest": {"status": "FAIL", "detail": "1 failed"}}}
-    assert arena.carried_gate(legacy, clean)["verdict"] == "FAIL"  # other failed checks stay failed
+    assert arena.carried_gate(legacy, clean)["verdict"] == "FAIL"  # checks that do not depend on episodes are carried
+
+
+def test_arena_contact_check_counts_reps_that_never_came_back(monkeypatch) -> None:
+    from tools.eval import arena
+
+    monkeypatch.setattr(arena, "load_banked", lambda: None)
+    full = _arena_result([peaks(), peaks()])
+    one_lost = _arena_result([peaks(), peaks()], lost=1)
+    assert arena._contact_check(full)["status"] == "PASS"
+    assert arena._contact_check(one_lost)["status"] == "PENDING"  # the suite's 5% tolerance is for scoring only
+    assert "1 reps never came back" in arena._contact_check(one_lost)["detail"]
+    assert arena._contact_check(_arena_result([peaks(pad_head_force_n=88.0)], lost=1))["status"] == "FAIL"
+    assert arena._contact_check(_arena_result([None, None], lost=1))["status"] == "SKIP"  # the probe was off
+    stored = {"verdict": "PASS", "failed": [], "pending": [], "checks": {}}
+    assert arena.carried_gate(stored, one_lost)["verdict"] == "PENDING"

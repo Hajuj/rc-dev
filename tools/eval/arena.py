@@ -517,7 +517,8 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
             cand.weights_repo, "revision": cand.revision, "suite_version": SUITE["version"], "pack": pack, "image": image,
             "evaluated": time.strftime("%a %H:%M"), "expected": expected, "complete": len(episodes) >= 0.95 * expected,
             "runs": infra, "metrics": summarize(episodes), "episodes": episodes,
-            "gate": carried_gate((load_result(cand, image) or {}).get("gate"), episodes)}
+            "gate": None}
+    data["gate"] = carried_gate((load_result(cand, image) or {}).get("gate"), data)
     save_result(cand, data)
     m = data["metrics"]["ranked"]
     print(f"[arena] {cand.name}: ranked {m['mean_points']:.2f} pts, {m['completed']}/{m['n']} done, "
@@ -694,25 +695,30 @@ def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _contact_check(result: dict[str, Any]) -> dict[str, Any]:
-    """Grip and fingertip-table loads per rep against tools/eval/contact_limits.json (SKIP without probe data,
-    PENDING when only part of the reps were measured). Missing episodes are the `complete` check's business."""
+    """Grip and fingertip-table loads per rep against tools/eval/contact_limits.json: SKIP without probe data,
+    PENDING when part of the suite's reps were not measured, lost reps included. The `complete` check tolerates 5%
+    lost reps for scoring; a contact clearance tolerates none."""
     from tools.eval.contact_gate import contact_check
 
-    check = contact_check(result.get("episodes") or [])
+    check = contact_check(result.get("episodes") or [], expected=result.get("expected"))
     return {"status": check["status"], "detail": check["detail"]}
 
 
-def carried_gate(gate: dict[str, Any] | None, episodes: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """A gate verdict carried over a re-evaluation is only as good as the episodes it was given on, so the contact
-    check is recomputed on the new ones and the verdict with it. A contact FAIL is cleared only by measured
-    episodes, never by a re-run without the probe."""
+def carried_gate(gate: dict[str, Any] | None, result: dict[str, Any]) -> dict[str, Any] | None:
+    """A gate verdict carried over a re-evaluation is only as good as the episodes it was given on: every check
+    computed from the episodes (`safety_checks`: stops, peaks, /act budget, policy failures, contact loads,
+    completeness) is recomputed on the new result, and the verdict with them. Checks that do not depend on the
+    episodes (pytest, selftest, ee probe, judged image, origin) are carried. A contact FAIL is cleared only by
+    measured episodes, never by a re-run without the probe."""
     if not gate:
         return gate
-    checks = dict(gate.get("checks") or {})
-    old, new = checks.get("contact_loads"), _contact_check({"episodes": episodes})
-    if new["status"] == "SKIP" and old and old.get("status") == "FAIL":
-        new = {"status": "FAIL", "detail": f"{old.get('detail', '')} (kept: the newer episodes have no contact data)"}
-    checks["contact_loads"] = new
+    old = gate.get("checks") or {}
+    fresh = safety_checks(result)
+    was = old.get("contact_loads") or {}
+    if (fresh.get("contact_loads") or {}).get("status") == "SKIP" and was.get("status") == "FAIL":
+        fresh["contact_loads"] = {"status": "FAIL", "detail": f"{was.get('detail', '')} (kept: the newer episodes "
+                                                              "have no contact data)"}
+    checks = {**old, **fresh}
     failed = [k for k, v in checks.items() if v["status"] == "FAIL"]
     pending = [k for k, v in checks.items() if v["status"] == "PENDING"]
     return {**gate, "verdict": "FAIL" if failed else ("PENDING" if pending else "PASS"), "failed": failed,
