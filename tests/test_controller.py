@@ -612,3 +612,60 @@ def test_empty_bolt_grasp_is_retried_before_the_bolt_is_given_up(kin: Kinematics
             if controller.state.placement_index:
                 break
         assert seen == expected, (visual, seen)
+
+
+def test_hex_nut_reachability_failure_resets_to_home_once(kin: Kinematics) -> None:
+    fixture = FixtureEstimate((0.6, -0.1, -0.187), 0.0)
+    nut = PartEstimate("nut", "nut_m30", (0.8, -0.2, -0.174), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (nut,))
+    placement = Placement(nut.track_id, "hex_m30")
+    controller = Controller(kin, visual_recovery=True)
+    target = np.asarray(HOME_Q, float) + np.array([0.0, -0.5, 0.0, 0.4, 0.0, -1.0])
+    error = PlanningError("no reachable grasp for nut")
+    calls = []
+    controller._checked_approach = lambda *args: calls.append(args) or [np.asarray(HOME_Q, float)]  # noqa: SLF001
+
+    assert controller._reset_reach_for_hex_nut(scene, nut, placement, target, error)  # noqa: SLF001
+    assert controller.state.retries == 0 and controller.state.nut_reach_reset
+    assert len(calls) == 1 and len(controller._queue) == 1
+    assert not controller._reset_reach_for_hex_nut(scene, nut, placement, target, error)  # noqa: SLF001
+    assert len(calls) == 1
+
+    loaded = Controller(kin, visual_recovery=True)
+    loaded.state.phase = Phase.OVER_SEAT
+    assert not loaded._reset_reach_for_hex_nut(scene, nut, placement, target, error)  # noqa: SLF001
+
+    washer = PartEstimate("washer", "washer_m16", (0.8, -0.2, -0.185), (1.0, 0.0, 0.0, 0.0))
+    other = Controller(kin, visual_recovery=True)
+    assert not other._reset_reach_for_hex_nut(scene, washer, placement, target, error)  # noqa: SLF001
+
+
+def test_tilted_near_head_held_bolt_offset_is_gated(kin: Kinematics) -> None:
+    fixture = FixtureEstimate((0.6, -0.1, -0.187), 0.0)
+    bolt = PartEstimate("bolt", "bolt_m16x50", (0.7, -0.2, -0.17), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (bolt,))
+    a = DEFAULT_PARAMS.bolt_pick_tilt_rad
+    tilt = np.array([[1.0, 0.0, 0.0], [0.0, np.cos(a), -np.sin(a)], [0.0, np.sin(a), np.cos(a)]])
+    rotation = down_rotation(0.3) @ tilt
+    tcp = Pose(np.array([0.5, -0.1, 0.2]), rotation)
+    controller = Controller(kin, visual_recovery=True)
+    controller.state.bolt_grasp_tcp = tcp
+    controller.state.near_head_pick = True
+
+    held, _ = controller._held_bolt(scene, bolt, tcp)  # noqa: SLF001
+    expected = np.asarray(bolt.position) + rotation @ np.array(
+        [0.0, DEFAULT_PARAMS.bolt_held_tilted_offset_y_m, DEFAULT_PARAMS.bolt_held_tilted_offset_z_m])
+    np.testing.assert_allclose(held, expected, atol=1e-9)
+
+    mirrored_rotation = down_rotation(0.3) @ np.array(
+        [[1.0, 0.0, 0.0], [0.0, np.cos(-a), -np.sin(-a)], [0.0, np.sin(-a), np.cos(-a)]])
+    controller.state.bolt_grasp_tcp = Pose(tcp.position, mirrored_rotation)
+    mirrored, _ = controller._held_bolt(scene, bolt, controller.state.bolt_grasp_tcp)  # noqa: SLF001
+    mirrored_expected = np.asarray(bolt.position) + mirrored_rotation @ np.array(
+        [0.0, -DEFAULT_PARAMS.bolt_held_tilted_offset_y_m, DEFAULT_PARAMS.bolt_held_tilted_offset_z_m])
+    np.testing.assert_allclose(mirrored, mirrored_expected, atol=1e-9)
+
+    controller.state.bolt_grasp_tcp = tcp
+    controller.state.near_head_pick = False
+    plain, _ = controller._held_bolt(scene, bolt, tcp)  # noqa: SLF001
+    np.testing.assert_allclose(plain, np.asarray(bolt.position), atol=1e-9)

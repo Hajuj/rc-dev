@@ -85,6 +85,7 @@ class ControllerState:
     bolt_lay: bool = False
     bolt_hole: bool = False                      # the careful bolt pipeline: a bolt for a hole, or `bolt_upend`
     standing_tray: bool = False
+    near_head_pick: bool = False                 # the current bolt was taken by bolt_near_head_grasp
     bolt_upend: bool = False                     # a bolt turned head-down in the hand to stand in the tray
     lay_exit: tuple[np.ndarray, ...] = ()
     align_repeats: int = 0
@@ -94,6 +95,7 @@ class ControllerState:
     bolt_laid_xy: tuple[float, float] | None = None
     fixture_pick_track: str | None = None
     nut_toppled_xy: tuple[float, float] | None = None
+    nut_reach_reset: bool = False                # the one HOME-branch reset already spent on this nut
     drop_xy: tuple[float, float] | None = None   # where a held part was lost (visual recovery)
     empty_bolt_grasps: int = 0                   # bolt grasps of this placement that closed on nothing
     slow_retry: bool = False                     # moves after an empty closure go at the bolt speed
@@ -445,7 +447,35 @@ class Controller:
                 if not self._skip_failed_bolt(scene, spec, target, gripper):
                     st.phase = Phase.DONE
             else:
-                self._retry(target)
+                if not self._reset_reach_for_hex_nut(scene, part, placement, target, exc):
+                    self._retry(target)
+
+    def _reset_reach_for_hex_nut(self, scene: SceneEstimate, part: PartEstimate | None, placement: Placement,
+                                 target: np.ndarray, error: PlanningError) -> bool:
+        """One bounded reset to the HOME wrist branch when a hex-pocket nut is otherwise out of reach.
+
+        Long bolt insertions can leave the wrist on a branch from which the far side of the table has no IK
+        solution. Retrying the same nut grasp or topple then repeats identically; returning to the collision-free
+        HOME branch once lets the ordinary planner try the same pose again without loosening any limit.
+        """
+        st = self.state
+        if (st.phase != Phase.PREGRASP or st.nut_reach_reset or part is None or part.kit is None
+                or part.kit.kind != PartKind.NUT or not self._into_hex(placement)
+                or "no reachable" not in str(error)):
+            return False
+        home = np.asarray(HOME_Q, float)
+        if float(np.max(np.abs(target - home))) < 0.2:
+            return False
+        try:
+            path = self._checked_approach(scene, target, home, OPEN, True)
+        except PlanningError as exc:
+            st.notes.append(f"nut reach reset: {exc}")
+            return False
+        st.nut_reach_reset = True
+        st.notes.append("resetting wrist branch before retrying the nut")
+        self._push(path, OPEN)
+        st.phase = Phase.PREGRASP
+        return True
 
     def _missed_grasp(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
         st, p = self.state, self.params
@@ -567,9 +597,11 @@ class Controller:
         start, end, yaw = topple_push(part, part.kit, p)
         above = start + np.array([0.0, 0.0, p.approach_height_m])
         # The closed fingers push the same from any heading; try four for arm clearance.
+        push_failures = []
         for heading in (yaw, yaw + np.pi / 2, yaw + np.pi, yaw - np.pi / 2):
             result = self.kin.solve_ik(Pose(above, tcp_rotation(heading)), target, preserve_wrist_branch=True)
             if not result.ok:
+                push_failures.append("start-ik")
                 continue
             try:
                 push = cartesian_line(self.kin, result.q, Pose(start, tcp_rotation(heading)), p.cart_speed_mps,
@@ -580,7 +612,8 @@ class Controller:
                                                                 tcp_rotation(heading)),
                                        p.cart_speed_mps, p.max_joint_step_rad)
                 path = self._checked_approach(scene, target, result.q, CLOSED, self._into_hex(placement), push)
-            except PlanningError:
+            except PlanningError as exc:
+                push_failures.append(str(exc))
                 continue
             self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
             self._push(path, CLOSED)
@@ -589,13 +622,15 @@ class Controller:
                 st.nut_toppled_xy = tuple((start[:2] + end[:2]) / 2)
             st.phase = Phase.PREGRASP
             return
-        raise PlanningError(f"no reachable push for {part.track_id}")
+        detail = " (" + "; ".join(push_failures) + ")" if push_failures else ""
+        raise PlanningError(f"no reachable push for {part.track_id}{detail}")
 
     def _pregrasp(self, scene: SceneEstimate, part: PartEstimate, placement: Placement, target: np.ndarray,
                   grasp_override: GraspCandidate | None = None) -> None:
         st, p = self.state, self.params
         st.nut_yaw_offset = None
         st.bolt_lay = False
+        st.near_head_pick = False
         st.lay_spot = 0
         st.tray_shift_m = 0.0
         st.bolt_pick_opening = OPEN
@@ -620,6 +655,7 @@ class Controller:
                 st.bolt_pick_opening = p.bolt_standing_preopen
             else:
                 grasp = bolt_near_tip_grasp(part, p) if st.bolt_upend else bolt_near_head_grasp(part, part.kit, p)
+            st.near_head_pick = not st.bolt_lay and not st.bolt_upend
         else:
             grasp = grasp_candidate(part, part.kit, p)
         if self.visual_recovery and not st.bolt_hole and grasp_override is None:
@@ -634,34 +670,41 @@ class Controller:
         retries = st.retries + st.bore_retries
         if len(yaws) > 2 and retries:  # symmetric part missed: close across a different chord
             yaws = tuple(y + retries * np.pi / 8 for y in yaws)
+        grasp_failures = []
         for yaw in yaws:
             rotation = tcp_rotation(yaw)
             if part.kit.kind == PartKind.WASHER:
                 down = self.kin.solve_ik(Pose(grasp.position, rotation), target, preserve_wrist_branch=True)
                 if not down.ok:
+                    grasp_failures.append("grasp-ik")
                     continue
                 result = self.kin.solve_ik(Pose(above, rotation), down.q, local=True, preserve_wrist_branch=True)
                 if result.ok and not self._washer_descent_clear(scene, result.q, down.q, grasp, rotation):
+                    grasp_failures.append("washer descent lacks clearance")
                     continue
             else:
                 result = self.kin.solve_ik(Pose(above, rotation), target, preserve_wrist_branch=True)
                 if not result.ok:
+                    grasp_failures.append("approach-ik")
                     continue
                 down = self.kin.solve_ik(Pose(grasp.position, rotation), result.q, local=True,
                                          preserve_wrist_branch=True)
             if not result.ok or not down.ok:
+                grasp_failures.append("grasp-ik")
                 continue
             try:
                 path = self._checked_approach(scene, target, result.q, self._pregrasp_opening(),
                                               self._into_hex(placement))
-            except PlanningError:
+            except PlanningError as exc:
+                grasp_failures.append(str(exc))
                 continue
             st.grasp, st.grasp_yaw = grasp, yaw
             st.axial_grasp = part.kit.kind == PartKind.BOLT and len(grasp.yaws) == 2
             self._push(path, self._pregrasp_opening())
             st.phase = Phase.DESCEND
             return
-        raise PlanningError(f"no reachable grasp for {part.track_id}")
+        detail = " (" + "; ".join(grasp_failures) + ")" if grasp_failures else ""
+        raise PlanningError(f"no reachable grasp for {part.track_id}{detail}")
 
     def _checked_approach(self, scene: SceneEstimate, target: np.ndarray, goal: np.ndarray, opening: float,
                           check: bool, tail: list[np.ndarray] | None = None) -> list[np.ndarray]:
@@ -1066,7 +1109,15 @@ class Controller:
         if grasp_tcp is None:
             raise PlanningError("missing bolt grasp pose")
         rotation = tcp.rotation @ grasp_tcp.rotation.T
-        return tcp.position + rotation @ (position - grasp_tcp.position), rotation @ axis
+        held = tcp.position + rotation @ (position - grasp_tcp.position)
+        p = self.params
+        if self.state.near_head_pick and grasp_tcp.rotation[2, 2] < -0.996:
+            held = held + tcp.rotation @ np.array([0.0, p.bolt_held_offset_y_m, p.bolt_held_offset_z_m])
+        elif self.state.near_head_pick and abs(grasp_tcp.rotation[2, 2] + np.cos(p.bolt_pick_tilt_rad)) < 0.01:
+            tilt_sign = -np.sign(grasp_tcp.rotation[2, 1])
+            held = held + tcp.rotation @ np.array([0.0, tilt_sign * p.bolt_held_tilted_offset_y_m,
+                                                   p.bolt_held_tilted_offset_z_m])
+        return held, rotation @ axis
 
     def _align_bolt(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
         st, p = self.state, self.params
@@ -1205,6 +1256,7 @@ class Controller:
         st = self.state
         st.placement_index += 1
         st.retries = st.bore_retries = 0
+        st.nut_reach_reset = False
         st.stack_laid_down = False
         st.nut_toppled_xy = None
         st.drop_xy = None
