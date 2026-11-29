@@ -701,3 +701,33 @@ def test_home_wrist_branch_fallback_refuses_a_path_without_bolt_clearance(
         else:
             controller._pregrasp(scene, nut, placement, target)
     assert checked
+
+
+def test_home_wrist_branch_grasp_skips_a_yaw_whose_descent_hits_the_fixture(kin: Kinematics) -> None:
+    """Fixture s95 (held-out): from HOME the first nut yaw lowers an open finger onto the fixture wall."""
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate
+    from policy.controller import Controller
+    from policy.controller.grasp import nut_grasp, tcp_rotation
+    from policy.controller.motion import PlanningError
+
+    controller = Controller(kin)
+    p = controller.params
+    nut = PartEstimate("part3", "nut_m30", (0.7392, -0.2025, -0.1742), (0.623, 0.0, 0.0, -0.783))
+    scene = SceneEstimate(FixtureEstimate((0.6327, -0.0095, -0.187), -1.5529), (nut,))
+    placement = Placement("part3", "hex_m30")
+    grasp = nut_grasp(nut, nut.kit, 0.0, p).candidate
+    above = grasp.position + np.array([0.0, 0.0, p.approach_height_m])
+    home = np.array(HOME_Q, dtype=float)
+
+    def descent_clear(yaw: float) -> bool:
+        result = kin.solve_ik(Pose(above, tcp_rotation(yaw)), home, preserve_wrist_branch=True)
+        try:
+            controller._check_descent(scene, result.q, grasp.position, tcp_rotation(yaw))
+        except PlanningError:
+            return False
+        return True
+
+    unchecked = controller._reach_grasp(scene, nut, placement, home, grasp, grasp.yaws, above)
+    assert unchecked is not None and not descent_clear(unchecked[1])
+    checked = controller._reach_grasp(scene, nut, placement, home, grasp, grasp.yaws, above, check_descent=True)
+    assert checked is None or descent_clear(checked[1])
