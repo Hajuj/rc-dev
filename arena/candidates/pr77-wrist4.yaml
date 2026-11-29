@@ -1,0 +1,8 @@
+name: pr77-wrist4
+owner: Devin
+branch: devin/nut-wrist-branch
+sha: 0e45761002373ce4e0b8cb786bca1da95aa40f03
+weights_repo: JobSeekers/rc-policy-weights-halftilt
+revision: 2fb101c853de65cdc4bb2c254f345b1836ef6fce
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: PR #77 + fixture-clear descent on the home wrist branch grasp (s95 stop fix)
