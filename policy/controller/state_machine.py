@@ -1018,11 +1018,11 @@ class Controller:
             path = joint_move(target, result.q, p.bolt_joint_step_rad)
             try:
                 self._check_bolt_path(scene, path, CLOSED)
+                st.bolt_tip_in_tcp = tip_in_tcp
                 self._plan_bolt_insert(scene, result.q, mouth - (above + r @ tip_in_tcp), r)
             except PlanningError:
                 continue
             st.release_yaw, st.release_rot = yaw, r
-            st.bolt_tip_in_tcp = tip_in_tcp
             self._push(path + hold_for(path[-1], p.bolt_hover_settle_steps), CLOSED)
             st.align_repeats = 0
             st.phase = Phase.ALIGN_BOLT
