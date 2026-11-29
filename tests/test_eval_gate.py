@@ -114,3 +114,13 @@ def test_peaks_can_be_a_warning_but_stops_never_are() -> None:
     assert warned["verdict"] == "PASS" and "WARNING (sim only" in warned["reason"]
     forceful[1]["end_reason"] = "protective_stop"
     assert compare(keyed(forceful, "public"), base, expected=2, peaks_as_warning=True)["verdict"] == "FAIL"
+
+
+def test_gate_bootstrap_can_resample_whole_tasks() -> None:
+    from tools.eval.gate import bootstrap_ci
+
+    keys = [("a", seed, "public") for seed in range(10)] + [("b", seed, "public") for seed in range(10)]
+    diffs = [1.0] * 10 + [-20.0] * 10
+    lo, hi = bootstrap_ci(diffs, keys=keys, resamples=200)
+    assert lo < 0.0 < hi  # two tasks disagree; episode-wise bootstrap would be much narrower
+    assert bootstrap_ci([1.0, -1.0], keys=[("a", 0, "public"), ("a", 1, "public")], resamples=20) == (0.0, 0.0)

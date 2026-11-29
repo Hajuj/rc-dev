@@ -14,7 +14,7 @@ Verdict: the candidate passes when it is strictly better on (mean points, comple
 median steps on completions), compared in that order over the episodes both arms have, and has no more protective
 stops and no more reps over the real arm's force/momentum/power limits than the last submission (else FAIL: the best
 sim submission runs on the real arm), and no candidate rep reaches the 60 s `/act` budget. The report also gives the
-paired bootstrap 95% CI of the per-episode points difference (for promotion decisions on top of the gate). More than
+paired task-bootstrap 95% CI of the points difference (for promotion decisions on top of the gate). More than
 5% of episodes missing from either arm (infra errors) makes the gate INCONCLUSIVE. Writes runs/<HHMM>-gate/report.md
 and gate.json.
 """
@@ -117,12 +117,28 @@ def over_budget(row: dict[str, Any]) -> bool:
     return row.get("end_reason") == "act_budget_exceeded" or float(row.get("policy_seconds") or 0.0) >= ACT_BUDGET_S
 
 
-def bootstrap_ci(diffs: list[float], resamples: int = BOOTSTRAP_RESAMPLES) -> tuple[float, float]:
-    """Paired bootstrap 95% CI of the mean per-episode points difference (fixed seed: reproducible reports)."""
+def bootstrap_ci(diffs: list[float], resamples: int = BOOTSTRAP_RESAMPLES,
+                 keys: list[Key] | None = None) -> tuple[float, float]:
+    """Paired bootstrap 95% CI of the mean points difference (fixed seed: reproducible reports).
+
+    When episode keys are available, resample whole tasks rather than episodes: seeds of one task are correlated,
+    so treating them as independent understates the uncertainty. Without keys (unit tests and small callers), fall
+    back to the episode-wise bootstrap."""
     if not diffs:
         return 0.0, 0.0
     rng = random.Random(0)
-    means = sorted(statistics.fmean(rng.choices(diffs, k=len(diffs))) for _ in range(resamples))
+    if keys is not None and len(keys) == len(diffs):
+        by_task: dict[str, list[float]] = {}
+        for key, diff in zip(keys, diffs):
+            by_task.setdefault(key[0], []).append(diff)
+        tasks = sorted(by_task)
+
+        def task_mean(sample: list[str]) -> float:
+            return statistics.fmean(statistics.fmean(by_task[task]) for task in sample)
+
+        means = sorted(task_mean(rng.choices(tasks, k=len(tasks))) for _ in range(resamples))
+    else:
+        means = sorted(statistics.fmean(rng.choices(diffs, k=len(diffs))) for _ in range(resamples))
     return means[int(0.025 * resamples)], means[int(0.975 * resamples) - 1]
 
 
@@ -158,7 +174,7 @@ def compare(candidate: dict[Key, dict[str, Any]], baseline: dict[Key, dict[str, 
         reason += (f"; WARNING (sim only, not real-arm clearance): reps over force/momentum/power limits "
                    f"{base.over_safety_peaks} -> {cand.over_safety_peaks}")
     diffs = [float(candidate[k].get("score") or 0.0) - float(baseline[k].get("score") or 0.0) for k in shared]
-    ci = bootstrap_ci(diffs)
+    ci = bootstrap_ci(diffs, keys=shared)
     return {"verdict": verdict, "reason": reason, "episodes": len(shared), "expected": expected, "missing": missing,
             "points_diff": statistics.fmean(diffs) if diffs else 0.0, "points_diff_ci95": list(ci),
             "candidate": asdict(cand), "baseline": asdict(base),
@@ -254,7 +270,8 @@ def report_md(result: dict[str, Any], arms: dict[str, Arm], sources: dict[str, s
                      f"({m['completion']:.0%}) | {m['mean_points']:.2f} | {q} | {steps} | {m['protective_stops']} | "
                      f"{m['over_safety_peaks']} | {m['max_act_s']:.1f} |")
     lo, hi = result["points_diff_ci95"]
-    lines += ["", f"Points, candidate − baseline per episode: {result['points_diff']:+.2f} (paired bootstrap 95% CI "
+    lines += ["", f"Points, candidate − baseline per episode: {result['points_diff']:+.2f} "
+                  "(paired task-bootstrap 95% CI "
                   f"[{lo:+.2f}, {hi:+.2f}]).",
               "", f"Paired: candidate wins {result['wins']}, loses {result['losses']}, new protective stops "
                   f"{result['new_stops']} (episodes compared {result['episodes']} of {result['expected']}, missing "
