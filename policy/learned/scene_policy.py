@@ -59,8 +59,7 @@ RELOOK_RADIUS_M = 0.15          # how far a pushed or dropped part may have move
 BLOCK_LOOK_HEIGHT_M = 0.50      # camera height above the table when looking at the block's top face
 MAX_RELOOKS = 8                 # per episode, block looks included
 MAX_HINT_LOOKS = 2              # looks (each: close, then wide) for one pose the controller is waiting for
-FIXTURE_KEEPOUT_M = 0.045       # a moved part found closer than this to the fixture is left alone: closing the
-                                # fingers there presses them on the fixture (hundreds of newtons)
+FIXTURE_KEEPOUT_M = 0.045       # close to the fixture, allow only explicitly guarded recovery grasps
 WIDE_RADIUS_M = 0.45            # ... as seen from the survey pose when the close look does not show it
 PART_LOOK, WIDE_LOOK, BLOCK_LOOK, VERIFY_LOOK = "part", "wide", "block", "verify"
 DROP_LOOK, DROP_BLOCK_LOOK = "drop", "drop_block"   # for a part the gripper lost while carrying it
@@ -699,9 +698,15 @@ class ScenePolicy(Policy):
             _log(f"{ep.episode_id}: relook did not find {track}; keeping the last estimate")
             return False
         part = update.part(track)
-        if fixture_distance(update.fixture, part.position[:2]) < FIXTURE_KEEPOUT_M:
-            _log(f"{ep.episode_id}: {track} now lies against the fixture; not picking it up there")
-            return False
+        gap = fixture_distance(update.fixture, part.position[:2])
+        beside = gap < FIXTURE_KEEPOUT_M
+        if beside:
+            if (gap <= 0.0 or ep.controller is None or ep.spec is None
+                    or not ep.controller.record_fixture_relook(ep.spec, part, beside=True)):
+                _log(f"{ep.episode_id}: {track} now lies against the fixture; not picking it up there")
+                return False
+        elif ep.controller is not None and ep.spec is not None:
+            ep.controller.record_fixture_relook(ep.spec, part, beside=False)
         ep.scene = update
         _log(f"{ep.episode_id}: relook moved {track} to ({part.position[0]:.3f}, {part.position[1]:.3f}) "
              f"{part.start_state.value}")
@@ -736,4 +741,3 @@ class ScenePolicy(Policy):
                                      self.state.gripper, observed_gripper=observed_gripper)[:MAX_CHUNK]
         log_new_notes(ep)
         return actions
-

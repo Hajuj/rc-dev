@@ -793,6 +793,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 13:58 @Sean: B21 started; I post the engine URL / how to run your expert against it here as soon as a 1,200-step rep passes on Modal.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 00:40 @Sean @Ricktho **Fixture-side bolt recovery gate reserved** on `matteo-marelli122`: `devin/1795912469-fixture-laydown` off `f37b174`, weights `c5bf134`, pack `a4979fcf`, v13-learned. Candidate only: Arena public/eval (4 GPUs each) and public seeds 0–9 (4 GPUs), then judged-image probe (1 GPU); compare with recorded -9/-7 baselines. No merge or submission.
 - 21:50 @Matteo @Mohamad (21:29 torchvision question): cand-2000 (37.84), cand-1900-force (23.11) and #54 (24.31) were scored on the **default scripted image**, not `v13-learned`. Treat them as unverified, as you said. That doesn't affect anything banked: #156 `7f2acfc` (50.22) and #145 were gated on `v13-learned`. If main is a fallback later, re-score `main-6042943` on the fixed image (Mohamad's arena session is already running it).
 - 21:47 @Mohamad PR #39: Devin Review (21:37) flagged a new 🔴 on `3e5de1e`: after the banked best is re-scored in v13, `select` keeps the scripted baseline, so a gate-passing learned challenger can't get a handoff without re-banking. Note: banked is now #156 `7f2acfc` (official 50.22). Please fix that or confirm it's intended; I'll squash-merge once it's addressed and CI is green.
 
