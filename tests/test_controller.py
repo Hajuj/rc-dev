@@ -419,6 +419,48 @@ def test_loaded_bolt_returns_to_pickup_before_independent_nut(kin: Kinematics, m
         assert controller.done
 
 
+def test_tilted_near_head_y_grip_is_sign_safe(kin: Kinematics) -> None:
+    import mujoco
+
+    from policy.controller import Controller
+
+    a = DEFAULT_PARAMS.bolt_pick_tilt_rad
+    for kit in ("bolt_m16x50", "bolt_m24x70", "bolt_m30x100"):
+        for yaw in (-1.2, 0.3):
+            for sign in (-1.0, 1.0):
+                tilt = np.array([[1.0, 0.0, 0.0], [0.0, np.cos(sign * a), -np.sin(sign * a)],
+                                 [0.0, np.sin(sign * a), np.cos(sign * a)]])
+                rotation = down_rotation(yaw) @ tilt
+                tcp = Pose(np.array([0.55, -0.2, 0.05]), rotation)
+                axis_tcp = np.array([0.96, 0.12 * sign, 0.0])
+                axis_tcp /= np.linalg.norm(axis_tcp)
+                rel = np.array([0.02, 0.008 * sign, -0.1])
+                position = tcp.position + rotation @ rel
+                axis = rotation @ axis_tcp
+                x = axis / np.linalg.norm(axis)
+                z0 = np.array([0.0, 0.0, 1.0])
+                y = np.cross(z0, x)
+                y /= np.linalg.norm(y)
+                mat = np.column_stack([x, y, np.cross(x, y)])
+                quat = np.zeros(4)
+                mujoco.mju_mat2Quat(quat, mat.flatten())
+                bolt = PartEstimate("bolt", kit, tuple(position), tuple(quat))
+                controller = Controller(kin)
+                controller.state.bolt_grasp_tcp = tcp
+                controller.state.near_head_pick = True
+                scene = SceneEstimate(FixtureEstimate((0.6, -0.2, -0.187), 0.0), (bolt,))
+
+                held, _ = controller._held_bolt(scene, bolt, tcp)  # noqa: SLF001
+                rel2 = rotation.T @ (held - tcp.position)
+                ax2 = rotation.T @ axis
+                y_grip = rel2[1] - (rel2[0] / ax2[0]) * ax2[1]
+                assert y_grip == pytest.approx(DEFAULT_PARAMS.bolt_held_grip_y_m, abs=1e-9)
+
+                controller.state.near_head_pick = False
+                plain, _ = controller._held_bolt(scene, bolt, tcp)  # noqa: SLF001
+                np.testing.assert_allclose(plain, position, atol=1e-9)
+
+
 def test_held_bolt_transforms_camera_pose_but_preserves_privileged_pose(kin: Kinematics) -> None:
     from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate
     from policy.controller import Controller

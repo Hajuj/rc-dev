@@ -1130,7 +1130,13 @@ class Controller:
         if self.state.near_head_pick and grasp_tcp.rotation[2, 2] < -0.996:
             held = held + tcp.rotation @ np.array([0.0, p.bolt_held_offset_y_m, p.bolt_held_offset_z_m])
         elif self.state.near_head_pick and abs(grasp_tcp.rotation[2, 2] + np.cos(p.bolt_pick_tilt_rad)) < 0.01:
-            held = held + tcp.rotation @ np.array([0.0, p.bolt_held_tilted_offset_y_m, p.bolt_held_tilted_offset_z_m])
+            rel = grasp_tcp.rotation.T @ (position - grasp_tcp.position)
+            ax = grasp_tcp.rotation.T @ axis
+            y_correction = 0.0
+            if abs(ax[0]) > 1e-6:
+                y_grip = rel[1] - (rel[0] / ax[0]) * ax[1]
+                y_correction = p.bolt_held_grip_y_m - y_grip
+            held = held + tcp.rotation @ np.array([0.0, y_correction, p.bolt_held_tilted_offset_z_m])
         return held, rotation @ axis
 
     def _align_bolt(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
