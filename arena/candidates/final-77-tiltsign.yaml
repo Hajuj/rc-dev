@@ -1,0 +1,8 @@
+name: final-77-tiltsign
+owner: Ricktho
+branch: ricktho/final-77-tiltsign
+sha: 43bccf5d08ca89cbb8ef4e77bc7b827f84349d52
+weights_repo: JobSeekers/rc-policy-weights-halftilt
+revision: 2fb101c853de65cdc4bb2c254f345b1836ef6fce
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "PR #77 1852670 (home wrist-branch fallback for nut grasp/topple) + tilted held-bolt offset mirrored for the opposite tilt (Matteo 04:03). Weights = halftilt."
