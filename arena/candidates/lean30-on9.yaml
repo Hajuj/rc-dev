@@ -1,0 +1,8 @@
+name: lean30-on9
+owner: Ricktho
+branch: arch/scene-cand
+sha: f37b1744f8a46ce81014c737bcb9b8d35e50c233
+weights_repo: JobSeekers/rc-policy-weights-lean30
+revision: 8a17eaa5e7e926a960f9df76de2bd655a2310793
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: -9 code unchanged + c5bf134 weights with config.json bolt_standing_grasp_fraction 0.30 (was 0.72). Leaning M16 (static 35 deg lean on the fixture) slipped out on lift with the high grasp; local public fixture s3/s8 7.5 -> 75.9/75.5.
