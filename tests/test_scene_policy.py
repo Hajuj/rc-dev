@@ -15,7 +15,7 @@ if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_
 from policy.common.config import HOME_Q, TABLE_Z_M  # noqa: E402
 from policy.common.types import FixtureEstimate  # noqa: E402
 from policy.learned.scene_geometry import rest_height  # noqa: E402
-from policy.learned.scene_policy import LOOK_SETTLE_STEPS, LOOK_TIMEOUT_STEPS, ScenePolicy  # noqa: E402
+from policy.learned.scene_policy import Episode, LOOK_SETTLE_STEPS, LOOK_TIMEOUT_STEPS, ScenePolicy  # noqa: E402
 from policy.learned.scene_reader import PartDetection, ViewReading  # noqa: E402
 from tests.test_entry import _fuzz_cases, assert_well_formed, is_hold, sample_obs  # noqa: E402
 
@@ -200,6 +200,78 @@ def test_relook_only_when_the_same_pick_restarts(policy: ScenePolicy, monkeypatc
     assert policy._needs_relook(ep)                                             # noqa: SLF001
     controller.state.placement_index += 1                                       # next placement: no look
     assert not policy._needs_relook(ep)                                         # noqa: SLF001
+
+
+@pytest.fixture
+def toppled_episode(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> Episode:
+    from policy.common.types import SceneEstimate, TaskSpec
+    from policy.controller import Controller
+
+    policy.state.begin_step("toppled", 0)
+    ep = Episode("toppled", Controller(policy.kin), stage="run", spec=TaskSpec(()),
+                 scene=SceneEstimate(FixtureEstimate((0.6, 0.0, TABLE_Z_M), 0.0), ()))
+    ep.controller.state.nut_toppled_xy = (0.6, 0.1)
+    monkeypatch.setattr(policy, "episode", ep)
+    return ep
+
+
+def test_topple_relook_waits_for_actual_opening_and_joint_arrival(
+        policy: ScenePolicy, toppled_episode: Episode, monkeypatch: pytest.MonkeyPatch) -> None:
+    from policy.common.types import Placement, TaskSpec
+
+    ep = toppled_episode
+    ep.spec = TaskSpec((Placement("nut", "tray"),))
+    openings = []
+
+    def queue(ep, *, wide, opening_from):
+        openings.append(opening_from)
+        ep.look_actions.append({"type": "joint_delta", "values": [0.01] * 6, "gripper": 1.0})
+        return True
+
+    monkeypatch.setattr(policy, "_queue_relook", queue)
+    obs = sample_obs()
+    obs["proprio"].update(gripper=0.5, joint_pos=list(HOME_Q))
+    assert is_hold(policy._next_actions(ep, obs, 1)[0])
+    assert not openings and not ep.hint_tries
+    obs["proprio"].update(gripper=0.99, joint_pos=[q + 0.1 for q in HOME_Q])
+    assert is_hold(policy._next_actions(ep, obs, 2)[0])
+    assert not openings and not ep.hint_tries
+    obs["proprio"]["joint_pos"] = list(HOME_Q)
+    assert not is_hold(policy._next_actions(ep, obs, 3)[0])
+    assert openings == [0.99]
+
+
+@pytest.mark.parametrize("ordered", [False, True])
+def test_unreachable_topple_relook_never_replans_from_the_stale_pose(
+        policy: ScenePolicy, toppled_episode: Episode, monkeypatch: pytest.MonkeyPatch, ordered: bool) -> None:
+    from policy.common.types import Placement, TaskSpec
+    from policy.controller.state_machine import Phase
+
+    ep = toppled_episode
+    ep.spec = TaskSpec((Placement("nut", "tray"), Placement("next", "tray")), ordered=ordered)
+    monkeypatch.setattr(policy, "_queue_relook", lambda *args, **kwargs: False)
+    obs = sample_obs()
+    obs["proprio"].update(gripper=1.0, joint_pos=list(HOME_Q))
+    assert is_hold(policy._next_actions(ep, obs, 1)[0])
+    assert ep.controller.state.placement_index == 1
+    assert ep.controller.nut_refresh_xy is None
+    assert ep.controller.state.phase == (Phase.DONE if ordered else Phase.PREGRASP)
+
+
+def test_topple_relook_checks_measured_and_intermediate_opening(
+        policy: ScenePolicy, toppled_episode: Episode, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    checks = []
+
+    def clear(path, fixture, opening, finger_clearance):
+        checks.append((opening, finger_clearance))
+        return opening != 0.995
+
+    monkeypatch.setattr(policy, "clearance", SimpleNamespace(clear=clear))
+    assert not policy._clear_of_arm_and_fixture([HOME_Q], opening_from=0.99)
+    margin = policy.controller_params.topple_transit_finger_clearance_m
+    assert checks == [(0.99, margin), (0.995, margin)]
 
 
 def test_washer_over_bore_gets_a_block_look(policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:

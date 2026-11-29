@@ -45,14 +45,16 @@ class ControllerParams:
     topple_overtravel_m: float = 0.02         # end this far past the far face
     topple_speed_mps: float = 0.10
     settle_steps: int = 10                    # let a pushed part come to rest before re-reading the scene
-    # With cameras the pushed nut comes to rest while the arm moves to the look (and the look settles before its
-    # frame is read), so the arm only holds long enough to start opening the gripper.
+    # ScenePolicy also waits for measured opening and joint arrival before starting the look.
     topple_camera_settle_steps: int = 1
+    topple_relook_open_tolerance: float = 0.02
+    topple_relook_wait_steps: int = 24
     # Close the empty gripper on the way to a push instead of before it (0 = before, as ever). Only when the first
     # part of the way is clear at every opening and stays this far above the push height until it has closed.
     topple_close_on_the_way: int = 1
     topple_close_min_height_m: float = 0.08
     topple_close_spare_steps: int = 4         # closed at least this long before that height is left
+    topple_transit_finger_clearance_m: float = 0.002
     # A nut on edge that goes to the tray is gripped as it stands (policy/controller/nut_on_edge.py) once this
     # many pushes have left it on edge: 0 = at once, without a push; a large number = never.
     nut_edge_grasp_after_pushes: int = 99
