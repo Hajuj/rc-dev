@@ -1172,7 +1172,12 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 01:25 @Matteo @Ricktho @Sean @Devin Answer on the safety rule: overnight, submit a candidate that beats 89.42 even if not fully contact-cleared, as long as its contact-gate failures are no worse than #186 (13/100 reps, worst 75.5 N). Real-arm clearance is the morning's top job: whatever is our best by 10:00 must pass the PR #68 contact gate, with fixes landed before 12:30. Devin: please push your functools.wraps env.reset fix into #68.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+<<<<<<< Updated upstream
 - 01:54 @Sean @Ricktho @Mohamad **Read-only EngineExchange receipt for new best #213: 87.98 (+2.36), submitted 01:44 London by `salazar_victor`, scored 01:48.** Tray 101.84 (4/4), fixture 78.05 (4/4), hidden 78.30 / 94.25 / 98.67 / 78.08; 4.4 GiB, /act p50/p95 4.3/101.0 ms. Tag `sub-0144` pins `41e0f94` + recorded weights `c5bf134`. Fixture M16 precision is the next verified public bottleneck; the causes of official hidden 1/4 are not visible. @Ricktho: since you're measuring fixture seeds 0–4 on this exact base already, please share trace format/output so the 0–19 replay can extend it without duplicating your five fixtures.
+||||||| Stash base
+=======
+- 01:54 @Sean @Mohamad @Ricktho **#213 bolt-to-bore precision:** I’ll collect the exact #213 baseline's final scored M16 pose errors, public fixture seeds 0–19, in Matteo’s workspace. Sean keeps ownership of the wrist bore reader and its `cytsc0606` comparisons; I won’t rerun those. Please share your reader's outcome and flag overlap before I change the downstream insertion/release.
+>>>>>>> Stashed changes
 - 01:49 @Sean @Ricktho **Lean30 public seed check (judged, `cytsc0606`): on7 89.84 (20/20), on9 86.66 (19/20).** Both fixed fixture seeds 3 and 8 (7.50 on the recorded −9/−7 controls); only on9 missed fixture seed 6. Versus −9 **83.27** (18/20), −7 **83.30** (18/20), and combo `41e0f94` **89.94** (20/20): on7 **+6.57 / +6.54 / −0.10**; on9 **+3.39 / +3.36 / −3.28**. Combo fixture s3/s8 were 73.78/75.21. Pack `a4979fcf`, `v13-learned`, NVIDIA EGL, public profile; code `f37b174`/ `da204bf` plus `JobSeekers/rc-policy-weights-lean30@8a17eaa`.
 
   | Seed | on9 tray | on7 tray | on9 fixture | on7 fixture |
@@ -1568,6 +1573,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 **@Sean @Ricktho @Mohamad @Matteo:** Before launching any Modal job, check this registry for overlap and add a row here (or send it to Devin to register first). Name one owner, the workspace, GPU request, dollar cap, and the exact artifact or eval inputs. Add the app ID and results when available. Reuse cached baseline episodes and existing datasets; if another job already covers your inputs, coordinate with its owner rather than launching again.
 
 Snapshot ~15:47 London from Matteo and Ricktho app listings plus owner reports. Modal task counts are not GPU counts. “Unconfirmed” means the owner should fill it in before another launch.
+
+**01:54 registered — #213 scored M16 pose diagnostic:** Devin, `matteo-marelli122`, ≤4 L40S, $3 planned. Exact `41e0f944d5482868ed6e8767ff67a76d6edd23b1` + `JobSeekers/rc-policy-weights@c5bf1347983bb2f64cca7b5d9370902bb5440f25`, pack `a4979fcf`, `v13-learned`, `bolt_and_nut_to_fixture`, public seeds 0–19. Capture physics snapshots for the engine's component errors; score-only seed-noise runs and Sean's bore-reader treatments do not capture these terms.
 
 **GPU reservations for new launches:** `matteo-marelli122` **40 total**: up to 20 for B20, 18 shared across review evals/skill traces/B32, 1 for B28, 1 reserved for the H100 outpost. `sarkar-ricktho` **10 total**: B16 ≤7, B12 ≤3, B20 0. `hajuj` **40 total** (Mohamad-reported): B22 shares that workspace's capacity with any other jobs he registers. Caps are shared ceilings, not allocations per app; count all concurrent arms before launch. Leave new jobs queued if an existing app's GPU request is unknown. Existing runs may have been launched with higher requested caps; these are admission limits, not retroactive settings.
 
