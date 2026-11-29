@@ -58,6 +58,7 @@ class Run:
     episodes: dict[Key, Episode]
     pack: str | None
     image: str | None
+    room: str | None
     commit: str | None
     weights: str | None
 
@@ -75,8 +76,11 @@ def _first(row: dict[str, Any], *names: str, default: Any = None) -> Any:
     return next((row[name] for name in names if row.get(name) is not None), default)
 
 
-def normalize(row: dict[str, Any], default_profile: str | None) -> Episode:
+def normalize(row: dict[str, Any], default_profile: str | None, default_room: str | None = None) -> Episode:
     profile = str(row.get("profile") or default_profile or "unknown")
+    room = row.get("room") or default_room
+    if room:
+        profile = f"{profile} room:{room}"
     peaks = row.get("safety_peaks") or row.get("peaks") or {}
     return Episode(
         key=(str(row["task"]), int(row["seed"]), profile),
@@ -98,7 +102,7 @@ def load_run(path: Path, name: str) -> Run:
     default_profile = config.get("profile")
     episodes = {}
     for row in payload.get("episodes") or []:
-        ep = normalize(row, default_profile)
+        ep = normalize(row, default_profile, config.get("room"))
         episodes[ep.key] = ep
     weights = meta.get("weights") or payload.get("weights_repo") or ""
     revision = payload.get("revision") or ""
@@ -115,6 +119,7 @@ def load_run(path: Path, name: str) -> Run:
         episodes=episodes,
         pack=meta.get("pack") or payload.get("pack"),
         image=meta.get("image") or payload.get("image"),
+        room=config.get("room"),
         commit=meta.get("commit") or payload.get("sha"),
         weights=str(weights) if weights else None,
     )
@@ -251,7 +256,7 @@ def compare_runs(candidate: Run, baseline: Run) -> dict[str, Any]:
 
 def metadata_warnings(runs: list[Run]) -> list[str]:
     warnings: list[str] = []
-    for field in ("pack", "image"):
+    for field in ("pack", "image", "room"):
         values = {(getattr(run, field) or "unknown") for run in runs}
         if len(values) > 1:
             warnings.append(f"{field} differs: " + ", ".join(f"{run.name}={getattr(run, field) or 'unknown'}"

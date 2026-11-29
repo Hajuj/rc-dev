@@ -99,3 +99,18 @@ def test_exact_seed_plan_preserves_sparse_seeds_and_final_budget(capsys) -> None
     assert "--seeds 300-319" in out
     assert "--budget-usd 7.5" in out
     assert "200-209 --profiles" not in out
+
+
+def test_rooms_do_not_pair_as_the_same_episode(tmp_path) -> None:
+    default_rows = [ep("a", 0, 50.0, True)]
+    real_rows = [ep("a", 0, 90.0, True)]
+    base_path = write_run(tmp_path, "base", default_rows)
+    real_payload = {"config": {"profile": "public", "room": "real_cell", "seeds": [0], "tasks": ["a"]},
+                    "meta": {"pack": "a4979fcf", "image": "v13-learned"}, "episodes": real_rows}
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    (real_dir / "episodes.json").write_text(json.dumps(real_payload))
+    base = load_run(base_path, "base")
+    real = load_run(real_dir / "episodes.json", "real")
+    out = compare_runs(real, base)
+    assert out["shared_episodes"] == 0 and out["only_candidate"] == 1 and out["only_baseline"] == 1
