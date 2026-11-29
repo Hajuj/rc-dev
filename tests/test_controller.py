@@ -36,6 +36,38 @@ def test_joint_move_respects_step_limit() -> None:
     np.testing.assert_allclose(path[-1], np.array(HOME_Q) + [1.0, -0.5, 0.3, 0.0, 2.0, -1.0])
 
 
+@pytest.mark.parametrize("reject", [False, True])
+def test_shorter_relook_approach_requires_path_clearance(
+        kin: Kinematics, monkeypatch: pytest.MonkeyPatch, reject: bool) -> None:
+    controller = Controller(kin)
+    original = controller.state
+    target = np.asarray(HOME_Q)
+    return_q = target + 0.01
+    part = PartEstimate("bolt", "bolt_m16x50", (0.5, 0.1, -0.17), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.80, 0.0, -0.187), 0.0), (part,))
+    spec = TaskSpec((Placement(part.track_id, "bore_m16"),))
+    checked = []
+
+    def plan(_scene, _spec, start, _grip, _opening):
+        controller.state.phase = Phase.DESCEND
+        controller.state.bolt_hole = True
+        controller._queue.append((start + 0.001, 1.0))
+
+    def check(_scene, path, _grip):
+        checked.append(path)
+        if reject:
+            raise PlanningError("path crosses fixture")
+
+    monkeypatch.setattr(controller, "_advance", plan)
+    monkeypatch.setattr(controller, "_check_bolt_path", check)
+    assert controller.prepare_relook_approach(scene, spec, target, return_q, 1.0, 10) is not reject
+    assert checked and np.array_equal(checked[0][0], target)
+    if reject:
+        assert controller.state is original and not controller._queue
+    else:
+        assert controller.state.phase == Phase.DESCEND and len(controller._queue) == 1
+
+
 def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
     start = kin.solve_ik(Pose(np.array([0.6, -0.3, -0.0]), down_rotation(0.3)), HOME_Q).q
     end = Pose(np.array([0.6, -0.3, -0.1]), down_rotation(0.3))

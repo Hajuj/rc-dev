@@ -13,9 +13,9 @@ if str(ROOT / "rc_sdk") not in sys.path:  # the starter SDK package lives in rc_
     sys.path.insert(0, str(ROOT / "rc_sdk"))
 
 from policy.common.config import HOME_Q, TABLE_Z_M  # noqa: E402
-from policy.common.types import FixtureEstimate  # noqa: E402
+from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate, StartState, TaskSpec  # noqa: E402
 from policy.learned.scene_geometry import rest_height  # noqa: E402
-from policy.learned.scene_policy import Episode, LOOK_SETTLE_STEPS, LOOK_TIMEOUT_STEPS, ScenePolicy  # noqa: E402
+from policy.learned.scene_policy import Episode, LOOK_SETTLE_STEPS, LOOK_TIMEOUT_STEPS, PART_LOOK, ScenePolicy  # noqa: E402
 from policy.learned.scene_reader import PartDetection, ViewReading  # noqa: E402
 from tests.test_entry import _fuzz_cases, assert_well_formed, is_hold, sample_obs  # noqa: E402
 
@@ -239,6 +239,47 @@ def test_topple_relook_waits_for_actual_opening_and_joint_arrival(
     obs["proprio"]["joint_pos"] = list(HOME_Q)
     assert not is_hold(policy._next_actions(ep, obs, 3)[0])
     assert openings == [0.99]
+
+
+def test_relook_needs_consecutive_arrived_frames_of_a_still_part(
+        policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    ep = Episode("measured", look_purpose=PART_LOOK, relook_track="bolt", look_motion_end=5)
+    policy.state.begin_step(ep.episode_id, 0)
+    fixture = FixtureEstimate((0.6, 0.0, TABLE_Z_M), 0.0)
+    part = PartEstimate("bolt", "bolt_m16x50", (0.5, 0.1, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0), StartState.LYING)
+    scene = SceneEstimate(fixture, (part,))
+    ep.scene = scene
+    observed = scene
+    monkeypatch.setattr(policy, "_observed_part_scene", lambda *args: observed)
+    obs = sample_obs()
+    obs["proprio"].update(gripper=1.0, joint_pos=list(HOME_Q), joint_vel=[0.0] * 6)
+    assert not policy._relook_settled(ep, obs, 4)   # camera motion still being applied
+    assert not policy._relook_settled(ep, obs, 5)
+    moved = replace(part, position=(0.505, 0.1, TABLE_Z_M))
+    observed = replace(scene, parts=(moved,))
+    assert not policy._relook_settled(ep, obs, 6)   # part moved: restart the count
+    assert not policy._relook_settled(ep, obs, 7)
+    assert policy._relook_settled(ep, obs, 8)
+    assert ep.settled_scene is observed and ep.scene is scene
+    obs["proprio"]["joint_vel"][2] = 0.5
+    assert not policy._relook_settled(ep, obs, 9)
+    assert ep.settle_sample is None and ep.settled_scene is None
+
+
+def test_unseen_laid_bolt_wait_is_capped_without_confirming_a_pose(
+        policy: ScenePolicy, monkeypatch: pytest.MonkeyPatch) -> None:
+    from policy.controller import Controller
+
+    controller = Controller(policy.kin)
+    controller.state.bolt_laid_xy = (0.5, 0.1)
+    controller.state.laid_settle_steps = 4
+    part = PartEstimate("bolt", "bolt_m16x50", (0.5, 0.1, TABLE_Z_M), (1.0, 0.0, 0.0, 0.0), StartState.LYING)
+    scene = SceneEstimate(FixtureEstimate((0.6, 0.0, TABLE_Z_M), 0.0), (part,))
+    ep = Episode("laid", controller, stage="run", scene=scene, spec=TaskSpec((Placement("bolt", "bore_m16"),)))
+    monkeypatch.setattr(policy, "_settled_part_scene", lambda *args: None)
+    assert [policy._laid_bolt_wait(ep, sample_obs(), step) for step in range(10, 15)] == [1, 1, 1, 1, 0]
+    assert controller.bolt_regrasp_xy == (0.5, 0.1)
+    assert ep.scene is scene and controller.laid_settle_steps == 0
 
 
 @pytest.mark.parametrize("ordered", [False, True])

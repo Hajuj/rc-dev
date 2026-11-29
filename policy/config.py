@@ -149,6 +149,13 @@ class ControllerParams:
     # A camera look waits for the arm to stop before its frame is read. The move back from a look reads no frame,
     # so it does not wait (1 = wait there as well, as before); the controller's own lag check still applies.
     settle_after_look_return: int = 0
+    relook_settle_position_m: float = 0.0015
+    relook_settle_angle_rad: float = 0.04
+    relook_settle_min_confidence: float = 0.55
+    relook_settle_joint_speed_rad_s: float = 0.12
+    relook_settle_samples: int = 3
+    relook_short_return: int = 1
+    bolt_compact_carry_m: float = 0.04
     # The opening survey pose is close to HOME and on its wrist branch, so the first pick is planned from there
     # instead of going back to HOME first (1 = go back, as before). Later looks always go back.
     return_after_survey: int = 0

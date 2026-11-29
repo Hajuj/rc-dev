@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
+from copy import deepcopy
 from typing import Any
 
 import numpy as np
@@ -92,6 +93,7 @@ class ControllerState:
     bolt_reorient_retries: int = 0
     bolt_grasp_tcp: Pose | None = None
     bolt_laid_xy: tuple[float, float] | None = None
+    laid_settle_steps: int = 0
     fixture_pick_track: str | None = None
     nut_toppled_xy: tuple[float, float] | None = None
     crossed_to_home_branch: bool = False    # this placement used the HOME wrist branch fallback (grasp or push)
@@ -108,13 +110,15 @@ class Controller:
     """Turns (scene, spec, commanded target) into the next actions."""
 
     def __init__(self, kinematics: Kinematics | None = None, params: ControllerParams = DEFAULT_PARAMS,
-                 *, visual_recovery: bool = False, guarded_nut_relook: bool = False) -> None:
+                 *, visual_recovery: bool = False, guarded_nut_relook: bool = False,
+                 measured_settling: bool = False) -> None:
         self.kin = kinematics or Kinematics()
         self.params = params
         # Recovery behaviour beyond main's TeamPolicy (off by default so that policy is unchanged): a different
         # grasp after an empty closure. ScenePolicy and the suites turn it on.
         self.visual_recovery = visual_recovery
         self.guarded_nut_relook = guarded_nut_relook
+        self.measured_settling = measured_settling
         self._bolt_clearance: BoltClearance | None = None
         self.state = ControllerState()
         self._queue: deque[tuple[np.ndarray, float]] = deque()
@@ -136,6 +140,13 @@ class Controller:
 
     def confirm_bolt_regrasp(self) -> None:
         self.state.bolt_laid_xy = None
+
+    @property
+    def laid_settle_steps(self) -> int:
+        return self.state.laid_settle_steps if self.bolt_regrasp_xy is not None else 0
+
+    def finish_laid_settle(self) -> None:
+        self.state.laid_settle_steps = 0
 
     def record_fixture_relook(self, spec: TaskSpec, part: PartEstimate, *, beside: bool) -> bool:
         """Accept an outside-footprint re-look only for a bolt using the guarded bore pick."""
@@ -214,6 +225,49 @@ class Controller:
             actions.append(joint_delta((q - previous).tolist(), grip))
             previous = q
         return actions
+
+    def prepare_relook_approach(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray,
+                                return_q: np.ndarray, opening: float, return_steps: int) -> bool:
+        """Use a fresh bore/hex pickup from the look pose only if its fully checked plan is shorter."""
+        st = self.state
+        if self._queue or st.phase != Phase.PREGRASP or wrist_branch(target) != wrist_branch(return_q):
+            return False
+        part = scene.part(spec.placements[st.placement_index].part_track_id)
+        if part is None or part.start_state == StartState.ON_EDGE:
+            return False
+
+        def approach(start: np.ndarray) -> bool:
+            self.state = deepcopy(st)
+            self._queue.clear()
+            self._plan_start, self._plan_gripper = start, OPEN
+            self._advance(scene, spec, start, OPEN, opening)
+            return (bool(self._queue) and self.state.phase == Phase.DESCEND
+                    and self.state.placement_index == st.placement_index
+                    and wrist_branch(self._queue[-1][0]) == wrist_branch(start))
+
+        use_direct = False
+        try:
+            if not approach(return_q):
+                return False
+            reference_steps = return_steps + len(self._queue)
+            if not approach(target) or len(self._queue) >= reference_steps:
+                return False
+            path = [target, *(q for q, _ in self._queue)]
+            samples = [q for a, b in zip(path, path[1:]) for q in (a, (a + b) / 2)] + path[-1:]
+            preopen = self._pregrasp_opening()
+            for grip in dict.fromkeys((opening, (opening + preopen) / 2, preopen)):
+                self._check_bolt_path(scene, samples, grip)
+            if not self.state.bolt_hole:
+                self._check_descent(scene, path[-1], self.state.grasp.position, tcp_rotation(self.state.grasp_yaw))
+            use_direct = True
+            return True
+        except PlanningError:
+            return False
+        finally:
+            if not use_direct:
+                self.state = st
+                self._queue.clear()
+                self._plan_start, self._plan_gripper = target, OPEN
 
     def _carrying_washer(self, scene: SceneEstimate, spec: TaskSpec) -> bool:
         """Washers keep their own retry handling: a washer re-grasp on or beside the fixture needs the pinch
@@ -387,7 +441,11 @@ class Controller:
             elif st.phase == Phase.LAY_RELEASE:
                 self._push(hold_for(target, p.release_wait_steps), OPEN)
                 self._push(list(st.lay_exit), OPEN)
-                self._push(hold_for(st.lay_exit[-1], p.bolt_settle_laid_steps), OPEN)
+                if (self.measured_settling and p.relook_settle_samples >= 2
+                        and not scene.privileged and st.bolt_laid_xy is not None and not st.bolt_upend):
+                    st.laid_settle_steps = p.bolt_settle_laid_steps
+                else:
+                    self._push(hold_for(st.lay_exit[-1], p.bolt_settle_laid_steps), OPEN)
                 st.retries += 1
                 st.phase = Phase.PREGRASP
             elif st.phase == Phase.OVER_SEAT:
@@ -1081,22 +1139,42 @@ class Controller:
             yaw = bearing + k * 2 * np.pi / p.bolt_heading_samples
             r = self._bolt_upright(tcp.rotation.T @ head_dir, yaw)
             above = mouth - r @ tip_in_tcp + [0.0, 0.0, lift]
-            result = self.kin.solve_ik(Pose(above, r), target)
-            if not result.ok:
-                continue
-            path = joint_move(target, result.q, p.bolt_joint_step_rad)
-            try:
-                self._check_bolt_path(scene, path, CLOSED)
-                self._plan_bolt_insert(scene, result.q, mouth - (above + r @ tip_in_tcp), r)
-            except PlanningError:
-                continue
-            st.release_yaw, st.release_rot = yaw, r
-            st.bolt_tip_in_tcp = tip_in_tcp
-            self._push(path + hold_for(path[-1], p.bolt_hover_settle_steps), CLOSED)
-            st.align_repeats = 0
-            st.phase = Phase.ALIGN_BOLT
-            return
+            compact = (self.guarded_nut_relook and not scene.privileged and not st.placement_index
+                       and not any(other.in_seat for other in scene.parts) and p.bolt_compact_carry_m > 0.0)
+            for drop in (p.bolt_compact_carry_m, 0.0) if compact else (0.0,):
+                waypoint = above - [0.0, 0.0, drop]
+                result = self.kin.solve_ik(Pose(waypoint, r), target)
+                if not result.ok:
+                    continue
+                path = joint_move(target, result.q, p.bolt_joint_step_rad)
+                if drop and not self._held_bolt_clears_top(scene, part, [target, *path], mouth[2]):
+                    continue
+                try:
+                    self._check_bolt_path(scene, path, CLOSED)
+                    self._plan_bolt_insert(scene, result.q, mouth - (waypoint + r @ tip_in_tcp), r)
+                except PlanningError:
+                    continue
+                st.release_yaw, st.release_rot = yaw, r
+                st.bolt_tip_in_tcp = tip_in_tcp
+                self._push(path + hold_for(path[-1], p.bolt_hover_settle_steps), CLOSED)
+                st.align_repeats = 0
+                st.phase = Phase.ALIGN_BOLT
+                return
         raise PlanningError(f"no reachable upright pose over {placement.seat}")
+
+    def _held_bolt_clears_top(self, scene: SceneEstimate, part: PartEstimate,
+                             path: list[np.ndarray], top_z: float) -> bool:
+        points = bolt_axis_points(part.kit)
+        radius = part.kit.across_flats * MM / np.sqrt(3)
+        tolerance = self.params.bolt_max_grip_shift_m + self.params.bolt_reorient_clearance_m
+        floor = top_z + tolerance
+        samples = (q for start, end in zip(path, path[1:]) for q in (start, (start + end) / 2))
+        for q in (*samples, path[-1]):
+            position, axis = self._held_bolt(scene, part, self.kin.tcp(q))
+            low = position[2] + min(axis[2] * points["tip"], axis[2] * points["head_top"])
+            if low - radius <= floor:
+                return False
+        return True
 
     def _plan_upend_grasp(self, scene: SceneEstimate, target: np.ndarray, grasp: GraspCandidate) -> bool:
         """The pitched pick of a lying bolt that is to stand in the tray; False when none is clear (the

@@ -27,7 +27,7 @@ from typing import Any, Mapping
 from rc_sdk.policy import Policy
 
 from policy.common.config import CONTROL_HZ, HOME_Q, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M
-from policy.common.types import SceneEstimate, TaskSpec
+from policy.common.types import PartEstimate, SceneEstimate, TaskSpec
 from policy.config import DEFAULT_PARAMS, load_params
 from policy.entry import _joint_pos, _observed_gripper, _view, decode_jpeg
 from policy.entry_config import CONFIG_FILE, weights_dir
@@ -87,7 +87,12 @@ class Episode:
     spec: TaskSpec | None = None
     look_actions: collections.deque = field(default_factory=collections.deque)
     look_ready_step: int = 0
+    look_motion_end: int = 0
     look_deadline_step: int = 0
+    settle_sample: tuple[int, PartEstimate, int] | None = None
+    settled_scene: SceneEstimate | None = None
+    laid_settle_start: int | None = None
+    fresh_relook: bool = False
     return_path: Any = None                   # joint targets leading back to where the current look started
     returning: bool = False                   # the queued look actions lead back from a look: no frame is read
     lag_since: int = -1
@@ -204,7 +209,7 @@ class ScenePolicy(Policy):
         if self.controller_cls is not None:
             try:
                 controller = self.controller_cls(self.kin, self.controller_params, visual_recovery=True,
-                                                 guarded_nut_relook=True)
+                                                 guarded_nut_relook=True, measured_settling=True)
             except Exception as exc:  # noqa: BLE001
                 _log(f"controller init failed ({exc!r}); holding")
         self.episode = Episode(episode_id, controller)
@@ -239,9 +244,13 @@ class ScenePolicy(Policy):
         if ep.look_actions:
             return self._pop_look(ep, step)
         if step < ep.look_ready_step:
-            return self._wait(ep.look_ready_step - step)
+            if not self._measured_relook(ep):
+                return self._wait(ep.look_ready_step - step)
+            if not self._relook_settled(ep, obs, step):
+                return self._wait(1)
         if step < ep.look_deadline_step and not self._arrived(obs, LOOK_ARRIVED_RAD):
             return self._wait(1)
+        ep.look_ready_step = 0
         ep.look_deadline_step = 0
         if ep.stage == "survey":
             self._read_view(ep, obs)
@@ -253,9 +262,14 @@ class ScenePolicy(Policy):
         if ep.stage == "bind":
             self._bind(ep, step)
             ep.stage = "run"
+        laid_wait = self._laid_bolt_wait(ep, obs, step)
+        if laid_wait:
+            return self._wait(laid_wait)
         nut_pending = ep.spec is not None and getattr(ep.controller, "nut_refresh_xy", None) is not None
         if ep.look_purpose:
-            if self._after_look(ep, obs) or self._queue_return(ep):
+            opening = _observed_gripper(obs) if self._arrived(obs, LOOK_ARRIVED_RAD) else None
+            if self._after_look(ep, obs) or self._queue_return(
+                    ep, opening=opening if ep.fresh_relook else None):
                 return self._pop_look(ep, step)
             if nut_pending and ep.controller.nut_refresh_xy is not None:
                 return self._topple_relook(ep, obs, step)
@@ -494,6 +508,9 @@ class ScenePolicy(Policy):
         ep.look_actions.extend(plan[0])
         ep.return_path = plan[1]
         ep.returning = False
+        ep.settle_sample = None
+        ep.settled_scene = None
+        ep.fresh_relook = False
         return True
 
     def _on_home_branch(self) -> bool:
@@ -502,11 +519,24 @@ class ScenePolicy(Policy):
 
         return wrist_branch(self.state.target) == wrist_branch(HOME_Q)
 
-    def _queue_return(self, ep: Episode) -> bool:
+    def _queue_return(self, ep: Episode, *, opening: float | None = None) -> bool:
         """After a look, go back to where the look started, so the controller plans from the pose it left (its
         IK picks the branch nearest the current target; from a look pose that can be a far, slow one)."""
         back, ep.return_path = ep.return_path, None
         actions = self._path_actions(back) if back else None
+        p = self.controller_params
+        if (back and opening is not None and opening >= GRIPPER_OPEN - p.topple_relook_open_tolerance
+                and self.state.gripper == GRIPPER_OPEN and self.clearance is not None
+                and p.relook_short_return and self._recovery_pick(ep)):
+            import numpy as np
+
+            if len(back) > 1:
+                direct = self._path_actions([back[-1]], opening)
+                if direct and (actions is None or len(direct) < len(actions)):
+                    actions = direct
+            if actions and ep.controller.prepare_relook_approach(
+                    ep.scene, ep.spec, np.asarray(self.state.target), np.asarray(back[-1]), opening, len(actions)):
+                return False  # the next controller chunk is the checked approach; no return to queue
         if actions is None:
             return False
         ep.look_actions.extend(actions)
@@ -516,10 +546,11 @@ class ScenePolicy(Policy):
     def _pop_look(self, ep: Episode, step: int) -> list[Action]:
         actions = [ep.look_actions.popleft() for _ in range(min(MAX_CHUNK, len(ep.look_actions)))]
         if not ep.look_actions:
+            ep.look_motion_end = step + len(actions)
             if ep.returning and not self.controller_params.settle_after_look_return:
-                ep.look_ready_step, ep.look_deadline_step = step + len(actions), 0
+                ep.look_ready_step, ep.look_deadline_step = ep.look_motion_end, 0
             else:
-                ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
+                ep.look_ready_step = ep.look_motion_end + LOOK_SETTLE_STEPS
                 ep.look_deadline_step = ep.look_ready_step + LOOK_TIMEOUT_STEPS
             ep.returning = False
         return actions
@@ -528,6 +559,72 @@ class ScenePolicy(Policy):
         """The arm is within `tolerance_rad` of the commanded target on every joint."""
         q = _joint_pos(obs)
         return q is not None and max(abs(a - float(b)) for a, b in zip(q, self.state.target)) < tolerance_rad
+
+    def _measured_relook(self, ep: Episode) -> bool:
+        return (self.controller_params.relook_settle_samples >= 2 and self._recovery_pick(ep)
+                and ep.look_purpose in (PART_LOOK, WIDE_LOOK, DROP_LOOK))
+
+    def _recovery_pick(self, ep: Episode) -> bool:
+        from policy.common.kit import SEATS, SeatKind
+
+        if ep.controller is None or ep.scene is None or ep.spec is None:
+            return False
+        placement, _ = self._current(ep)
+        seat = SEATS.get(placement.seat) if placement is not None else None
+        return (seat is not None and seat.kind in (SeatKind.HOLE, SeatKind.HEX_POCKET) and not placement.on)
+
+    def _relook_settled(self, ep: Episode, obs: Mapping[str, Any], step: int) -> bool:
+        radius = RELOOK_RADIUS_M if ep.look_purpose == PART_LOOK else WIDE_RADIUS_M
+        update = self._settled_part_scene(ep, obs, step, ep.relook_track, radius, ep.relook_xy)
+        ep.settled_scene = update
+        return update is not None
+
+    def _laid_bolt_wait(self, ep: Episode, obs: Mapping[str, Any], step: int) -> int:
+        cap = getattr(ep.controller, "laid_settle_steps", 0)
+        if not cap:
+            return 0
+        if ep.laid_settle_start is None:
+            ep.laid_settle_start = step
+        remaining = cap - (step - ep.laid_settle_start)
+        _, part = self._current(ep)
+        if remaining > 0 and part is not None:
+            hint = ep.controller.bolt_regrasp_xy
+            if self._settled_part_scene(ep, obs, step, part.track_id, RELOOK_RADIUS_M, hint) is None:
+                return 1
+        ep.laid_settle_start = None
+        ep.settle_sample = None
+        ep.controller.finish_laid_settle()
+        return 0
+
+    def _settled_part_scene(self, ep: Episode, obs: Mapping[str, Any], step: int, track: str,
+                            radius: float, near_xy: Any) -> SceneEstimate | None:
+        p = self.controller_params
+        proprio = obs.get("proprio")
+        velocity = proprio.get("joint_vel") if isinstance(proprio, Mapping) else None
+        opening = _observed_gripper(obs)
+        if (step < ep.look_motion_end or not self._arrived(obs, LOOK_ARRIVED_RAD)
+                or opening is None or opening < GRIPPER_OPEN - p.topple_relook_open_tolerance
+                or not isinstance(velocity, (list, tuple)) or len(velocity) != len(HOME_Q)
+                or not all(isinstance(v, (float, int)) and not isinstance(v, bool)
+                           and abs(v) <= p.relook_settle_joint_speed_rad_s for v in velocity)):
+            ep.settle_sample = None
+            return None
+        update = self._observed_part_scene(ep, track, self._rgb(obs, "images", "wrist"), self._camera(obs),
+                                           radius, near_xy)
+        part = None if update is None else update.part(track)
+        if part is None or part.confidence < p.relook_settle_min_confidence:
+            ep.settle_sample = None
+            return None
+        previous = ep.settle_sample
+        count = 1
+        if previous is not None and previous[0] + 1 == step:
+            old = previous[1]
+            cosine = min(1.0, abs(sum(a * b for a, b in zip(old.orientation, part.orientation))))
+            if (part.start_state == old.start_state and math.dist(old.position, part.position) <= p.relook_settle_position_m
+                    and 2 * math.acos(cosine) <= p.relook_settle_angle_rad):
+                count = previous[2] + 1
+        ep.settle_sample = (step, part, count)
+        return update if count >= p.relook_settle_samples else None
 
     def _lagging(self, ep: Episode, obs: Mapping[str, Any], step: int) -> bool:
         """True while the arm is far behind the commanded target at the moment the controller would plan its next
@@ -732,10 +829,11 @@ class ScenePolicy(Policy):
         return False
 
     def _refresh_part(self, ep: Episode, track: str, image: Any, camera: Any, radius_m: float) -> bool:
-        from policy.learned.scene_reader import fixture_distance, refreshed
+        from policy.learned.scene_reader import fixture_distance
 
-        reading = self.scene_reader.read(image, camera) if self.scene_reader is not None else None
-        update = None if reading is None else refreshed(ep.scene, track, reading.parts, radius_m, ep.relook_xy)
+        update, ep.settled_scene = ep.settled_scene, None
+        if update is None:
+            update = self._observed_part_scene(ep, track, image, camera, radius_m, ep.relook_xy)
         if update is None:
             _log(f"{ep.episode_id}: relook did not find {track}; keeping the last estimate")
             return False
@@ -750,9 +848,19 @@ class ScenePolicy(Policy):
         elif ep.controller is not None and ep.spec is not None:
             ep.controller.record_fixture_relook(ep.spec, part, beside=False)
         ep.scene = update
+        ep.fresh_relook = True
         _log(f"{ep.episode_id}: relook moved {track} to ({part.position[0]:.3f}, {part.position[1]:.3f}) "
              f"{part.start_state.value}")
         return True
+
+    def _observed_part_scene(self, ep: Episode, track: str, image: Any, camera: Any,
+                             radius_m: float, near_xy: Any) -> SceneEstimate | None:
+        from policy.learned.scene_reader import refreshed
+
+        if self.scene_reader is None or ep.scene is None or image is None or camera is None:
+            return None
+        reading = self.scene_reader.read(image, camera)
+        return None if reading is None else refreshed(ep.scene, track, reading.parts, radius_m, near_xy)
 
     def _refresh_on_block(self, ep: Episode, track: str, image: Any, camera: Any, verify: bool) -> bool:
         """Put the washer where it lies on the block. For a verify look the scene also gets a newer step, which
