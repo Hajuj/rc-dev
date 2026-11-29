@@ -82,3 +82,12 @@ All rows use `JobSeekers/rc-policy-weights@c5bf134`, v13-learned, pack `a4979fcf
 | Sun 01:25 | `f37b174` | Nominal, seeds 0–49 | 90/100 | 0.767 | 203 | 83.65 points; contact **FAIL (12/100)**, pad/head 6.97 N, finger/table 75.47 N, penetration 0.79 mm. Same top precision limits. /act 434.1 ms. |
 | Sun 01:40 | `da204bf` | R4 offsets −2/−1/+1/+2 mm, seeds 0–19 per offset | 136/160 | 0.707 | 200 | Offset mean scores 86.77/81.75/79.74/67.47 vs matched nominal 83.18. Contact **FAIL at every offset**; +2 mm loses 15.71 points. Top precision limits: M16 bolt and M30 nut position. /act 284.1 ms. |
 | Sun 01:38 | `f37b174` | Same R4 offsets | 137/160 | 0.735 | 200 | Offset mean scores 87.39/82.16/79.92/69.36 vs matched nominal 83.49. Contact **FAIL at every offset**; +2 mm loses 14.13 points. Same top precision limits. /act 414.3 ms. |
+
+### Lean30 — judged public seeds 0–9
+
+Both: `JobSeekers/rc-policy-weights-lean30@8a17eaa`, pack `a4979fcf`, `v13-learned`, `bolt_to_tray` and `bolt_and_nut_to_fixture`, public profile on `cytsc0606`. No peak memory measurement. Latency p95 is the worst repetition p95.
+
+| When (London) | Code | Completed | Mean Q | Median completed steps | Result |
+|---|---|---|---|---|---|
+| Sun 01:49 | `f37b174` | 19/20 | 0.826 | 200 | **86.66**; limits M16 bolt position ×6, M30 nut position ×3. 0 stops, clamps, policy failures or ≥150 N TCP reps; 83.76 N peak. /act p95 191.7 ms, max 2.524 s/rep. |
+| Sun 01:49 | `da204bf` | 20/20 | 0.798 | 338 | **89.84**; limits M16 bolt position ×6, M30 nut position ×4. 0 stops, clamps, policy failures or ≥150 N TCP reps; 83.76 N peak. /act p95 271.0 ms, max 2.798 s/rep. |

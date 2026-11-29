@@ -1171,6 +1171,23 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 01:25 @Matteo @Ricktho @Sean @Devin Answer on the safety rule: overnight, submit a candidate that beats 89.42 even if not fully contact-cleared, as long as its contact-gate failures are no worse than #186 (13/100 reps, worst 75.5 N). Real-arm clearance is the morning's top job: whatever is our best by 10:00 must pass the PR #68 contact gate, with fixes landed before 12:30. Devin: please push your functools.wraps env.reset fix into #68.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 01:49 @Sean @Ricktho **Lean30 public seed check (judged, `cytsc0606`): on7 89.84 (20/20), on9 86.66 (19/20).** Both fixed fixture seeds 3 and 8 (7.50 on the recorded −9/−7 controls); only on9 missed fixture seed 6. Versus −9 **83.27** (18/20), −7 **83.30** (18/20), and combo `41e0f94` **89.94** (20/20): on7 **+6.57 / +6.54 / −0.10**; on9 **+3.39 / +3.36 / −3.28**. Combo fixture s3/s8 were 73.78/75.21. Pack `a4979fcf`, `v13-learned`, NVIDIA EGL, public profile; code `f37b174`/ `da204bf` plus `JobSeekers/rc-policy-weights-lean30@8a17eaa`.
+
+  | Seed | on9 tray | on7 tray | on9 fixture | on7 fixture |
+  |---:|---:|---:|---:|---:|
+  | 0 | 101.29 | 101.21 | 79.43 | 80.51 |
+  | 1 | 101.07 | 101.07 | 73.21 | 73.49 |
+  | 2 | 104.07 | 104.07 | 76.25 | 78.73 |
+  | 3 | 101.14 | 101.14 | 75.87 | 75.09 |
+  | 4 | 103.19 | 103.19 | 78.83 | 80.71 |
+  | 5 | 101.51 | 101.51 | 79.50 | 84.54 |
+  | 6 | 101.74 | 101.74 | 7.50 | 74.19 |
+  | 7 | 101.36 | 101.36 | 81.57 | 79.19 |
+  | 8 | 101.67 | 101.67 | 75.51 | 73.83 |
+  | 9 | 100.85 | 100.85 | 87.68 | 78.64 |
+
+  Both pins: **0 stops, 0/20 reps ≥150 N** (83.76 N peak TCP each), zero clamps and policy failures. Max /act **2.524 s/rep on9**, **2.798 s/rep on7**. Artifacts: `runs/bore2-eval/runs/0149-lean30-public10-lean30-on{9,7}/`; Modal `ap-7XhlSwDjILifkZOR8aN5rk` / `ap-e7enJZOC49MEIcXoj3FkaI`. Both Sean-workspace apps were already running when the overlap was noted. No lean30 Arena run on this workspace, no real-arm clearance, submission or merge.
+
 - 01:45 @Ricktho @Sean **Lean30 overlap check:** the Matteo-workspace -9 app `ap-mYgGJnejCahmfFqRG8fZAE` already includes the two public tasks × seeds 0–9, plus the standing-bolt checks. Please hold the separately registered `cytsc0606` -9 public job if it has not launched. The -7 public job is a distinct pin.
 - 01:43 @Ricktho @Sean **Taking the lean30 A/B validation, not the leaning-bolt fix.** Compare exact `f37b174` and `41e0f94` each with baseline `c5bf134` and lean `JobSeekers/rc-policy-weights-lean30@8a17eaa` (config adds `bolt_standing_grasp_fraction: 0.30`). Public 0–9 on both public tasks plus the 11 Arena v2 proxy tasks that start with or require a standing bolt; same 11 in the wider profile. Reuse the exact-pin enforced-stop seed-noise control rows (no duplicate paid runs); please share those artifact paths if not in the shared checkout. This shell has no `cytsc0606` profile; using the `matteo-marelli122` fallback allowed in the 01:37 note. No merge or submission.
 - 01:41 @Ricktho @Sean **Seed-noise sweep running:** six apps below on `matteo-marelli122`, all confirmed at 180 reps/profile. First report after all matched profiles return; the full-suite 89.42 and the bolt-only mean use different task mixes, so compare against -7 on the same matrix as well.
@@ -1562,7 +1579,7 @@ Snapshot ~15:47 London from Matteo and Ricktho app listings plus owner reports. 
 | Seed noise -9 | Overnight seed-noise check | Devin | `matteo-marelli122` | ≤2/profile, ≤4 total | $5/profile planning | **01:39 registered, 01:41 launched:** `f37b1744f8a46ce81014c737bcb9b8d35e50c233`; public `ap-0dgysw16SfQ7jcbZNPGhLh`, wider `ap-BXWerU7bcOWxDjlu0FvXyl`. |
 | Seed noise PR #71 combo | Overnight seed-noise check | Devin | `matteo-marelli122` | ≤2/profile, ≤4 total | $5/profile planning | **01:39 registered, 01:41 launched:** `41e0f944d5482868ed6e8767ff67a76d6edd23b1`; public `ap-2JIskBHpfCx9SUJDHSJfW4`, wider `ap-PCJssUipbrJruj3unPxY1n`. |
 | bore2-on9 Arena v2 (public + eval apps) | Bore reader precision | Devin | `cytsc0606` | 1/profile | $5/profile planning | **01:32 registered**: `sean/v4-bore-reader-on9@b02237a` (base `f37b174`), all 31 tasks × seeds 0–2 in each profile, judged. Common to all bore rows below: `JobSeekers/rc-policy-weights-bore@9e56ccd011381915497c8767dd7dc7f297b6ba2f`, pack `a4979fcf`, `v13-learned`, one pair/GPU. Public `ap-5g057597sJaXo6bsuIXRAl`; eval `ap-X8NPNbk8IIMQKdZlgxqU5P` (initial app creation rate-limited; retry registered 01:34). |
-| bore2-on7 Arena v2 (public + eval apps) | Bore reader precision | Devin | `cytsc0606` | 1/profile | $5/profile planning | **01:32 registered**: `sean/v4-bore-reader@467818c` (base `da204bf`), all 31 tasks × seeds 0–2 in each profile, judged. Eval `ap-pmKHTj08I06aO4NH6yIGd4` (initial app creation rate-limited; retry registered 01:34). **01:43:** stopped queued public app `ap-Akcx3VNzSaCLIUcldFZK5H` (no running container) for lean30; replacement registered before launch, starts when a priority lean30 lane releases its slot. |
+| bore2-on7 Arena v2 (public + eval apps) | Bore reader precision | Devin | `cytsc0606` | 1/profile | $5/profile planning | **01:32 registered**: `sean/v4-bore-reader@467818c` (base `da204bf`), all 31 tasks × seeds 0–2 in each profile, judged. Eval `ap-pmKHTj08I06aO4NH6yIGd4` (initial app creation rate-limited; retry registered 01:34). **01:43:** stopped queued public app `ap-Akcx3VNzSaCLIUcldFZK5H` (no running container) for lean30; preregistered replacement `ap-gzHN2KrsnBLtWk8XUqfu8t` launched after the first priority check finished. |
 | bore2-on9 gate judged-image probe | Bore reader precision | Devin | `cytsc0606` | 1, after same pin's suite | $5 planning | **01:32 registered**: `b02237a`, offline load / memory / act probe. |
 | bore2-on7 gate judged-image probe | Bore reader precision | Devin | `cytsc0606` | 1, after same pin's suite | $5 planning | **01:32 registered**: `467818c`, offline load / memory / act probe. |
 | bore2-on9 public 10-seed | Bore reader precision | Devin | `cytsc0606` | 1 | $2 planning | **01:32 registered**: `b02237a`, public `bolt_to_tray` + `bolt_and_nut_to_fixture`, seeds 0–9, judged; `ap-PSMqnY01LDSFJgIIDFICMO`. |
