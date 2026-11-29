@@ -5,7 +5,7 @@ places them with an engineered controller built on the simulator's exact kinemat
 
 **Best official score: 88.98** (EngineExchange #383, scored Sun 29 Nov 2026, 11:53 London).
 Details and history in [Results](#results). One-page summary (architecture, data, evaluation, tech stack):
-[`docs/one-pager.md`](docs/one-pager.md).
+[`docs/one-pager.pdf`](docs/one-pager.pdf) (source [`docs/one-pager.md`](docs/one-pager.md)).
 
 What makes it different:
 - **Learned where it must generalise, engineered where the physics is known.** Small learned networks read the

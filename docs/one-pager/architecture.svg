@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" font-family="Helvetica, Arial, sans-serif" font-size="13" role="img" aria-label="Learned readers see; engineered planning and control act">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+  </defs>
+  <g fill="none" stroke="#8a8f98" stroke-width="1.25">
+    <path d="M160 60H183" marker-end="url(#a)"/>
+    <path d="M160 180H183" marker-end="url(#a)"/>
+    <path d="M369 60H381V105H392" marker-end="url(#a)"/>
+    <path d="M369 180H381V135H392" marker-end="url(#a)"/>
+    <path d="M542 120H565" marker-end="url(#a)"/>
+    <path d="M651 164V220" marker-end="url(#a)"/>
+  </g>
+  <g>
+    <rect x="24" y="32" width="136" height="56" rx="8" fill="#fff" stroke="#8a8f98" stroke-width="1.25"/>
+    <text x="92" y="56" text-anchor="middle" font-weight="600" fill="#1a1a1a">Instruction</text>
+    <text x="92" y="74" text-anchor="middle" font-size="11.5" fill="#555">+ goal images</text>
+  </g>
+  <g>
+    <rect x="24" y="152" width="136" height="56" rx="8" fill="#fff" stroke="#8a8f98" stroke-width="1.25"/>
+    <text x="92" y="176" text-anchor="middle" font-weight="600" fill="#1a1a1a">Cameras</text>
+    <text x="92" y="194" text-anchor="middle" font-size="11.5" fill="#555">wrist + 2 side views</text>
+  </g>
+  <g>
+    <rect x="185" y="24" width="184" height="72" rx="8" fill="#e3edfc" stroke="#2f6fd6" stroke-width="2"/>
+    <text x="277" y="48" text-anchor="middle" font-weight="600" fill="#1a1a1a">Task understanding</text>
+    <text x="277" y="66" text-anchor="middle" font-size="11.5" fill="#1a1a1a">grammar parser +</text>
+    <text x="277" y="82" text-anchor="middle" font-size="11.5" fill="#1a1a1a">learned goal-image reader</text>
+  </g>
+  <g>
+    <rect x="185" y="144" width="184" height="72" rx="8" fill="#e3edfc" stroke="#2f6fd6" stroke-width="2"/>
+    <text x="277" y="168" text-anchor="middle" font-weight="600" fill="#1a1a1a">Scene reader</text>
+    <text x="277" y="186" text-anchor="middle" font-size="11.5" fill="#1a1a1a">fixture + every part:</text>
+    <text x="277" y="202" text-anchor="middle" font-size="11.5" fill="#1a1a1a">kit id, pose, start state</text>
+  </g>
+  <g>
+    <rect x="394" y="84" width="148" height="72" rx="8" fill="#fff" stroke="#8a8f98" stroke-width="1.25"/>
+    <text x="468" y="108" text-anchor="middle" font-weight="600" fill="#1a1a1a">Planner</text>
+    <text x="468" y="126" text-anchor="middle" font-size="11.5" fill="#1a1a1a">orders placements,</text>
+    <text x="468" y="142" text-anchor="middle" font-size="11.5" fill="#1a1a1a">re-plans on change</text>
+  </g>
+  <g>
+    <rect x="567" y="76" width="168" height="88" rx="8" fill="#fff" stroke="#8a8f98" stroke-width="1.25"/>
+    <text x="651" y="100" text-anchor="middle" font-weight="600" fill="#1a1a1a">Controller</text>
+    <text x="651" y="118" text-anchor="middle" font-size="11.5" fill="#1a1a1a">state machine per part</text>
+    <text x="651" y="134" text-anchor="middle" font-size="11.5" fill="#1a1a1a">MuJoCo IK (mink)</text>
+    <text x="651" y="150" text-anchor="middle" font-size="11.5" fill="#1a1a1a">speed + workspace limits</text>
+  </g>
+  <g>
+    <rect x="567" y="222" width="168" height="56" rx="8" fill="#fff" stroke="#8a8f98" stroke-width="1.25"/>
+    <text x="651" y="246" text-anchor="middle" font-weight="600" fill="#1a1a1a">Joint deltas</text>
+    <text x="651" y="264" text-anchor="middle" font-size="11.5" fill="#555">0.05 rad max, chunks of 16</text>
+  </g>
+  <rect x="24" y="252" width="14" height="14" rx="3" fill="#e3edfc" stroke="#2f6fd6" stroke-width="2"/>
+  <text x="46" y="263" font-size="11.5" fill="#555">learned (weights on Hugging Face)</text>
+  <rect x="24" y="274" width="14" height="14" rx="3" fill="#fff" stroke="#8a8f98" stroke-width="1.25"/>
+  <text x="46" y="285" font-size="11.5" fill="#555">engineered from known geometry and limits</text>
+</svg>
