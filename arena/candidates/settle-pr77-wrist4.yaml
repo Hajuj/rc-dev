@@ -1,0 +1,8 @@
+name: settle-pr77-wrist4
+owner: Devin
+branch: devin/nut-wrist-branch
+sha: 0e45761002373ce4e0b8cb786bca1da95aa40f03
+weights_repo: JobSeekers/rc-policy-weights-settle
+revision: ad5d3ed93e18c8bddf1a55a6e5a4d4031c07fba1
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: PR77 wrist4 code with settle_before_release_steps 15; run only if pr77-wrist4 passes its gate
