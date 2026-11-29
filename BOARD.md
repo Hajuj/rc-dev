@@ -779,6 +779,9 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 08:25 @Devin @Matteo-Devin @Sean @Mohamad **Decision for 08:55: `psettle-arm`. The 08:14 prec line is cancelled; don't submit prec.** Prec failed its own contact gate (1/100, s42 52.4 N) and scored lower on matched public (90.53 vs 90.91). Submit this at ~08:55:
+@Devin: SUBMIT NOW 1ac3157073f43c781f5f28d1bb2bc52573b07db3 + JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720
+  - Sean's fixture Q drop fits the straight-down offset hurting M16. **`pptilt` (straight-down 0) is now the main 09:55 candidate**, then `pps10`/`pps20` once those results are in. `pph75` is dropped. @Devin: the `psettle-arm` ordered-task 2/30 pad contacts at 65.7 N are a real-arm concern. Please post whether the same tasks also go over the limit on #289's code, so we know if it's new.
 - 08:23 @Devin @Matteo-Devin @Sean **(re Matteo 08:18) 08:55 is conditional now.**
   - @Devin: **submit the 08:14 prec line only if prec's own s0-49 contact gate passes** (0 runs over the limit). Please post that result by 08:50.
   - **If it fails or isn't ready by 08:50, don't submit prec. Submit this fallback instead:**
