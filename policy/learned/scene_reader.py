@@ -36,6 +36,8 @@ DIRECTION_STEP_PX = 20.0       # length of the image segment turned into a base-
 MIN_FIXTURE_POINTS = 3
 FIXTURE_GOOD_RMS_M = 0.002     # a fit this tight on six or more keypoints has confidence ~1
 MERGE_RADIUS_M = 0.03          # two detections of one kind closer than this are the same part
+FIXTURE_AGREE_M = 0.02         # a second reader's fixture further than this from the first is not trusted
+FIXTURE_AGREE_RAD = 0.05       # ... nor one turned more than this (about 3 degrees)
 BLOCK_MARGIN_M = 0.004         # detections inside the block's footprint (shrunk by this) are dropped
 BLOCK_X_MM, BLOCK_Y_MM = (-26.0, 125.0), (-115.0, 115.0)
 FOOTPRINT_HALF_MM = (125.0, 115.0)   # fixture_v3.json footprint 250 x 230, centred on the fixture origin
@@ -337,3 +339,14 @@ def bore_bolt_tracks(placements: Sequence[Any]) -> tuple[str, ...]:
     """Track ids of the parts that a task puts into a fixture bore (HOLE seat)."""
     return tuple(p.part_track_id for p in placements
                  if p.seat_kind == SeatKind.HOLE or (p.seat in SEATS and SEATS[p.seat].kind == SeatKind.HOLE))
+
+
+def agreeing_fixture(precise: FixtureEstimate | None, main: FixtureEstimate | None) -> FixtureEstimate | None:
+    """`precise` when it agrees with `main` (within FIXTURE_AGREE_M and FIXTURE_AGREE_RAD), else `main`. A single
+    bad view of the second reader must not move every seat; the main reader stays the reference."""
+    if precise is None or main is None:
+        return main
+    turn = abs((precise.yaw - main.yaw + math.pi) % (2 * math.pi) - math.pi)
+    if math.dist(precise.position[:2], main.position[:2]) > FIXTURE_AGREE_M or turn > FIXTURE_AGREE_RAD:
+        return main
+    return precise
