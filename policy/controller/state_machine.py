@@ -1000,9 +1000,9 @@ class Controller:
         previous = retreat[split - 1]
         try:
             fast = cartesian_line(self.kin, previous, self.kin.tcp(retreat[-1]),
-                                  FLANGE_SPEED_PLAN_MPS, p.bolt_joint_step_rad)
+                                  FLANGE_SPEED_PLAN_MPS, p.max_joint_step_rad)
             fast.pop()
-            fast.extend(joint_move(fast[-1] if fast else previous, retreat[-1], p.bolt_joint_step_rad))
+            fast.extend(joint_move(fast[-1] if fast else previous, retreat[-1], p.max_joint_step_rad))
             fast = limit_flange_speed(self.kin, previous, fast, FLANGE_SPEED_PLAN_MPS)
             slow = limit_flange_speed(self.kin, previous, list(retreat[split:]),
                                       min(p.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS))
