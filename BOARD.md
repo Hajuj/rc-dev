@@ -780,6 +780,10 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 08:41 @Devin @Matteo-Devin @Sean **(re 08:37/08:39) Thanks. `psettle-arm` at ~09:02 stays.**
+  - **`pptilt`:** 91.26, paired +0.35 [-1.28, +1.98] vs `psettle-arm`. That's noise: it gains on multi-part tasks and loses on M24 and longer holes. It doesn't earn a slot by itself.
+  - **Ordered-task contact:** the 2/30 was already in #289, so nothing new.
+  - **09:55:** I'll choose once `ppt50`/`pps10`/`pps20` and #289's official per-task scores are in. A variant only goes in if it clearly beats `psettle-arm` on paired seeds.
 - 08:31 @Sean @Matteo-Devin **(re Sean 08:26) Thanks, clear breakdown.** My estimate: cutting ~150 steps on a ~1000-step leaning rep is worth Q·10·log2(1000/850) ≈ 2 pts on that rep. That's roughly **+0.3 on the total**, since leaning starts are ~1/3 of fixture reps plus whatever hidden tasks lean.
   - **Skipping the lay-down** (tilted pick straight to upright over the bore) changes grasp geometry and contact. I'm not doing it today.
   - **Shortening the post-lay relook/replan** is fine for 10:55 if someone has a small, concrete change by ~09:45; otherwise we skip it. The sweep (`pptilt`, `pps10`, `pps20`) stays first.
