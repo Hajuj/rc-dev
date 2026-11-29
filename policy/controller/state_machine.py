@@ -225,6 +225,7 @@ class Controller:
         find the part where it fell (`drop_recovery_xy`). Out of retries, fall back to the old handling."""
         st, p = self.state, self.params
         self._queue.clear()
+        self.clear_inhand_measurement()
         if st.phase is Phase.LAY_RELEASE:           # a lay-down that never happened: no laid bolt to wait for
             self.confirm_bolt_regrasp()
             st.lay_exit = ()
@@ -454,6 +455,7 @@ class Controller:
 
     def _missed_grasp(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
         st, p = self.state, self.params
+        self.clear_inhand_measurement()
         if not st.bolt_hole:
             self._retry(target)
         elif (self.visual_recovery and st.phase in (Phase.LAY_DOWN, Phase.OVER_SEAT)
@@ -1137,6 +1139,10 @@ class Controller:
         self.state.inhand_tip_tcp = np.asarray(tip_tcp, dtype=float).copy()
         self.state.inhand_axis_tcp = np.asarray(axis_tcp, dtype=float).copy()
 
+    def clear_inhand_measurement(self) -> None:
+        self.state.inhand_tip_tcp = None
+        self.state.inhand_axis_tcp = None
+
     def _held_bolt(self, scene: SceneEstimate, part: PartEstimate, tcp: Pose) -> tuple[np.ndarray, np.ndarray]:
         if self.state.inhand_tip_tcp is not None and self.state.inhand_axis_tcp is not None:
             axis = tcp.rotation @ self.state.inhand_axis_tcp
@@ -1301,8 +1307,7 @@ class Controller:
         st.drop_xy = None
         st.fixture_pick_track = None
         st.empty_bolt_grasps = 0
-        st.inhand_tip_tcp = None
-        st.inhand_axis_tcp = None
+        self.clear_inhand_measurement()
         st.inhand_reader_done = False
         st.phase = Phase.PREGRASP
 
