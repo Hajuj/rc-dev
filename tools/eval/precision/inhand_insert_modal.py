@@ -27,7 +27,7 @@ def run_shard(jobs: list[tuple[str, int]], weights_repo: str, revision: str, pro
     from tools.hf_pull import pull
 
     weights, sha = pull(weights_repo, revision, out_dir="/tmp/weights-inhand-eval")
-    os.environ["RC_WEIGHTS_DIR"] = weights
+    os.environ["RC_WEIGHTS_DIR"] = str(weights)
     install_capture_wrapper()
     from policy.learned.scene_policy import ScenePolicy
 
