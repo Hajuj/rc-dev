@@ -704,21 +704,27 @@ def _contact_check(result: dict[str, Any]) -> dict[str, Any]:
     return {"status": check["status"], "detail": check["detail"]}
 
 
+CARRIED_FAIL_NOTE = " (kept from the last gate"
+
+
 def carried_gate(gate: dict[str, Any] | None, result: dict[str, Any]) -> dict[str, Any] | None:
-    """A gate verdict carried over a re-evaluation is only as good as the episodes it was given on: every check
-    computed from the episodes (`safety_checks`: stops, peaks, /act budget, policy failures, contact loads,
-    completeness) is recomputed on the new result, and the verdict with them. Checks that do not depend on the
-    episodes (pytest, selftest, ee probe, judged image, origin) are carried. A contact FAIL is cleared only by
-    measured episodes, never by a re-run without the probe."""
+    """A gate verdict carried over a re-evaluation can only get worse. Every check computed from the episodes
+    (`safety_checks`: stops, peaks, /act budget, policy failures, contact loads, completeness) is recomputed on the
+    new result, so a new failure shows at once. A check that had failed stays failed until `arena gate` runs again:
+    the new episodes may come from a run that could not show the failure (no contact probe, protective stops only
+    measured). Checks that do not depend on the episodes (pytest, selftest, ee probe, judged image, origin) are
+    carried."""
     if not gate:
         return gate
     old = gate.get("checks") or {}
-    fresh = safety_checks(result)
-    was = old.get("contact_loads") or {}
-    if (fresh.get("contact_loads") or {}).get("status") == "SKIP" and was.get("status") == "FAIL":
-        fresh["contact_loads"] = {"status": "FAIL", "detail": f"{was.get('detail', '')} (kept: the newer episodes "
-                                                              "have no contact data)"}
-    checks = {**old, **fresh}
+    checks = dict(old)
+    for key, check in safety_checks(result).items():
+        was = old.get(key) or {}
+        if was.get("status") == "FAIL" and check["status"] != "FAIL":
+            kept = str(was.get("detail", "")).split(CARRIED_FAIL_NOTE)[0]
+            check = {"status": "FAIL", "detail": f"{kept}{CARRIED_FAIL_NOTE}; the re-evaluation reads "
+                                                 f"{check['status']}, run `arena gate` to clear it)"}
+        checks[key] = check
     failed = [k for k, v in checks.items() if v["status"] == "FAIL"]
     pending = [k for k, v in checks.items() if v["status"] == "PENDING"]
     return {**gate, "verdict": "FAIL" if failed else ("PENDING" if pending else "PASS"), "failed": failed,

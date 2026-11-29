@@ -412,7 +412,7 @@ def _arena_result(contact: list[dict | None], act_s: float = 1.0, lost: int = 0)
     return {"episodes": rows, "metrics": arena.summarize(rows), "expected": len(rows) + lost, "complete": True}
 
 
-def test_a_carried_gate_verdict_follows_the_new_episodes(monkeypatch) -> None:
+def test_a_carried_gate_verdict_only_gets_worse(monkeypatch) -> None:
     from tools.eval import arena
 
     monkeypatch.setattr(arena, "load_banked", lambda: None)
@@ -427,13 +427,21 @@ def test_a_carried_gate_verdict_follows_the_new_episodes(monkeypatch) -> None:
     assert stored["verdict"] == "PASS"  # the stored dict is not edited in place
     assert arena.carried_gate(stored, clean)["verdict"] == "PASS"
     assert arena.carried_gate(stored, plain)["verdict"] == "PASS"  # no probe before or after: nothing changes
-    assert arena.carried_gate(failed, plain)["verdict"] == "FAIL"  # a re-run without the probe clears nothing
-    assert arena.carried_gate(failed, clean)["verdict"] == "PASS"  # measured clean episodes do
+    slow = arena.carried_gate(stored, _arena_result([peaks(pad_head_force_n=5.0)], act_s=arena.ACT_GATE_S + 1.0))
+    assert slow["verdict"] == "FAIL" and slow["failed"] == ["act_budget"]  # a new failure shows at once
     assert arena.carried_gate(None, violating) is None
 
-    # Clean contact loads do not clear a candidate whose new episodes break another episode check.
-    slow = arena.carried_gate(failed, _arena_result([peaks(pad_head_force_n=5.0)], act_s=arena.ACT_GATE_S + 1.0))
-    assert slow["verdict"] == "FAIL" and slow["failed"] == ["act_budget"]
+    # A re-evaluation alone never clears a failure: only `arena gate` does.
+    assert arena.carried_gate(failed, plain)["verdict"] == "FAIL"  # a re-run without the probe
+    kept = arena.carried_gate(failed, clean)  # even measured clean episodes
+    assert kept["verdict"] == "FAIL" and kept["failed"] == ["contact_loads"]
+    assert "88.0" in kept["checks"]["contact_loads"]["detail"] and "arena gate" in kept["checks"]["contact_loads"]["detail"]
+    again = arena.carried_gate(kept, clean)
+    assert again["checks"]["contact_loads"]["detail"] == kept["checks"]["contact_loads"]["detail"]  # note added once
+    stopped = {"verdict": "FAIL", "failed": ["stops"], "pending": [],
+               "checks": {"stops": {"status": "FAIL", "detail": "2 protective stops (banked 0)"}}}
+    measure_only = arena.carried_gate(stopped, clean)  # e.g. a re-run that only measured, with no stop to count
+    assert measure_only["verdict"] == "FAIL" and measure_only["failed"] == ["stops"]
     legacy = {"verdict": "FAIL", "failed": ["pytest"], "pending": [],
               "checks": {"pytest": {"status": "FAIL", "detail": "1 failed"}}}
     assert arena.carried_gate(legacy, clean)["verdict"] == "FAIL"  # checks that do not depend on episodes are carried
