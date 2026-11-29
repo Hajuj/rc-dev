@@ -17,7 +17,7 @@ from policy.learned.scene_geometry import (  # noqa: E402
 from policy.learned.scene_net import HEADS, IMAGE_SIZE, STATES, STRIDE  # noqa: E402
 from policy.learned.scene_reader import (  # noqa: E402
     PartDetection, SceneReader, bore_bolt_tracks, decode, merge_detections, part_estimate, refreshed, scene_estimate,
-    with_bore_poses)
+    agreeing_fixture, with_bore_poses)
 
 FIXTURE = ((0.56, 0.02), -1.34)
 
@@ -217,3 +217,13 @@ def test_bore_poses_ignore_far_or_mismatched_detections():
     other_kit = [_detection("bolt_m24x70", (0.701, -0.30), state="lying")]
     for detections in (far, other_state, other_kit, []):
         assert with_bore_poses(scene, ("part0",), detections) == scene
+
+
+def test_agreeing_fixture_trusts_the_precise_reader_only_when_close():
+    main = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 3.10)
+    near = FixtureEstimate((0.565, 0.018, TABLE_Z_M), -3.15)          # 0.03 rad across the wrap
+    assert agreeing_fixture(near, main) is near
+    assert agreeing_fixture(FixtureEstimate((0.60, 0.02, TABLE_Z_M), 3.10), main) is main
+    assert agreeing_fixture(FixtureEstimate((0.56, 0.02, TABLE_Z_M), 3.0), main) is main
+    assert agreeing_fixture(None, main) is main
+    assert agreeing_fixture(near, None) is None

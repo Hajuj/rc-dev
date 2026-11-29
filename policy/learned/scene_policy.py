@@ -84,6 +84,7 @@ class Episode:
     fixture: Any = None
     detections: list = field(default_factory=list)
     bore_detections: list = field(default_factory=list)   # the bore reader's, for bolts going into a bore
+    bore_fixture: Any = None                  # the bore reader's fixture: bore centres come from it
     goal_state: Any = None
     instruction: str = ""
     scene: SceneEstimate | None = None
@@ -301,6 +302,7 @@ class ScenePolicy(Policy):
         bore = self.bore_reader.read(image, camera) if self.bore_reader is not None else None
         if bore is not None:
             ep.bore_detections = merge_detections(ep.bore_detections, bore.parts)
+            ep.bore_fixture = better_fixture(ep.bore_fixture, bore.fixture)
         return reading
 
     def _first_look(self, ep: Episode, obs: Mapping[str, Any]) -> None:
@@ -315,20 +317,22 @@ class ScenePolicy(Policy):
 
     def _bind(self, ep: Episode, step: int) -> None:
         from policy.learned.goal_reader import combine
-        from policy.learned.scene_reader import bore_bolt_tracks, scene_estimate, with_bore_poses
+        from policy.learned.scene_reader import agreeing_fixture, bore_bolt_tracks, scene_estimate, with_bore_poses
         from policy.taskspec import parse
 
         if ep.fixture is None:
             _log(f"{ep.episode_id}: no fixture estimate; holding")
             return
-        ep.scene = scene_estimate(ep.fixture, ep.detections)
+        # The precise reader's fixture places the bores (2-2.5 mm clearance); the main reader's is the fallback.
+        fixture = agreeing_fixture(ep.bore_fixture, ep.fixture)
+        ep.scene = scene_estimate(fixture, ep.detections)
         parsed = parse(ep.instruction, ep.scene)
         ep.spec = combine(parsed, ep.goal_state, ep.scene)
         if ep.bore_detections:
             ep.scene = with_bore_poses(ep.scene, bore_bolt_tracks(ep.spec.placements), ep.bore_detections)
         goal = "none" if ep.goal_state is None else f"{ep.goal_state.confidence:.2f}"
-        _log(f"{ep.episode_id} step {step}: fixture ({ep.fixture.position[0]:.3f}, {ep.fixture.position[1]:.3f}) "
-             f"yaw {ep.fixture.yaw:.3f} conf {ep.fixture.confidence:.2f}; parts "
+        _log(f"{ep.episode_id} step {step}: fixture ({fixture.position[0]:.3f}, {fixture.position[1]:.3f}) "
+             f"yaw {fixture.yaw:.3f} conf {fixture.confidence:.2f}{' (bore reader)' if fixture is ep.bore_fixture else ''}; parts "
              f"[{', '.join(f'{p.track_id}={p.part_id}/{p.start_state.value}' for p in ep.scene.parts)}]; goal reader "
              f"{goal}; placements [{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in ep.spec.placements)}]")
 
