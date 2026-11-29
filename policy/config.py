@@ -125,6 +125,8 @@ class ControllerParams:
     bolt_grip_table_interference_m: float = 0.0015
     bolt_short_grasp_fraction: float = 0.34
     bolt_max_insert_depth_m: float = 0.014
+    bolt_jaw_center_tilt_z: float = -0.99
+    bolt_jaw_center_min_axis_x: float = 0.85
     bolt_fixture_wall_m: float = 0.004
     bolt_fixture_tray_height_m: float = 0.022
     bolt_collision_margin_m: float = 0.003
