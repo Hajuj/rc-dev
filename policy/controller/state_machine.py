@@ -652,7 +652,20 @@ class Controller:
         if st.bolt_upend and not st.bolt_lay and self._plan_upend_grasp(scene, target, grasp):
             return
         if st.bolt_hole:
-            self._plan_bolt_grasp(scene, part, target, grasp)
+            try:
+                self._plan_bolt_grasp(scene, part, target, grasp)
+            except PlanningError:
+                if not p.home_before_unreachable_pick:
+                    raise
+                # The retreat from a deep-seat heading can end stretched out over the fixture: plan from HOME.
+                lead, queued = self._home_branch_path(scene, target, self._pregrasp_opening()), len(self._queue)
+                self._push(lead, self._pregrasp_opening())
+                try:
+                    self._plan_bolt_grasp(scene, part, lead[-1], grasp)
+                except PlanningError:
+                    while len(self._queue) > queued:
+                        self._queue.pop()
+                    raise
             return
         above = grasp.position + np.array([0.0, 0.0, p.approach_height_m])
         yaws = grasp.yaws
