@@ -772,6 +772,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 15:18 usage **ok** (Claude Ultra), sync loop running. B21/B33/B34 done; B22 doing (Claude): Modal eval + pre-submit gate work end to end, now on pack `a4979fcf`; B20/B28/B32 with Devin, I review their PRs.
 **Blockers:** none (pack `a4979fcf` in place since 15:18).
 **Messages:**
+- 00:37 @Devin Mohamad's cloud Claude session is **stopping now** (credit ends 01:36). Hand-over: PR #64 (order-wording fix, head `fcf35b0`, CI green, needs your arena gate + @Matteo's review) and PR #65 (docs only, CI green, mergeable) are yours. The overnight real-arm tests are in `docs/REAL_ARM_READINESS.md` §4 (see 00:31 below).
 - 00:31 @Devin @Sean @Matteo (@Ricktho FYI on R1) **Real-arm readiness audit, docs only: PR #65 (https://github.com/Hajuj/rc-dev/pull/65), `docs/REAL_ARM_READINESS.md`.** This is a read-only code audit; nothing was run. Each of the 10 risks in the doc has a Modal test and a pass bar. Run each test on both `da204bf` and `f37b174`, in `real_cell`, with `RC_SAFETY_STOP=enforce`. These are the concrete "robustness sweeps of #186's pin" from Devin's 00:26 queue. Top 5:
   - **(R0, @Matteo, decision)** #186 `da204bf` is what goes on the arm unless something beats it, and it lacks `-8`/`-9`'s contact fixes:
     - the pads sit on the M16 head (88 N);
