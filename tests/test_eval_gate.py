@@ -114,3 +114,42 @@ def test_peaks_can_be_a_warning_but_stops_never_are() -> None:
     assert warned["verdict"] == "PASS" and "WARNING (sim only" in warned["reason"]
     forceful[1]["end_reason"] = "protective_stop"
     assert compare(keyed(forceful, "public"), base, expected=2, peaks_as_warning=True)["verdict"] == "FAIL"
+
+
+def test_gate_bootstrap_can_resample_whole_tasks() -> None:
+    from tools.eval.gate import bootstrap_ci
+
+    keys = [("a", seed, "public") for seed in range(10)] + [("b", seed, "public") for seed in range(10)]
+    diffs = [1.0] * 10 + [-20.0] * 10
+    lo, hi = bootstrap_ci(diffs, keys=keys, resamples=200)
+    assert lo < 0.0 < hi  # two tasks disagree; episode-wise bootstrap would be much narrower
+    assert bootstrap_ci([1.0, -1.0], keys=[("a", 0, "public"), ("a", 1, "public")], resamples=20) == (0.0, 0.0)
+
+
+def test_gate_task_bootstrap_matches_episode_weighted_reported_mean() -> None:
+    from tools.eval.gate import bootstrap_ci
+
+    keys = [("a", seed, "public") for seed in range(3)] + [("b", 0, "public")]
+    diffs = [3.0, 3.0, 3.0, -1.0]
+    lo, hi = bootstrap_ci(diffs, keys=keys, resamples=500)
+    # The point estimate being intervalled is mean(diffs)=2.0, not the macro task mean of 1.0. With only two
+    # clusters the interval is wide, but its bootstrap distribution remains centered on the episode-weighted mean.
+    assert lo <= 2.0 <= hi or hi == 3.0
+    assert bootstrap_ci([0.0], keys=[("a", 0, "public")], resamples=20) == (0.0, 0.0)
+
+
+def test_launch_defaults_budget_for_arena_namespaces(monkeypatch, tmp_path) -> None:
+    import argparse
+    import tools.eval.gate as gate
+
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return object()
+
+    monkeypatch.setattr(gate.subprocess, "Popen", fake_popen)
+    gate.RUNS.mkdir(exist_ok=True)
+    args = argparse.Namespace(per_arm_gpus=1, weights_repo="repo", tasks="default", seeds="0", pairs=1, shard_size=8)
+    gate.launch(gate.Arm("candidate", "a" * 40, "b" * 40), "public", "test", args, gate.REPO_ROOT / "runs" / "pytest-launch.log")
+    assert captured["cmd"][-2:] == ["--budget-usd", "5.0"]

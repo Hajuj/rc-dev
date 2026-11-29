@@ -13,6 +13,7 @@ measurements, clamped reps, `/act` p95, max `/act` seconds per rep), saves `runs
 | `packs.py` | one `--task-packs` dir = `tools/tasks_extra/*.json` + `profiles/eval.json` (B33) |
 | `shards.py` | task lists, seed specs, shards, judged-image package pins (no Modal; tested) |
 | `gate.py` | pre-submit gate: candidate vs last submission on the same tasks/seeds/profiles, PASS / FAIL / INCONCLUSIVE |
+| `feature_gate.py` | paired feature-selection comparisons for small changes: task-clustered bootstrap CIs, completion losses, Q/steps, safety; plus the screening/final seed plan |
 
 ## Pre-submit gate (run before every hourly submission)
 
@@ -31,8 +32,34 @@ Runs every (arm, profile) as one `modal_eval` run at once (~$0.007 per episode: 
 seeds and profile (so the last submission's arm is usually free). PASS = strictly better on mean points, then
 completion, mean Q on completions, fewer median steps, **and** no more protective stops and no more reps over the real
 arm's force/momentum/power limits than the last submission (a safety regression is a FAIL whatever the points),
-and no candidate rep at the 60 s `/act` budget. The report adds the paired bootstrap 95% CI of the points difference. Exit code 0 only on PASS. Report: `runs/<HHMM>-gate/report.md`.
+and no candidate rep at the 60 s `/act` budget. The report adds the paired task-bootstrap 95% CI of the points
+difference (whole tasks are resampled because seeds of one task are correlated). Exit code 0 only on PASS. Report:
+`runs/<HHMM>-gate/report.md`.
 `--dry-run` prints which arms are cached and which would launch (with the GPU split), without starting anything.
+
+## Feature selection for small changes
+
+Use `feature_gate.py` to compare one fixed baseline with independent small changes and later combinations, without
+treating a single high arena rank as proof:
+
+```sh
+python -m tools.eval.feature_gate seed-plan
+python -m tools.eval.feature_gate compare \
+    --baseline runs/<base>/episodes.json \
+    --candidate shorter-relook=runs/<change>/episodes.json \
+    --candidate combined=runs/<combined>/episodes.json
+```
+
+The default seed plan is screening 200-209 and final 300-319; `seed-plan` scans local `runs/` metadata and warns if those
+seeds have already been used. Screening is for feature selection; final seeds are used once per finalist. The comparison
+pairs `(task, seed, profile)`, bootstraps whole tasks, and reports points, completion, jointly completed Q/steps, gained
+and lost completions, protective stops, force/momentum/power peaks, `/act` overruns and per-task rows. Evidence labels are
+not submission approval: positive small effects still need the agreed final seeds, arena, public, contact and pre-submit
+checks on the exact commit and weights.
+
+Use runs with the same pack, runtime, room and step limit (both default or both the same explicit override).
+With a saved task/seed plan, missing or unplanned episodes are reported even when both arms returned the
+same partial subset. Policy failures and `/act` overruns in either arm block positive evidence.
 
 ## Modal (the default for real numbers)
 
@@ -70,6 +97,15 @@ uv run --no-project --python 3.12 --with httpx==0.28.1 --with safetensors --with
 
 Native engine: `cd pack/engine && MUJOCO_GL=cgl .venv/bin/python -m rc_engine --port 8091 --task-packs <dir from
 python -m tools.eval.packs>`.
+
+For comparable local artifacts, start the engine from the same contestant pack with matching task assets and
+settings, add `--with huggingface_hub` to the `uv run` command, and replace `--weights <dir>` with
+`--weights-ref OWNER/REPO@<40-character SHA>`. The evaluator snapshots the clean checkout's policy, SDK and
+manifest at the recorded commit, pulls the immutable weights, and starts that policy on its own loopback port.
+It records a native-runtime fingerprint from the evaluator's Python/platform/packages and the engine's `/readyz`
+build. Compare local runs against the same native setup, not against Modal images. Existing
+arbitrary `--weights <dir>` or external `--policy URL` smoke runs lack verifiable policy provenance and are not
+feature-gate inputs.
 
 Peak memory is not measured by either path: the judged-image check before every submission is the pack's practice
 tool (`pack/contestants/PRACTICE.md`, B25).

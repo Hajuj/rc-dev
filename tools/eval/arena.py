@@ -488,7 +488,7 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
         workers = min(gpus, len(todo))
         per_arm = gpus // workers
         args = argparse.Namespace(per_arm_gpus=per_arm, weights_repo=cand.weights_repo, tasks=",".join(tasks),
-                                  seeds=",".join(map(str, seeds)), pairs=pairs, shard_size=shard_size)
+                                  seeds=",".join(map(str, seeds)), pairs=pairs, shard_size=shard_size, budget_usd=5.0)
         stamp = time.strftime("%H%M%S")
         print(f"[arena] {cand.tag}: running {', '.join(todo)} ({len(tasks) * len(seeds)} episodes each, "
               f"{per_arm} GPUs each)", flush=True)
