@@ -183,3 +183,16 @@ Both candidate and `6fd3219` control use `JobSeekers/rc-policy-weights-pptilt@22
 | Arena eval | `ap-IwhOsoii7vPUtMbCdMepjn` | 91/93 | 90.35 | .84 | 290 | 174.7 | M30×100 position ×11, M24×70 position ×8 |
 
 Matched control apps: `ap-vPvq0bMo6FByX77DtOzM82`, `ap-TSolVabv0tIA19Mo5jMec9`, `ap-m54M0o9GJTviBpIkmbXn0z`. No candidate clamps, stops or infra errors. Public steps, completions and scores to 0.01 matched per seed. Arena public control 93/93, 92.67; eval control 91/93, 90.39. Arena shape-balanced ranked 93.909 vs 93.890, both 178/180; paired task-bootstrap +0.018 [−0.032,+0.064] using rounded control scores. No completion switches across 226 paired reps. Candidate files: `rc-m16-eval/runs/1203-jaw-on-6fd-public`, `1204-jaw-on-6fd-arena-public` and `1204-jaw-on-6fd-arena-eval`.
+
+
+### Camera-pose regrasp (`d7c9634`), dropped
+
+Control `6fd321944dd99ae97d34b839b8a493cf775095e0` and candidate `d7c96346759a8c4b483919a5852018bee70df556` use `JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`, learned v13, hajuj L40S/EGL, pack `a4979fcf`. Paired results use the hajuj controls. Candidate telemetry below uses the runner report. Peak memory was unmeasured.
+
+| Suite | Seeds | Completed, control → candidate | Mean points | Mean step delta on joint completions | Candidate Q | Median steps | Limits | /act p95 |
+|---|---|---|---|---|---|---|---|---|
+| Public fixture and tray, enforce | 0–19 | 40/40 → 40/40 | 92.075 → 92.155 | −5.98 | .900 | 308 | M16 bolt position ×10, M30 nut position ×7 | 206.5 ms |
+| Arena public, 31 tasks, measure | 0–2 | 93/93 → 93/93 | 92.602 → 93.055 | −5.01 | .902 | 286 | M16 bolt position ×7, M24 bolt position ×7 | 171.9 ms |
+| Arena eval, 31 tasks, measure | 0–2 | 91/93 → 89/93 | 90.445 → 88.933 | −7.90 | .849 | 285 | M30 bolt position ×11, M24 bolt position ×6 | 153.9 ms |
+
+Ranked Arena shape-balanced score **93.889 → 93.494**, with **178/180 → 176/180** completions and paired task-bootstrap delta **−0.390 [−1.399, +0.342]**. Candidate timed out on eval `ex_longer_bolt_to_hole` s1 (control 670 steps) and `ex_two_bolts_any_order` s1 (control 1,186 steps). Both losses were reproduced against the same-workspace control. Candidate recorded zero stops, clamped reps and reps at or above 150 N, with 44.90 N peak TCP. Candidate apps `ap-noNFmnbD4OUOIZBrtZZzHU`, `ap-uP52IHy0b4aU2g3jNPvOm9`, `ap-m7c8YNZEyW3DsXLGRtPtse`. Control apps `ap-vPvq0bMo6FByX77DtOzM82`, `ap-TO1VHYSZtOVTxEyhdPKjFE`, `ap-UWfA311VmRRE1RmetkFc1F`.
