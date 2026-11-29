@@ -85,6 +85,10 @@ class ControllerParams:
     # fixture-side grasp and swept closure check of a re-look: the ordinary standing grasp closes on it without
     # lifting it, and the empty try costs 150-300 steps (two-bolt tasks then run out of steps). 0 = ordinary first.
     bolt_guarded_first_pick: int = 1
+    # 1 = after a bolt grasp that came up empty the next pick waits for a fresh look at the bolt; with no
+    # accepted fresh pose the placement is skipped (as after a lay-down), never retried on the old pose.
+    # 0 = the retry may plan on the pose the empty grasp used.
+    bolt_fresh_pose_after_miss: int = 1
     bolt_lean_pad_hold_m: float = 0.0055
     bolt_lean_below_head_m: float = 0.006
     bolt_standing_preopen: float = 0.34

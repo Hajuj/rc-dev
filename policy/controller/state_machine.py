@@ -93,6 +93,7 @@ class ControllerState:
     bolt_reorient_retries: int = 0
     bolt_grasp_tcp: Pose | None = None
     bolt_laid_xy: tuple[float, float] | None = None
+    bolt_missed_xy: tuple[float, float] | None = None   # where a bolt stood when the grasp came up empty
     fixture_pick_track: str | None = None
     nut_toppled_xy: tuple[float, float] | None = None
     crossed_to_home_branch: bool = False    # this placement used the HOME wrist branch fallback (grasp or push)
@@ -131,11 +132,12 @@ class Controller:
     @property
     def bolt_regrasp_xy(self) -> tuple[float, float] | None:
         if self.state.phase == Phase.PREGRASP and not self._queue:
-            return self.state.bolt_laid_xy
+            return self.state.bolt_laid_xy if self.state.bolt_laid_xy is not None else self.state.bolt_missed_xy
         return None
 
     def confirm_bolt_regrasp(self) -> None:
         self.state.bolt_laid_xy = None
+        self.state.bolt_missed_xy = None
 
     def record_fixture_relook(self, spec: TaskSpec, part: PartEstimate, *, beside: bool) -> bool:
         """Accept an outside-footprint re-look only for a bolt using the guarded bore pick."""
@@ -462,6 +464,10 @@ class Controller:
             # bolt of the public assembly task lost half its episodes here, with and without ground truth.
             st.empty_bolt_grasps += 1
             st.retries += 1
+            if p.bolt_fresh_pose_after_miss and st.placement_index < len(spec.placements):
+                missed = scene.part(spec.placements[st.placement_index].part_track_id)
+                if missed is not None:
+                    st.bolt_missed_xy = (float(missed.position[0]), float(missed.position[1]))
             self._push(hold_for(target, p.release_wait_steps), OPEN)
             st.phase = Phase.PREGRASP
         elif not self._skip_failed_bolt(scene, spec, target, gripper, empty=True):
@@ -636,7 +642,11 @@ class Controller:
         elif self._into_hole(placement) or st.bolt_upend:
             if not scene.privileged and st.bolt_laid_xy is not None:
                 raise PlanningError(f"no fresh pose after laying down {part.track_id}")
-            st.bolt_laid_xy = None
+            if not scene.privileged and st.bolt_missed_xy is not None:
+                # The pose the empty grasp was planned on is not tried again: closing where the bolt no longer
+                # stands is at best another empty try and at worst a hard contact.
+                raise PlanningError(f"no fresh pose after an empty grasp of {part.track_id}")
+            st.bolt_laid_xy = st.bolt_missed_xy = None
             axis = quat_to_matrix(part.orientation)[:, 0]
             st.bolt_lay = classify_bolt(axis) != StartState.LYING
             if st.bolt_lay:
@@ -1335,6 +1345,7 @@ class Controller:
         st.drop_xy = None
         st.fixture_pick_track = None
         st.empty_bolt_grasps = 0
+        st.bolt_missed_xy = None
         st.phase = Phase.PREGRASP
 
     def _push(self, path: list[np.ndarray], grip: float) -> None:
