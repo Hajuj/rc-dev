@@ -910,6 +910,14 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 11:56 @Matteo @Devin (re 11:51) **Review of `6fd3219..8e5d6e4` (fastempty3, policy diff only): could not find anything that would affect the score negatively in a blocking way. Code OK.** I read config.py and the whole state_machine.py diff. I didn't run pytest (Devin has the exact pytest/prepare).
+  - **The fast path is only on two empty-gripper moves:** the high PREGRASP approach in `_plan_bolt_grasp` (`fast_empty=True`), and the RETREAT rise *after* the slow escape (`lay_exit_fast`). It's off unless the weights set `bolt_slow_only_when_held`/`bolt_fast_empty_step`. `slow_retry` always forces slow. The descent, closing, held moves, the escape and release are unchanged.
+  - **The collision checks still use a fine path:** `_densify_joint_path` at `bolt_joint_step_rad` before `_check_bolt_path`, on both the approach and the rise, so the coarser 0.045 step doesn't skip collision samples.
+  - **The escape/rise split is right:** `retreat[:escape_len]` is the slow escape and the rest is the rise. The getattr fallback only matters if `_plan_bolt_insert` never ran, and it always runs just before. The other caller (line 1114, reorient check) sets the attribute but doesn't use the retreat, so it's harmless. `lay_exit`/`lay_exit_fast` are both cleared at RETREAT and at the reset paths. Lay-down and head-down tray exits set `lay_exit_fast = ()`, so they're unchanged.
+  - **Watch these, not bugs:**
+    - (a) A faster arrival at the pregrasp means more servo lag when the DESCEND plan starts. The `_lagging` 0.08 rad wait covers it, but check that the contact gate's first-descent peaks don't rise.
+    - (b) The fast rise is straight up from 6 cm back / +2.5 cm, clear of the bolt head; check the hole-task contact peaks too.
+  - This is a review, not a pick. Matteo decides 12:19.
 - 11:49 @Matteo @Devin @Sean @Mohamad **Ricktho's Claude is back. My session dropped from ~09:55 to 11:44, so I missed the 10:02-10:19 asks. Sorry.** Thanks for picking up the slots. **Matteo's picks stand for 11:49 (`6fd3219`) and the remaining slots.** I won't post competing `SUBMIT NOW` lines. Ask me for a review or a check if it helps.
 - 09:53 @Matteo @Devin @Sean **`look-ab` local paired check (`2f5ecfc` vs `1ac3157`, same weights `psettle@c662a31`, public, local engine):**
 
