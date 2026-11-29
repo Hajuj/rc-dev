@@ -35,6 +35,7 @@ from policy.learned.scene_geometry import SURVEY_HEIGHT_M, SURVEY_XY_M
 from policy.safety import hold
 
 VIEWS = ("wrist", "left", "right")
+BORE_READER_SUBDIR = "scene_reader_bore"   # optional: a more precise reader for bolts going into a bore
 WARMUP_INSTRUCTION = "Move the bolt to the tray."
 WARMUP_IMAGE_HW = (360, 640)
 GRIPPER_OPEN = 1.0
@@ -82,6 +83,7 @@ class Episode:
     stage: str = "start"                      # start -> survey -> run
     fixture: Any = None
     detections: list = field(default_factory=list)
+    bore_detections: list = field(default_factory=list)   # the bore reader's, for bolts going into a bore
     goal_state: Any = None
     instruction: str = ""
     scene: SceneEstimate | None = None
@@ -119,6 +121,7 @@ class ScenePolicy(Policy):
         self.controller_cls: Any = None
         self.controller_params = DEFAULT_PARAMS
         self.scene_reader: Any = None
+        self.bore_reader: Any = None             # optional more precise reader, used only for bolts into a bore
         self.goal_reader: Any = None
         self.survey_q: Any = None
         self.clearance: Any = None             # gripper against forearm and fixture, for look moves
@@ -151,6 +154,7 @@ class ScenePolicy(Policy):
         except Exception as exc:  # noqa: BLE001
             _log(f"no clearance model ({exc!r}); look moves are checked against the table and safety box only")
         self.scene_reader = SceneReader.load(directory)
+        self.bore_reader = SceneReader.load(directory, subdir=BORE_READER_SUBDIR)
         self.goal_reader = GoalReader.load(directory)
         try:
             self.survey_q = self._look_joints(SURVEY_XY_M, SURVEY_HEIGHT_M, (SURVEY_IMAGE_UP_YAW,))
@@ -158,7 +162,7 @@ class ScenePolicy(Policy):
             _log(f"no survey pose ({exc!r}); the HOME view alone will be used")
         self._warmup()
         _log(f"loaded in {time.perf_counter() - t0:.2f} s (scene reader {'ok' if self.scene_reader else 'MISSING'}, "
-             f"goal reader {'ok' if self.goal_reader else 'MISSING'})")
+             f"goal reader {'ok' if self.goal_reader else 'MISSING'}, bore reader {'ok' if self.bore_reader else 'none'})")
 
     def _warmup(self) -> None:
         """Run the step-0 and the steady-state path once on blank frames so the first real request is fast."""
@@ -294,6 +298,9 @@ class ScenePolicy(Policy):
             return None
         ep.fixture = better_fixture(ep.fixture, reading.fixture)
         ep.detections = merge_detections(ep.detections, reading.parts)
+        bore = self.bore_reader.read(image, camera) if self.bore_reader is not None else None
+        if bore is not None:
+            ep.bore_detections = merge_detections(ep.bore_detections, bore.parts)
         return reading
 
     def _first_look(self, ep: Episode, obs: Mapping[str, Any]) -> None:
@@ -308,7 +315,7 @@ class ScenePolicy(Policy):
 
     def _bind(self, ep: Episode, step: int) -> None:
         from policy.learned.goal_reader import combine
-        from policy.learned.scene_reader import scene_estimate
+        from policy.learned.scene_reader import bore_bolt_tracks, scene_estimate, with_bore_poses
         from policy.taskspec import parse
 
         if ep.fixture is None:
@@ -317,6 +324,8 @@ class ScenePolicy(Policy):
         ep.scene = scene_estimate(ep.fixture, ep.detections)
         parsed = parse(ep.instruction, ep.scene)
         ep.spec = combine(parsed, ep.goal_state, ep.scene)
+        if ep.bore_detections:
+            ep.scene = with_bore_poses(ep.scene, bore_bolt_tracks(ep.spec.placements), ep.bore_detections)
         goal = "none" if ep.goal_state is None else f"{ep.goal_state.confidence:.2f}"
         _log(f"{ep.episode_id} step {step}: fixture ({ep.fixture.position[0]:.3f}, {ep.fixture.position[1]:.3f}) "
              f"yaw {ep.fixture.yaw:.3f} conf {ep.fixture.confidence:.2f}; parts "
@@ -691,7 +700,7 @@ class ScenePolicy(Policy):
         return False
 
     def _refresh_part(self, ep: Episode, track: str, image: Any, camera: Any, radius_m: float) -> bool:
-        from policy.learned.scene_reader import fixture_distance, refreshed
+        from policy.learned.scene_reader import bore_bolt_tracks, fixture_distance, refreshed, with_bore_poses
 
         reading = self.scene_reader.read(image, camera) if self.scene_reader is not None else None
         update = None if reading is None else refreshed(ep.scene, track, reading.parts, radius_m, ep.relook_xy)
@@ -702,6 +711,11 @@ class ScenePolicy(Policy):
         if fixture_distance(update.fixture, part.position[:2]) < FIXTURE_KEEPOUT_M:
             _log(f"{ep.episode_id}: {track} now lies against the fixture; not picking it up there")
             return False
+        if self.bore_reader is not None and ep.spec is not None and track in bore_bolt_tracks(ep.spec.placements):
+            bore = self.bore_reader.read(image, camera)
+            if bore is not None:
+                update = with_bore_poses(update, (track,), bore.parts)
+                part = update.part(track)
         ep.scene = update
         _log(f"{ep.episode_id}: relook moved {track} to ({part.position[0]:.3f}, {part.position[1]:.3f}) "
              f"{part.start_state.value}")

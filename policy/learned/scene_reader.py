@@ -19,7 +19,7 @@ from typing import Any, Sequence
 import numpy as np
 
 from policy.common.config import TABLE_Z_M
-from policy.common.kit import KIT, TRAY_FLOOR_Z, TRAY_INNER_X, TRAY_INNER_Y, PartKind
+from policy.common.kit import KIT, SEATS, TRAY_FLOOR_Z, TRAY_INNER_X, TRAY_INNER_Y, PartKind, SeatKind
 from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate, StartState
 from policy.learned.goal_state import KIT_IDS
 from policy.learned.scene_geometry import (
@@ -81,14 +81,17 @@ class SceneReader:
         self.net, self.device, self.reads_tilt, self.rectified = net, device, reads_tilt, rectified
 
     @classmethod
-    def load(cls, weights_dir: str | Path, device: str = "cpu") -> SceneReader | None:
-        """The reader from `<weights_dir>/scene_reader/`, or None when it is absent or unreadable. CPU by default:
-        it runs a few times per episode, and a CUDA context would add gigabytes to the judged peak memory."""
+    def load(cls, weights_dir: str | Path, device: str = "cpu", subdir: str = SUBDIR) -> SceneReader | None:
+        """The reader from `<weights_dir>/<subdir>/` (default `scene_reader/`), or None when it is absent or
+        unreadable. CPU by default: it runs a few times per episode, and a CUDA context would add gigabytes to the
+        judged peak memory."""
         try:
             import torch
             from safetensors.torch import load_file
 
-            folder = Path(weights_dir) / SUBDIR
+            folder = Path(weights_dir) / subdir
+            if not folder.is_dir():
+                return None
             config = json.loads((folder / "config.json").read_text())
             if list(config.get("kit_ids", KIT_IDS)) != list(KIT_IDS) or \
                     list(config.get("keypoints", FIXTURE_KEYPOINTS)) != list(FIXTURE_KEYPOINTS):
@@ -304,3 +307,33 @@ def refreshed(scene: SceneEstimate, track_id: str, detections: Sequence[PartDete
     if update is None:
         return None
     return replace(scene, parts=tuple(update if p.track_id == track_id else p for p in scene.parts))
+
+
+def with_bore_poses(scene: SceneEstimate, bore_tracks: Sequence[str], detections: Sequence[PartDetection],
+                    radius_m: float = MERGE_RADIUS_M) -> SceneEstimate:
+    """`scene` with each bolt in `bore_tracks` moved to the nearest detection of the same kit id and start state
+    within `radius_m` (from a second, more precise reader). Only xy and orientation change: track id, kit id,
+    start state and height stay from the first identification. A bolt with no such detection is left as it is.
+
+    Why only bolts going into a bore: the precise reader shifts where along the shaft a bolt is held, which
+    helps the 2-2.5 mm bore clearance but moved tray drops onto the tray rim."""
+    tracks = set(bore_tracks)
+    parts = []
+    for part in scene.parts:
+        if part.track_id in tracks and part.kit is not None and part.kit.kind == PartKind.BOLT:
+            near = [d for d in detections if d.kit_id == part.part_id and d.state == part.start_state.value
+                    and math.dist(d.position[:2], part.position[:2]) < radius_m]
+            if near:
+                best = min(near, key=lambda d: math.dist(d.position[:2], part.position[:2]))
+                moved = part_estimate(part.track_id, replace(best, position=(
+                    best.position[0], best.position[1], part.position[2])), scene.fixture)
+                if moved is not None and moved.in_seat == part.in_seat:
+                    part = replace(part, position=moved.position, orientation=moved.orientation)
+        parts.append(part)
+    return replace(scene, parts=tuple(parts))
+
+
+def bore_bolt_tracks(placements: Sequence[Any]) -> tuple[str, ...]:
+    """Track ids of the parts that a task puts into a fixture bore (HOLE seat)."""
+    return tuple(p.part_track_id for p in placements
+                 if p.seat_kind == SeatKind.HOLE or (p.seat in SEATS and SEATS[p.seat].kind == SeatKind.HOLE))

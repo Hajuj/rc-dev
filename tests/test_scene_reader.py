@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -9,13 +10,14 @@ import pytest
 pytest.importorskip("mujoco")
 
 from policy.common.config import HOME_Q, TABLE_Z_M  # noqa: E402
-from policy.common.types import FixtureEstimate, StartState  # noqa: E402
+from policy.common.types import FixtureEstimate, Placement, StartState  # noqa: E402
 from policy.learned.goal_state import KIT_IDS  # noqa: E402
 from policy.learned.scene_geometry import (  # noqa: E402
     FIXTURE_KEYPOINTS, fixture_keypoints_base, rectified_direction, rest_height)
 from policy.learned.scene_net import HEADS, IMAGE_SIZE, STATES, STRIDE  # noqa: E402
 from policy.learned.scene_reader import (  # noqa: E402
-    PartDetection, SceneReader, decode, merge_detections, part_estimate, refreshed, scene_estimate)
+    PartDetection, SceneReader, bore_bolt_tracks, decode, merge_detections, part_estimate, refreshed, scene_estimate,
+    with_bore_poses)
 
 FIXTURE = ((0.56, 0.02), -1.34)
 
@@ -181,3 +183,37 @@ def test_fixture_distance():
     assert fixture_distance(fixture, (0.56, 0.02)) == 0.0                      # inside the footprint
     assert math.isclose(fixture_distance(fixture, (0.56 + 0.125 + 0.03, 0.02)), 0.03, abs_tol=1e-9)
     assert math.isclose(fixture_distance(fixture, (0.56 - 0.125 - 0.03, 0.02 + 0.115 + 0.04)), 0.05, abs_tol=1e-9)
+
+
+def test_bore_bolt_tracks_are_only_hole_seats():
+    placements = [Placement("part0", "bore_m16"), Placement("part1", "hex_m30"), Placement("part2", "tray"),
+                  Placement("part3", "", on="part0")]
+    assert bore_bolt_tracks(placements) == ("part0",)
+
+
+def test_bore_poses_move_only_bore_bolts_and_keep_identity():
+    fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
+    scene = scene_estimate(fixture, [_detection("bolt_m16x50", (0.70, -0.30), state="lying"),
+                                     _detection("bolt_m24x70", (0.80, -0.20), state="lying"),
+                                     _detection("nut_m30", (0.60, -0.30))])
+    precise = [replace(_detection("bolt_m16x50", (0.705, -0.298), state="lying"), yaw=0.7),
+               _detection("bolt_m24x70", (0.81, -0.20), state="lying"),
+               _detection("nut_m30", (0.61, -0.30))]
+    update = with_bore_poses(scene, ("part0", "part2"), precise)
+    moved = update.part("part0")
+    assert math.dist(moved.position[:2], (0.705, -0.298)) < 1e-9
+    assert moved.position[2] == scene.part("part0").position[2]                     # height kept
+    assert moved.orientation != scene.part("part0").orientation                      # yaw from the precise reader
+    assert (moved.part_id, moved.start_state, moved.track_id) == ("bolt_m16x50", StartState.LYING, "part0")
+    assert update.part("part1") == scene.part("part1")                              # tray/other bolt untouched
+    assert update.part("part2") == scene.part("part2")                              # not a bolt
+
+
+def test_bore_poses_ignore_far_or_mismatched_detections():
+    fixture = FixtureEstimate((0.56, 0.02, TABLE_Z_M), 0.0)
+    scene = scene_estimate(fixture, [_detection("bolt_m16x50", (0.70, -0.30), state="lying")])
+    far = [_detection("bolt_m16x50", (0.75, -0.30), state="lying")]
+    other_state = [_detection("bolt_m16x50", (0.701, -0.30), state="on_head")]
+    other_kit = [_detection("bolt_m24x70", (0.701, -0.30), state="lying")]
+    for detections in (far, other_state, other_kit, []):
+        assert with_bore_poses(scene, ("part0",), detections) == scene
