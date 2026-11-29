@@ -439,6 +439,16 @@ def test_held_bolt_transforms_camera_pose_but_preserves_privileged_pose(kin: Kin
     np.testing.assert_array_equal(pos, part.position)
     np.testing.assert_array_equal(axis, [1.0, 0.0, 0.0])
 
+    # A wrist-reader measurement is stored in the TCP frame, so it moves rigidly with any later TCP pose.
+    from policy.controller.grasp import bolt_axis_points
+
+    controller.set_inhand_measurement(np.array([-0.03, 0.002, 0.13]), np.array([1.0, 0.0, 0.0]))
+    pos, axis = controller._held_bolt(SceneEstimate(fixture), part, tcp)
+    expected_axis = tcp.rotation @ np.array([1.0, 0.0, 0.0])
+    expected_tip = tcp.position + tcp.rotation @ np.array([-0.03, 0.002, 0.13])
+    np.testing.assert_allclose(axis, expected_axis, atol=1e-12)
+    np.testing.assert_allclose(pos + axis * bolt_axis_points(part.kit)["tip"], expected_tip, atol=1e-12)
+
 
 def test_expert_completes_bolt_to_tray(kin: Kinematics, engine_path) -> None:
     """B07 done-when: >= 8/10 public seeds complete with privileged state."""

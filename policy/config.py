@@ -136,6 +136,10 @@ class ControllerParams:
     # The same for near-head picks tilted by `bolt_pick_tilt_rad` (thick bolts): measured y +8.3 / z -1.6 mm off.
     bolt_held_tilted_offset_y_m: float = 0.0
     bolt_held_tilted_offset_z_m: float = 0.0
+    # Run the wrist-camera in-hand bolt reader once before bolt insertion. 0 keeps the rigid-grasp estimate.
+    inhand_reader_enabled: int = 0
+    # Reject a reader tip more than this far from the controller's rigid-grasp tip estimate in the TCP frame.
+    inhand_reader_max_disagreement_m: float = 0.005
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6

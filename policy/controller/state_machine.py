@@ -102,6 +102,9 @@ class ControllerState:
     lay_spot: int = 0                            # which lay-down spot the next planning call tries
     tray_shift_m: float = 0.0                    # release offset along the tray's long side (nut held on edge)
     bolt_tip_span_m: float | None = None         # grip centre to tip along the shank, as the lying bolt was gripped
+    inhand_tip_tcp: np.ndarray | None = None     # wrist-reader bolt tip in the TCP frame at any current TCP pose
+    inhand_axis_tcp: np.ndarray | None = None    # wrist-reader bolt axis in the TCP frame
+    inhand_reader_done: bool = False             # one inference per placement, accepted or not
 
 
 class Controller:
@@ -1130,7 +1133,15 @@ class Controller:
         return rotation_for_axis(head_axis_tcp, np.array([0.0, 0.0, 1.0]), hint,
                                  np.array([np.cos(yaw), np.sin(yaw), 0.0]))
 
+    def set_inhand_measurement(self, tip_tcp: np.ndarray, axis_tcp: np.ndarray) -> None:
+        self.state.inhand_tip_tcp = np.asarray(tip_tcp, dtype=float).copy()
+        self.state.inhand_axis_tcp = np.asarray(axis_tcp, dtype=float).copy()
+
     def _held_bolt(self, scene: SceneEstimate, part: PartEstimate, tcp: Pose) -> tuple[np.ndarray, np.ndarray]:
+        if self.state.inhand_tip_tcp is not None and self.state.inhand_axis_tcp is not None:
+            axis = tcp.rotation @ self.state.inhand_axis_tcp
+            tip = tcp.position + tcp.rotation @ self.state.inhand_tip_tcp
+            return tip - axis * bolt_axis_points(part.kit)["tip"], axis
         position = np.asarray(part.position)
         axis = quat_to_matrix(part.orientation)[:, 0]
         if scene.privileged:
@@ -1290,6 +1301,9 @@ class Controller:
         st.drop_xy = None
         st.fixture_pick_track = None
         st.empty_bolt_grasps = 0
+        st.inhand_tip_tcp = None
+        st.inhand_axis_tcp = None
+        st.inhand_reader_done = False
         st.phase = Phase.PREGRASP
 
     def _push(self, path: list[np.ndarray], grip: float) -> None:
