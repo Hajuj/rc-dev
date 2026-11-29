@@ -118,6 +118,8 @@ Look-ab `2f5ecfc` → jaw centring `9c0de5b`; both `JobSeekers/rc-policy-weights
 
 Neither public-fixture mean scorer XY error (0.974 → 0.986 mm) nor Arena median steps improved. The Arena points gain comes from completions. The A10/A10G contact run remained over limit on one of 100 reps: 136.797 N finger/table, 0.778 mm penetration at fixture seed 1; exact look-ab reproduced both peaks on A10. These results do not establish real-arm safety.
 
+The paired L40S `real_cell` probe (fixture and tray, 0–49) recorded 100/100 measured and one over-limit repetition on each pin. Finger/table peak increased 57.30 → 136.80 N on fixture seed 1, peak pad/head fell 49.05 → 48.50 N, and peak penetration stayed 0.79 mm; zero stops, clamps or repetitions ≥150 N. Completion was 97/100 → 96/100, mean points 90.09 → 89.41, median steps 181 → 181, and /act p95 131.0 → 151.8 ms. The only completion loss was fixture seed 1 (1167 → 1200 steps). In the 0–19 subset of this fixed room, fixture fell 20/20, 80.69 → 19/20, 77.48, while tray stayed 20/20, 103.85. Full reports: `runs/1130-m16-lookab-contact-l40s`, `runs/1129-m16-jaw-contact-l40s`.
+
 
 ### Guarded first pickup, PR #87
 
