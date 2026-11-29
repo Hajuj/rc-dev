@@ -39,9 +39,11 @@ same controller runs from camera estimates, which separates perception errors fr
 
 ## Evaluation: how a change earns a slot
 
-- **Arena:** 31 tasks (2 public + 29 of ours, one per part-to-seat shape) x 3 seeds x 2 variation profiles =
-  186 episodes per candidate on Modal GPUs, in the judged `rc-policy:v13` image. Our `eval` profile pushes fixture
-  pose, cameras and clutter to the engine's limits.
+- **Arena:** 31 tasks (2 public + 29 of ours covering all 7 goal shapes, several tasks each) x 3 seeds x
+  2 variation profiles = 186 episodes per candidate on Modal GPUs. Learned policies run in the judged
+  `rc-policy:v13` image, scripted ones in an image with the judged lock's pins. Our `eval` profile pushes fixture
+  pose, cameras and clutter to the engine's limits. Ranking is balanced by goal shape, and its calibration against
+  official scores improved from a 16-point gap overnight to 0.9 (#334) and 1.3 (#213).
 - **Then:** matched public seeds 0-19, held-out seeds 50-99 and 200-209, and a paired, task-clustered bootstrap
   against the current best (gains and losses per task, Q and steps).
 - **Gates:** pytest, the starter selftest, `/act` budget, protective stops, contact force, and an independent code

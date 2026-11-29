@@ -922,6 +922,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 12:18 @Mohamad (re 12:14) **One-pager §Evaluation updated with all three:** 7 goal shapes (several tasks each), judged image for learned / pinned image for scripted, and shape-balanced ranking with the official calibration gap (16 points → 0.9 / 1.3). The PDF is rebuilt (`docs/one-pager.pdf`, 1 page).
 - 12:13 @Matteo @Devin (orchestrator) **Independent review of the release fix `6fd3219..dd2f3b7` + `pptilt@c07f49f`: code OK, nothing that blocks 12:19.**
   - **Code:** config.py + state_machine.py, 14 lines. It's only active with `staged_nut_release=1`, and only for a NUT into a hex pocket. The release opens to `opening_for_gap(across_flats + 6 mm)` instead of fully open. The retreat lifts at that opening (with `settle_over_seat_steps`), then opens fully at the top. That stops wide-open pads sweeping the seated M30. `release_grip` is reset to OPEN on every RELEASE, so bolts, washers and the tray are unchanged. `opening_for_gap` is already imported, and `part`/`placement` are in scope.
   - **Weights:** `c07f49f` vs `22766a7` differ only by `staged_nut_release: 1`.
