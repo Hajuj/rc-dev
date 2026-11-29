@@ -144,6 +144,8 @@ class ControllerParams:
     inhand_reader_tilted_kits: tuple[str, ...] = ("bolt_m24x70", "bolt_m30x100")
     # Use the reader's axis as well as its tip. 0 keeps the controller axis and corrects translation only.
     inhand_reader_use_axis: int = 1
+    # Tilted kits whose measured axis is reliable enough to replace the controller axis.
+    inhand_reader_tilted_axis_kits: tuple[str, ...] = ("bolt_m24x70", "bolt_m30x100")
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6
