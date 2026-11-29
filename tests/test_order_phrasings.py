@@ -136,6 +136,23 @@ def test_but_first_resolves_elliptical_prerequisite() -> None:
     assert _placements(spec) == [("b16", "bore_m16", ""), ("b24", "bore_m24", "")]
 
 
+def test_but_first_resolves_a_smaller_one_before_reordering() -> None:
+    text = ("Put the larger bolt in its hole, but first put the smaller one in its hole, "
+            "once it is seated put the nut in its pocket.")
+    spec = parse(text, _scene(BOLT_NUT))
+    assert spec.ordered
+    assert _placements(spec) == [("b16", "bore_m16", ""), ("b24", "bore_m24", ""), ("n30", "hex_m30", "")]
+
+
+def test_but_first_keeps_upright_instruction_with_its_bolt() -> None:
+    text = ("Put the nut in its pocket, but first put the larger bolt in the tray, "
+            "once it is placed turn it upright.")
+    spec = parse(text, _scene(BOLT_NUT))
+    assert spec.ordered
+    assert _placements(spec) == [("b24", "tray", ""), ("n30", "hex_m30", "")]
+    assert spec.placements[0].pose == "standing"
+
+
 def test_pronoun_condition_keeps_its_seat() -> None:
     """ "Once it covers the M24 hole": "it" is the washer, not the previous action."""
     text = ("Start with the washer. Once it covers the M24 hole, push the bolt through it into that hole "
