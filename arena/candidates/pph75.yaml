@@ -1,0 +1,8 @@
+name: pph75
+owner: Ricktho
+branch: ricktho/psettle-arm-prec
+sha: ae7f4def0b68086b06ff980d324f8486e074d76d
+weights_repo: JobSeekers/rc-policy-weights-pph75
+revision: 912d1a3a57e801417ff8111d06bf67c0208cec4b
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "psettle-arm-prec code, config sweep: top-down held offset 75% (base 50%); everything else = psettleprec@2f0f83f."
