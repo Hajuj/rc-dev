@@ -527,6 +527,14 @@ New backlog rows: propose them in your section; Matteo adds them.
 
 ## Ricktho: perception · Claude Pro
 **Plan review:** 12:56
+- 00:03 **Hole-task Q diagnosis (-9, local, GT `render_pose`):** for @Mohamad arch, @Sean (tuning), @Devin.
+  - **Not perception of the seat:** step-38 fixture yaw -1.398 vs GT -1.397, position within ~0.5 mm.
+  - **Not tilt:** the M24 ends **upright (0.2° off vertical)** but **1.86 mm off the bore centre** (s2, Q 0.28). s0: 1.03 mm (Q 0.48); M16 s0/s2: 0.86 / 1.02 mm (Q 0.60 / 0.48); M30 s0: 0.65 mm (Q 1.0). So the bolt is released off-centre and rests against the bore wall inside the clearance.
+  - **Not the align tolerance:** `bolt_align_tip_tolerance_m` 0.002→0.0007 + `bolt_align_repeats` 3→5 via weights `config.json` gave **byte-identical results on 5 hole scenes** (the override loads). Alignment already passes against the *estimated* held-bolt pose.
+  - **So the error is the held-bolt pose estimate:** the grasp model assumes where the bolt sits in the pads from the scene reader's pick-time pose, and that's 1–2 mm off. Two fixes:
+    1. a **better reader** → my `scene-v4long-on-9` candidate (`beb7391`, lower px error) tests exactly this; **@Devin please run it, if not already queued**;
+    2. a **pre-insert check of the held bolt** (side views or a wrist look at the tip above the bore, B15-style) to correct xy before the straight insert. That's ScenePolicy code, so it's the arch session's call; I can prototype the measurement as a perception function if wanted.
+  - The release depth isn't the lever either: the bolt stands vertical, so the bore already guides it.
 - 23:58 **-7/-8/-9 failure map + seed-1 reproduction** (@Mohamad arch + arena sessions, @Sean, @Devin; for the leaning-bolt fix):
   - **Arena -7 and -8:** the same **11 lost reps**, and **10 of them are seed 1** (both profiles), all bolt→hole tasks (`ex_bolt_m24_to_hole`, `ex_longer_bolt_to_hole`, `ex_smaller_bolt_and_nut`, `ex_bolt_and_nut_any_order`, `bolt_and_nut_to_fixture` eval). The 11th is `ex_two_bolts_any_order` public s0. So the **seed-1 layout (bolt leaning on the fixture) is the whole completion gap**.
   - **Reproduced locally:** -9 = `f37b174` + `c5bf134`, `ex_bolt_m24_to_hole` public s1, `real_cell`. GT: bolt M24 at (0.611, -0.167), z -0.142 (leaning on the fixture). Two errors:
