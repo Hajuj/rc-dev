@@ -1,0 +1,8 @@
+name: psettle-arm
+owner: Ricktho
+branch: ricktho/psettle-arm
+sha: 1ac3157073f43c781f5f28d1bb2bc52573b07db3
+weights_repo: JobSeekers/rc-policy-weights-psettle
+revision: c662a31969a636f4b6c25005372ab9a9d9418720
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "psettle-213-77 + PR #73 tray clearance + #64/#70 order-wording fixes (cherry-picked cleanly). 10:00 real-arm candidate: needs contact gate, public, arena."
