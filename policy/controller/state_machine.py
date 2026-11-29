@@ -445,7 +445,34 @@ class Controller:
                 if not self._skip_failed_bolt(scene, spec, target, gripper):
                     st.phase = Phase.DONE
             else:
-                self._retry(target)
+                if not self._reset_reach_for_hex_nut(scene, part, placement, target, exc):
+                    self._retry(target)
+
+    def _reset_reach_for_hex_nut(self, scene: SceneEstimate, part: PartEstimate | None, placement: Placement,
+                                 target: np.ndarray, error: PlanningError) -> bool:
+        """One bounded reset to the HOME wrist branch when a hex-pocket nut is otherwise out of reach.
+
+        Long bolt insertions can leave the wrist on a branch from which the far side of the table has no IK
+        solution. Retrying the same nut grasp or topple then repeats identically; returning to the collision-free
+        HOME branch once lets the ordinary planner try the same pose again without loosening any limit.
+        """
+        st = self.state
+        if (st.retries or part is None or part.kit is None or part.kit.kind != PartKind.NUT
+                or not self._into_hex(placement) or "no reachable" not in str(error)):
+            return False
+        home = np.asarray(HOME_Q, float)
+        if float(np.max(np.abs(target - home))) < 0.2:
+            return False
+        try:
+            path = self._checked_approach(scene, target, home, OPEN, True)
+        except PlanningError as exc:
+            st.notes.append(f"nut reach reset: {exc}")
+            return False
+        st.retries += 1
+        st.notes.append("resetting wrist branch before retrying the nut")
+        self._push(path, OPEN)
+        st.phase = Phase.PREGRASP
+        return True
 
     def _missed_grasp(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
         st, p = self.state, self.params

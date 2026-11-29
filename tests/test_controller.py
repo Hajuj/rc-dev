@@ -612,3 +612,24 @@ def test_empty_bolt_grasp_is_retried_before_the_bolt_is_given_up(kin: Kinematics
             if controller.state.placement_index:
                 break
         assert seen == expected, (visual, seen)
+
+
+def test_hex_nut_reachability_failure_resets_to_home_once(kin: Kinematics) -> None:
+    fixture = FixtureEstimate((0.6, -0.1, -0.187), 0.0)
+    nut = PartEstimate("nut", "nut_m30", (0.8, -0.2, -0.174), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (nut,))
+    placement = Placement(nut.track_id, "hex_m30")
+    controller = Controller(kin, visual_recovery=True)
+    target = np.asarray(HOME_Q, float) + np.array([0.0, -0.5, 0.0, 0.4, 0.0, -1.0])
+    error = PlanningError("no reachable grasp for nut")
+    calls = []
+    controller._checked_approach = lambda *args: calls.append(args) or [np.asarray(HOME_Q, float)]  # noqa: SLF001
+
+    assert controller._reset_reach_for_hex_nut(scene, nut, placement, target, error)  # noqa: SLF001
+    assert controller.state.retries == 1 and len(calls) == 1 and len(controller._queue) == 1
+    assert not controller._reset_reach_for_hex_nut(scene, nut, placement, target, error)  # noqa: SLF001
+    assert len(calls) == 1
+
+    washer = PartEstimate("washer", "washer_m16", (0.8, -0.2, -0.185), (1.0, 0.0, 0.0, 0.0))
+    other = Controller(kin, visual_recovery=True)
+    assert not other._reset_reach_for_hex_nut(scene, washer, placement, target, error)  # noqa: SLF001
