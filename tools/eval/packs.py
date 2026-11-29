@@ -15,9 +15,12 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TASKS_EXTRA = REPO_ROOT / "tools" / "tasks_extra"
 EVAL_PROFILE = REPO_ROOT / "tools" / "eval" / "profiles" / "eval.json"
+# Held-out tasks: legal goal shapes tasks_extra does not cover. Scored, never tuned on (see its README).
+TASKS_HOLDOUT = REPO_ROOT / "tools" / "eval" / "tasks_holdout"
 
 
-def build_task_packs(out_dir: str | Path, with_tasks: bool = True, with_profile: bool = True) -> Path:
+def build_task_packs(out_dir: str | Path, with_tasks: bool = True, with_profile: bool = True,
+                     with_holdout: bool = False) -> Path:
     """Fill `out_dir` (created, previous JSONs replaced) and return it."""
     out = Path(out_dir)
     (out / "profiles").mkdir(parents=True, exist_ok=True)
@@ -25,6 +28,9 @@ def build_task_packs(out_dir: str | Path, with_tasks: bool = True, with_profile:
         old.unlink()
     if with_tasks:
         for src in sorted(TASKS_EXTRA.glob("*.json")):
+            shutil.copy2(src, out / src.name)
+    if with_holdout:
+        for src in sorted(TASKS_HOLDOUT.glob("*.json")):
             shutil.copy2(src, out / src.name)
     profile = out / "profiles" / "eval.json"
     if with_profile:
