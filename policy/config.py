@@ -129,6 +129,10 @@ class ControllerParams:
     bolt_fixture_tray_height_m: float = 0.022
     bolt_collision_margin_m: float = 0.003
     insert_speed_mps: float = 0.10            # final straight insert
+    # Where a held bolt really sits relative to the rigid-grasp estimate, in the TCP frame (y: closing, z: approach).
+    # Measured against render_pose at the insert (M16/M24/M30): closing on the shank shifts it about 0.7 / 1.5 mm.
+    bolt_held_offset_y_m: float = 0.0
+    bolt_held_offset_z_m: float = 0.0
     # The servo lags the commanded target by ~0.1 s: hold this long so the arm stops before grasp / release.
     settle_before_grasp_steps: int = 4
     settle_over_seat_steps: int = 6

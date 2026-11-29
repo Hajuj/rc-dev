@@ -85,6 +85,7 @@ class ControllerState:
     bolt_lay: bool = False
     bolt_hole: bool = False                      # the careful bolt pipeline: a bolt for a hole, or `bolt_upend`
     standing_tray: bool = False
+    near_head_pick: bool = False                 # the current bolt was taken by bolt_near_head_grasp
     bolt_upend: bool = False                     # a bolt turned head-down in the hand to stand in the tray
     lay_exit: tuple[np.ndarray, ...] = ()
     align_repeats: int = 0
@@ -620,6 +621,7 @@ class Controller:
                 st.bolt_pick_opening = p.bolt_standing_preopen
             else:
                 grasp = bolt_near_tip_grasp(part, p) if st.bolt_upend else bolt_near_head_grasp(part, part.kit, p)
+            st.near_head_pick = not st.bolt_lay and not st.bolt_upend
         else:
             grasp = grasp_candidate(part, part.kit, p)
         if self.visual_recovery and not st.bolt_hole and grasp_override is None:
@@ -1066,7 +1068,12 @@ class Controller:
         if grasp_tcp is None:
             raise PlanningError("missing bolt grasp pose")
         rotation = tcp.rotation @ grasp_tcp.rotation.T
-        return tcp.position + rotation @ (position - grasp_tcp.position), rotation @ axis
+        held = tcp.position + rotation @ (position - grasp_tcp.position)
+        # Measured for top-down near-head picks of a lying bolt; standing, leaning or tip picks sit differently.
+        if grasp_tcp.rotation[2, 2] < -0.996 and self.state.near_head_pick:
+            held = held + tcp.rotation @ np.array([0.0, self.params.bolt_held_offset_y_m,
+                                                   self.params.bolt_held_offset_z_m])
+        return held, rotation @ axis
 
     def _align_bolt(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
         st, p = self.state, self.params
