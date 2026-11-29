@@ -1,10 +1,10 @@
 """Modal datagen for wrist-camera in-hand bolt pose labels (a4979fcf).
 
-    modal run tools/datagen/wrist_inhand_modal.py --seeds 0-49 [--smoke]
-    modal run tools/datagen/wrist_inhand_package_entry.py
+    modal run tools/datagen/wrist_inhand_modal.py --mode capture --seeds 0-49 [--smoke]
+    modal run tools/datagen/wrist_inhand_modal.py --mode package
 
-`prepare_weights` is called automatically by capture; packaging has a separate single-entrypoint wrapper because
-Modal re-imports multi-entrypoint modules and then rejects their duplicate local entrypoint names.
+`prepare_weights` is called automatically by capture. One local entrypoint selects the mode because Modal
+re-imports multi-entrypoint modules and then rejects duplicate local entrypoint names.
 
 Every capture shard writes frames and JSONL rows to the rc-wrist-inhand volume.  `package` makes parquet shards,
 publishes the private HF dataset JobSeekers/rc-wrist-inhand-v1, and prints its revision for BOARD.md.
@@ -212,8 +212,7 @@ def _jobs(seeds: list[int]) -> list[tuple[str, int]]:
     return [(task, seed) for task in TASKS for seed in seeds]
 
 
-@app.local_entrypoint()
-def capture(seeds: str = "0-49", smoke: bool = False, extra_captures: int = 4, shard_size: int = 70,
+def _capture_impl(seeds: str = "0-49", smoke: bool = False, extra_captures: int = 4, shard_size: int = 70,
             budget_usd: float = 15.0) -> None:
     pack = _check_pack()
     seed_list = parse_seeds(seeds)
@@ -467,6 +466,15 @@ the TCP frame. `gt_axis_tcp` points along the bolt body +x axis (towards the hea
             "provenance": provenance, "parquet_files": files}
 
 
-def package(message: str = "wrist in-hand bolt pose labels v1") -> None:
-    result = package_dataset.remote(message)
-    print(json.dumps(result, indent=1), flush=True)
+@app.local_entrypoint()
+def main(mode: str = "capture", seeds: str = "0-49", smoke: bool = False, extra_captures: int = 4,
+         shard_size: int = 70, budget_usd: float = 15.0,
+         message: str = "wrist in-hand bolt pose labels v1") -> None:
+    if mode == "capture":
+        _capture_impl(seeds=seeds, smoke=smoke, extra_captures=extra_captures, shard_size=shard_size,
+                      budget_usd=budget_usd)
+    elif mode == "package":
+        result = package_dataset.remote(message)
+        print(json.dumps(result, indent=1), flush=True)
+    else:
+        raise SystemExit(f"mode must be capture or package, got {mode!r}")
