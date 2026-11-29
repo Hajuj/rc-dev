@@ -4,6 +4,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -707,6 +709,59 @@ def test_home_wrist_branch_fallback_refuses_a_path_without_bolt_clearance(
         else:
             controller._pregrasp(scene, nut, placement, target)
     assert checked
+
+
+def _topple_queue(kin: Kinematics, monkeypatch, *, blocked_opening: float | None = None, low: bool = False,
+                  on_the_way: int = 1, privileged: bool = False) -> tuple[list, Any]:
+    """The queue of one nut push from HOME, optionally with an unclear opening or a path that is low early on."""
+    from dataclasses import replace
+
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate
+    from policy.controller import Controller
+    from policy.controller.motion import PlanningError
+
+    controller = Controller(kin)
+    controller.params = replace(controller.params, topple_close_on_the_way=on_the_way,
+                                topple_close_min_height_m=1.0 if low else controller.params.topple_close_min_height_m)
+    nut = PartEstimate("nut", "nut_m30", (0.72, -0.30, -0.164), (0.7071068, 0.7071068, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.6, 0.0, -0.187), -1.57), (nut,), privileged=privileged)
+    check = controller._check_bolt_path
+
+    def blocked(scene_, path, opening, *args, **kwargs):
+        if blocked_opening is not None and abs(opening - blocked_opening) < 1e-9:
+            raise PlanningError("blocked")
+        return check(scene_, path, opening, *args, **kwargs)
+
+    monkeypatch.setattr(controller, "_check_bolt_path", blocked)
+    controller._topple(scene, nut, Placement("nut", "tray"), np.array(HOME_Q, dtype=float))
+    return list(controller._queue), controller.params
+
+
+def _first_hold(queue: list) -> int:
+    return next(i for i, (q, _grip) in enumerate(queue) if not np.allclose(q, HOME_Q))
+
+
+def test_the_gripper_closes_on_the_way_to_a_push(kin: Kinematics, monkeypatch) -> None:
+    queue, p = _topple_queue(kin, monkeypatch)
+    before, _ = _topple_queue(kin, monkeypatch, on_the_way=0)
+    assert _first_hold(queue) == 0 and _first_hold(before) == p.grasp_wait_steps
+    assert len(before) - len(queue) == p.grasp_wait_steps
+    moves, old_moves = queue, before[p.grasp_wait_steps:]
+    assert all(np.allclose(a[0], b[0]) and a[1] == b[1] for a, b in zip(moves, old_moves, strict=True))
+
+
+@pytest.mark.parametrize("kwargs", [{"blocked_opening": 1.0}, {"blocked_opening": 0.5}, {"low": True}])
+def test_the_gripper_closes_first_when_the_way_is_not_clear(kin: Kinematics, monkeypatch, kwargs) -> None:
+    queue, p = _topple_queue(kin, monkeypatch, **kwargs)
+    assert _first_hold(queue) == p.grasp_wait_steps
+
+
+@pytest.mark.parametrize("privileged", [True, False])
+def test_the_long_settle_after_a_push_stays_without_cameras(kin: Kinematics, monkeypatch, privileged) -> None:
+    queue, p = _topple_queue(kin, monkeypatch, privileged=privileged)
+    opened = [q for q, grip in queue if grip == 1.0]
+    assert len(opened) == (p.settle_steps if privileged else p.topple_camera_settle_steps)
+    assert all(np.allclose(q, queue[-1][0]) for q in opened)
 
 
 def test_home_wrist_branch_grasp_skips_a_yaw_whose_descent_hits_the_fixture(kin: Kinematics) -> None:
