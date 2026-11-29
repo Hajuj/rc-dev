@@ -91,6 +91,7 @@ class Episode:
     return_path: Any = None                   # joint targets leading back to where the current look started
     returning: bool = False                   # the queued look actions lead back from a look: no frame is read
     lag_since: int = -1
+    topple_wait_since: int | None = None
     pick_key: tuple[int, int, int] | None = None
     notes_seen: int = 0                       # controller notes already accounted for
     verify_key: tuple[int, int] | None = None
@@ -202,7 +203,8 @@ class ScenePolicy(Policy):
         controller = None
         if self.controller_cls is not None:
             try:
-                controller = self.controller_cls(self.kin, self.controller_params, visual_recovery=True)
+                controller = self.controller_cls(self.kin, self.controller_params, visual_recovery=True,
+                                                 guarded_nut_relook=True)
             except Exception as exc:  # noqa: BLE001
                 _log(f"controller init failed ({exc!r}); holding")
         self.episode = Episode(episode_id, controller)
@@ -251,9 +253,14 @@ class ScenePolicy(Policy):
         if ep.stage == "bind":
             self._bind(ep, step)
             ep.stage = "run"
+        nut_pending = ep.spec is not None and getattr(ep.controller, "nut_refresh_xy", None) is not None
         if ep.look_purpose:
             if self._after_look(ep, obs) or self._queue_return(ep):
                 return self._pop_look(ep, step)
+            if nut_pending and ep.controller.nut_refresh_xy is not None:
+                return self._topple_relook(ep, obs, step)
+        elif nut_pending:
+            return self._topple_relook(ep, obs, step)
         elif ep.controller is not None and ep.spec is not None and \
                 getattr(ep.controller, "drop_recovery_xy", None) is not None:
             if self._queue_drop_look(ep) or self._queue_block_look(ep, DROP_BLOCK_LOOK):
@@ -265,6 +272,25 @@ class ScenePolicy(Policy):
         if self._lagging(ep, obs, step):
             return self._wait(1)
         return self._plan(ep, _observed_gripper(obs))
+
+    def _topple_relook(self, ep: Episode, obs: Mapping[str, Any], step: int) -> list[Action]:
+        opening = _observed_gripper(obs)
+        params = self.controller_params
+        if (opening is None or opening < GRIPPER_OPEN - params.topple_relook_open_tolerance
+                or not self._arrived(obs, LAG_TOLERANCE_RAD)):
+            if ep.topple_wait_since is None:
+                ep.topple_wait_since = step
+            if step - ep.topple_wait_since >= params.topple_relook_wait_steps:
+                ep.controller.abandon_nut_refresh(ordered=True)
+                ep.topple_wait_since = None
+            return self._wait(1)
+        ep.topple_wait_since = None
+        if self._needs_relook(ep):
+            wide = ep.hint_tries[tuple(ep.controller.nut_refresh_xy)] > 1
+            if self._queue_relook(ep, wide=wide, opening_from=opening):
+                return self._pop_look(ep, step)
+        ep.controller.abandon_nut_refresh(ordered=ep.spec.ordered)
+        return self._wait(1)
 
     # ------------------------------------------------------------ perception
 
@@ -362,7 +388,7 @@ class ScenePolicy(Policy):
                 best, best_cost = q, cost
         return best
 
-    def _leg_actions(self, start: Any, goal_q: Any) -> list[Action] | None:
+    def _leg_actions(self, start: Any, goal_q: Any, opening_from: float | None = None) -> list[Action] | None:
         """Joint-space move from `start` to `goal_q` (gripper target unchanged), or None when it would come
         closer to the table or the safety box than the margins allow. A leg that starts or ends inside a margin
         (the controller's own poses sometimes do) may keep that distance but not reduce it."""
@@ -389,30 +415,35 @@ class ScenePolicy(Policy):
                 return None
             actions.append(joint_delta((q - previous).tolist(), self.state.gripper))
             previous = q
-        if not self._clear_of_arm_and_fixture(path):
+        if not self._clear_of_arm_and_fixture(path if opening_from is None else [start, *path], opening_from):
             return None
         return actions
 
-    def _clear_of_arm_and_fixture(self, path: list) -> bool:
+    def _clear_of_arm_and_fixture(self, path: list, opening_from: float | None = None) -> bool:
         """The gripper stays off the forearm and the fixture along `path` (the controller's own contact model).
         A look move that folded the gripper into the forearm peaked at 144 N and 0.63 m/s flange speed."""
         ep = self.episode
         fixture = None if ep is None else (ep.scene.fixture if ep.scene is not None else ep.fixture)
         if self.clearance is None or fixture is None:
-            return True
+            return opening_from is None
         try:
-            return bool(self.clearance.clear(path, fixture, self.state.gripper))
+            if opening_from is None:
+                return bool(self.clearance.clear(path, fixture, self.state.gripper))
+            end = self.state.gripper
+            openings = dict.fromkeys((opening_from, (opening_from + end) / 2, end))
+            return all(self.clearance.clear(path, fixture, opening, self.controller_params.topple_transit_finger_clearance_m)
+                       for opening in openings)
         except Exception as exc:  # noqa: BLE001 - a broken check must not stop the policy: refuse the move
             _log(f"clearance check failed ({exc!r}); refusing the look move")
             return False
 
-    def _path_actions(self, waypoints: list) -> list[Action] | None:
+    def _path_actions(self, waypoints: list, opening_from: float | None = None) -> list[Action] | None:
         """Actions for the legs through `waypoints` from the current target; None unless every leg is safe."""
         import numpy as np
 
         actions, previous = [], np.asarray(self.state.target, float)
         for waypoint in waypoints:
-            leg = self._leg_actions(previous, waypoint)
+            leg = self._leg_actions(previous, waypoint, opening_from)
             if leg is None:
                 return None
             actions.extend(leg)
@@ -432,7 +463,7 @@ class ScenePolicy(Policy):
         except PlanningError:
             return []
 
-    def _plan_look(self, goal_q: Any) -> tuple[list[Action], list] | None:
+    def _plan_look(self, goal_q: Any, opening_from: float | None = None) -> tuple[list[Action], list] | None:
         """(actions, way back) of the shortest safe route of the camera to `goal_q`: straight there in joint
         space, through HOME, or after a straight lift (then straight or through HOME). None when none is safe."""
         import numpy as np
@@ -450,7 +481,7 @@ class ScenePolicy(Policy):
             if use_lift and not lift:
                 continue
             via = [*(lift if use_lift else []), *([home] if use_home else [])]
-            actions = self._path_actions([*via, goal_q])
+            actions = self._path_actions([*via, goal_q], opening_from)
             if actions is not None and (best is None or len(actions) < len(best[0])):
                 best = (actions, [*reversed(via), start])
         return best
@@ -552,12 +583,8 @@ class ScenePolicy(Policy):
         return hint if hint is not None else getattr(controller, "nut_refresh_xy", None)
 
     @staticmethod
-    def _confirm_refresh(controller: Any, found: bool = True) -> None:
-        """Tell the controller the scene now holds the pose it was waiting for. A pushed nut that the look did not
-        show is released as well (the controller pushes again where it stood, a bounded number of times); a
-        laid-down bolt is not: grasping a bolt where it no longer lies risks a hard contact, so the controller
-        keeps its own answer to a missing pose (skip the placement or stop)."""
-        for name in ("confirm_bolt_regrasp", "confirm_nut_refresh") if found else ("confirm_nut_refresh",):
+    def _confirm_refresh(controller: Any) -> None:
+        for name in ("confirm_bolt_regrasp", "confirm_nut_refresh"):
             confirm = getattr(controller, name, None)
             if confirm is not None:
                 confirm()
@@ -578,7 +605,7 @@ class ScenePolicy(Policy):
         return (placement is not None and part is not None and part.kit is not None
                 and part.kit.kind == PartKind.WASHER and supports_bore(placement))
 
-    def _queue_relook(self, ep: Episode, wide: bool = False) -> bool:
+    def _queue_relook(self, ep: Episode, wide: bool = False, opening_from: float | None = None) -> bool:
         """Look at where the current part should be now: from close above it, or from the survey pose when
         `wide`, when no close look is safe, or when the close look is a long way round (the survey sees it too)."""
         _, part = self._current(ep)
@@ -588,14 +615,13 @@ class ScenePolicy(Policy):
         xy = tuple(hint) if hint is not None else part.position[:2]
         back = ep.return_path
         plan = None if wide else self._plan_look(
-            self._look_joints(xy, RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target))
+            self._look_joints(xy, RELOOK_HEIGHT_M, ahead_px=RELOOK_AHEAD_PX, near=self.state.target), opening_from)
         if plan is None or len(plan[0]) > LONG_LOOK_STEPS:
-            survey = self._plan_look(self.survey_q)
+            survey = self._plan_look(self.survey_q, opening_from)
             if survey is not None and (plan is None or len(survey[0]) < len(plan[0])):
                 plan, wide = survey, True
         if plan is None:
             _log(f"{ep.episode_id}: no safe look at {part.track_id}")
-            self._confirm_refresh(ep.controller, found=False)
             return False
         self._queue_look(ep, None, plan)
         ep.return_path = self._chained_return(back, ep.return_path)
@@ -695,11 +721,12 @@ class ScenePolicy(Policy):
             if self._refresh_part(ep, track, image, camera, WIDE_RADIUS_M if wide else RELOOK_RADIUS_M):
                 self._confirm_refresh(ep.controller)
                 return False
+            if getattr(ep.controller, "nut_refresh_xy", None) is not None:
+                return False  # The next look must also pass the topple gate; never consume a stale pose.
             if self._queue_block_look(ep, BLOCK_LOOK):       # a dropped washer may lie on the block
                 return True
             if not wide and self._queue_relook(ep, wide=True):   # pushed or laid further away than expected
                 return True
-            self._confirm_refresh(ep.controller, found=False)
             return False
         self._refresh_on_block(ep, track, image, camera, verify=purpose == VERIFY_LOOK)
         return False

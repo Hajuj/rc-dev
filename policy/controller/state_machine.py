@@ -108,12 +108,13 @@ class Controller:
     """Turns (scene, spec, commanded target) into the next actions."""
 
     def __init__(self, kinematics: Kinematics | None = None, params: ControllerParams = DEFAULT_PARAMS,
-                 *, visual_recovery: bool = False) -> None:
+                 *, visual_recovery: bool = False, guarded_nut_relook: bool = False) -> None:
         self.kin = kinematics or Kinematics()
         self.params = params
         # Recovery behaviour beyond main's TeamPolicy (off by default so that policy is unchanged): a different
         # grasp after an empty closure. ScenePolicy and the suites turn it on.
         self.visual_recovery = visual_recovery
+        self.guarded_nut_relook = guarded_nut_relook
         self._bolt_clearance: BoltClearance | None = None
         self.state = ControllerState()
         self._queue: deque[tuple[np.ndarray, float]] = deque()
@@ -163,6 +164,13 @@ class Controller:
 
     def confirm_nut_refresh(self) -> None:
         self.state.nut_toppled_xy = None
+
+    def abandon_nut_refresh(self, ordered: bool) -> None:
+        self.state.notes.append("could not safely reacquire toppled nut")
+        self.state.topples = 0
+        self._finish_placement()
+        if ordered:
+            self.state.phase = Phase.DONE
 
     @property
     def drop_recovery_xy(self) -> tuple[float, float] | None:
@@ -585,7 +593,7 @@ class Controller:
             if not self._closes_on_the_way(scene, target, path, start[2]):
                 self._push(hold_for(target, p.grasp_wait_steps), CLOSED)  # close first: push with the fingertips
             self._push(path, CLOSED)
-            settle = p.settle_steps if scene.privileged else p.topple_camera_settle_steps
+            settle = p.topple_camera_settle_steps if self.guarded_nut_relook and not scene.privileged else p.settle_steps
             self._push(hold_for(path[-1], max(1, settle)), OPEN)
             if not scene.privileged:
                 st.nut_toppled_xy = tuple((start[:2] + end[:2]) / 2)
@@ -602,12 +610,13 @@ class Controller:
         count = p.grasp_wait_steps + p.topple_close_spare_steps
         if not p.topple_close_on_the_way or len(path) < count:
             return False
-        way = path[:count]
-        if min(self.kin.tcp(q).position[2] for q in way) < push_z + p.topple_close_min_height_m:
+        way = [target, *path[:count]]
+        sweep = [way[0], *(q for a, b in zip(way, way[1:]) for q in ((a + b) / 2, b))]
+        if min(self.kin.tcp(q).position[2] for q in sweep) < push_z + p.topple_close_min_height_m:
             return False
         try:
-            for opening in (OPEN, 0.5 * (OPEN + CLOSED), CLOSED):
-                self._check_bolt_path(scene, [target, *way], opening)
+            for opening in np.linspace(OPEN, CLOSED, GRASP_CLOSURE_SAMPLES + 1):
+                self._check_bolt_path(scene, sweep, float(opening), p.topple_transit_finger_clearance_m)
         except PlanningError:
             return False
         return True
