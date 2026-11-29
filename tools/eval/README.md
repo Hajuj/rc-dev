@@ -80,7 +80,8 @@ The engine's TCP-force peak is the net force on the gripper, so a pad pressing o
 the table by the grip does not show in it. `contact_probe.py` starts the unmodified engine with a wrapper that reads
 MuJoCo's contact list every substep and adds per-rep peaks (control-step means, like the engine's own peaks) to
 `info.safety_peaks`; `run_eval.py` keeps them per episode as `contact_peaks`; `contact_gate.py` checks them against
-`contact_limits.json` (50 N pad on head, 50 N and 1 mm gripper on table; `pad_part_force_n` is report-only).
+`contact_limits.json` (50 N on a bolt head, 50 N and 1 mm gripper on table; `pad_part_force_n`, the grip itself, and
+`finger_part_force_n`, a finger link pressing on a part, are report-only until a run shows what normal looks like).
 
 ```sh
 RC_CONTACT_PROBE=1 RC_EVAL_COMMIT=<sha> modal run -m tools.eval.modal_eval --revision <model sha> \

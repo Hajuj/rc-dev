@@ -3,5 +3,6 @@
   "pad_head_force_n": 50.0,
   "finger_table_force_n": 50.0,
   "finger_table_penetration_mm": 1.0,
-  "pad_part_force_n": null
+  "pad_part_force_n": null,
+  "finger_part_force_n": null
 }

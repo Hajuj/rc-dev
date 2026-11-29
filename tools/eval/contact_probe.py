@@ -14,6 +14,8 @@ own averaging: sampled every substep, averaged over the 50 ms control step, peak
 
 - `pad_head_force_n`: force between one gripper geom (pad or finger link) and one bolt head (the hex-prism collider).
 - `pad_part_force_n`: force between one gripper pad and any other part collider (the normal grip; reported, no limit).
+- `finger_part_force_n`: force between one finger link (not a pad) and a part collider other than a bolt head, for
+  example a closed fingertip pressing a lying bolt onto the table (reported, no limit).
 - `finger_table_force_n`: force between one gripper geom (pad or finger link) and the table top.
 - `finger_table_penetration_mm`: depth of the deepest gripper-table contact (MuJoCo `contact.dist` below zero). Contacts
   are soft, so this is the simulated depth, smaller than the interference the policy commanded.
@@ -35,9 +37,10 @@ from typing import Any, Iterable, Sequence
 
 PAD_HEAD_FORCE = "pad_head_force_n"
 PAD_PART_FORCE = "pad_part_force_n"
+FINGER_PART_FORCE = "finger_part_force_n"
 FINGER_TABLE_FORCE = "finger_table_force_n"
 FINGER_TABLE_PENETRATION = "finger_table_penetration_mm"
-CONTACT_KEYS = (PAD_HEAD_FORCE, PAD_PART_FORCE, FINGER_TABLE_FORCE, FINGER_TABLE_PENETRATION)
+CONTACT_KEYS = (PAD_HEAD_FORCE, PAD_PART_FORCE, FINGER_PART_FORCE, FINGER_TABLE_FORCE, FINGER_TABLE_PENETRATION)
 PROBE_ENV = "RC_CONTACT_PROBE"
 
 GRIPPER_PREFIX = "gripper/"  # rc_engine.embodiment.GRIPPER_PREFIX: every gripper body sits under it
@@ -87,7 +90,7 @@ def geom_role(info: GeomInfo, part_bodies: frozenset[str]) -> Role:
 
 # A finger link on a bolt head loads the head like a pad does, so it counts toward the same key.
 _PAIR_KEYS = {(Role.PAD, Role.BOLT_HEAD): PAD_HEAD_FORCE, (Role.FINGER, Role.BOLT_HEAD): PAD_HEAD_FORCE,
-              (Role.PAD, Role.PART): PAD_PART_FORCE,
+              (Role.PAD, Role.PART): PAD_PART_FORCE, (Role.FINGER, Role.PART): FINGER_PART_FORCE,
               (Role.PAD, Role.TABLE): FINGER_TABLE_FORCE, (Role.FINGER, Role.TABLE): FINGER_TABLE_FORCE}
 
 

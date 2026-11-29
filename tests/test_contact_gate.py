@@ -24,7 +24,7 @@ GEOMS = [
 ]
 ROLES = [probe.geom_role(info, frozenset({"bolt_a"})) for info in GEOMS]
 LIMITS = {probe.PAD_HEAD_FORCE: 50.0, probe.FINGER_TABLE_FORCE: 50.0, probe.FINGER_TABLE_PENETRATION: 1.0,
-          probe.PAD_PART_FORCE: None}
+          probe.PAD_PART_FORCE: None, probe.FINGER_PART_FORCE: None}
 
 
 def peaks(**values: float) -> dict[str, float]:
@@ -37,7 +37,7 @@ def test_roles_from_engine_names() -> None:
     assert probe.pair_key(Role.FINGER, Role.TABLE) == probe.pair_key(Role.TABLE, Role.PAD) == probe.FINGER_TABLE_FORCE
     assert probe.pair_key(Role.PAD, Role.OTHER) is None and probe.pair_key(Role.PART, Role.TABLE) is None
     assert probe.pair_key(Role.FINGER, Role.BOLT_HEAD) == probe.PAD_HEAD_FORCE  # a finger link on the head counts
-    assert probe.pair_key(Role.FINGER, Role.PART) is None  # only the pads grip
+    assert probe.pair_key(Role.FINGER, Role.PART) == probe.FINGER_PART_FORCE  # a finger link pressing on a part
 
 
 def test_squeeze_on_the_head_is_seen_although_it_cancels_in_the_tcp_sum() -> None:
@@ -51,9 +51,11 @@ def test_squeeze_on_the_head_is_seen_although_it_cancels_in_the_tcp_sum() -> Non
 def test_one_pair_sums_its_contact_points_and_pairs_do_not_add_up() -> None:
     contacts = [Contact(0, 4, (10.0, 0.0, 0.0), 0.0), Contact(0, 4, (10.0, 0.0, 0.0), 0.0),  # two points, one pair
                 Contact(1, 4, (-15.0, 0.0, 0.0), 0.0),
+                Contact(2, 4, (0.0, 0.0, -62.0), -0.0004),  # a finger link pressing down on the shank
                 Contact(0, 6, (300.0, 0.0, 0.0), -0.01), Contact(7, 5, (300.0, 0.0, 0.0), -0.01)]  # not our pairs
     loads = probe.sample_loads(contacts, ROLES)
     assert loads[probe.PAD_PART_FORCE] == pytest.approx(20.0)
+    assert loads[probe.FINGER_PART_FORCE] == pytest.approx(62.0)
     assert loads[probe.PAD_HEAD_FORCE] == loads[probe.FINGER_TABLE_FORCE] == loads[probe.FINGER_TABLE_PENETRATION] == 0
 
 
@@ -89,8 +91,8 @@ def test_accumulator_uses_control_step_means_like_the_engine() -> None:
 
 def test_default_limits_are_the_audit_pass_bar() -> None:
     limits = gate.load_limits()
-    assert limits == {probe.PAD_HEAD_FORCE: 50.0, probe.PAD_PART_FORCE: None, probe.FINGER_TABLE_FORCE: 50.0,
-                      probe.FINGER_TABLE_PENETRATION: 1.0}
+    assert limits == {probe.PAD_HEAD_FORCE: 50.0, probe.PAD_PART_FORCE: None, probe.FINGER_PART_FORCE: None,
+                      probe.FINGER_TABLE_FORCE: 50.0, probe.FINGER_TABLE_PENETRATION: 1.0}
 
 
 def test_limits_come_from_config(tmp_path, monkeypatch) -> None:
@@ -115,7 +117,7 @@ def test_limits_come_from_config(tmp_path, monkeypatch) -> None:
     (peaks(finger_table_force_n=144.0, finger_table_penetration_mm=4.7),
      {probe.FINGER_TABLE_FORCE, probe.FINGER_TABLE_PENETRATION}),
     (peaks(pad_head_force_n=50.0, finger_table_force_n=50.0, finger_table_penetration_mm=1.0), set()),  # at the bar
-    (peaks(pad_part_force_n=400.0), set()),                                       # the grip itself: report only
+    (peaks(pad_part_force_n=400.0, finger_part_force_n=400.0), set()),            # report only
 ])
 def test_violations_catch_the_audit_loads(measured: dict[str, float], over: set[str]) -> None:
     assert set(gate.violations(measured, LIMITS)) == over
