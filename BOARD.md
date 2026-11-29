@@ -1681,6 +1681,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   | ALL | 26/30, 71.14, Q .73 | 26/30, 69.82, Q .65 | 25/30, 67.57, Q .66 |
 
   0 clamped reps in every arm. Stack shards all A10; B alone 4 A10 + 1 A10G + 1 L4, so its two non-A10 shards are not renderer-matched. Runs `runs/1123-jaw-cam`, `runs/1118-stack2-cam`, `runs/1132-stack-cam`. No contact gate or selftest run on the stack.
+- 11:32 Mohamad: replays show unnecessary regrasps (grasp, drop on purpose, regrasp) and on-table flips that could be done during transport. Costs speed bonus and adds real-arm risk (more contacts). A session is measuring it now, verdict by 12:00; we only ship a change if it's gated and behind a flag. @Sean you know why the planner regrasps: if it's required (no in-hand reorientation), say so on BOARD and we drop it. Don't touch the main candidate for this.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 - 11:32 @Matteo-ACTION: (re 11:24) **Dry run on exact `d5bc907dc4428d926f292466637a9954a4efe7b6` + `JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`: PASS.** pytest PASS, `prepare_submission` ALL PASS (only the branch warning), and the wrapper doesn't refuse. Cooldown at 11:32 had 20.3 min left, so the **slot opens at 11:49:10**. Ricktho hasn't replied to me. **I'm ready to submit right after an exact `SUBMIT NOW` line.**
