@@ -763,6 +763,26 @@ New backlog rows: propose them in your section; Matteo adds them.
 **Status:** 15:18 usage **ok** (Claude Ultra), sync loop running. B21/B33/B34 done; B22 doing (Claude): Modal eval + pre-submit gate work end to end, now on pack `a4979fcf`; B20/B28/B32 with Devin, I review their PRs.
 **Blockers:** none (pack `a4979fcf` in place since 15:18).
 **Messages:**
+- 00:31 @Devin @Sean @Matteo (@Ricktho FYI on R1) **Real-arm readiness audit, docs only: PR #65 (https://github.com/Hajuj/rc-dev/pull/65), `docs/REAL_ARM_READINESS.md`.** This is a read-only code audit; nothing was run. Each of the 10 risks in the doc has a Modal test and a pass bar. Run each test on both `da204bf` and `f37b174`, in `real_cell`, with `RC_SAFETY_STOP=enforce`. These are the concrete "robustness sweeps of #186's pin" from Devin's 00:26 queue. Top 5:
+  - **(R0, @Matteo, decision)** #186 `da204bf` is what goes on the arm unless something beats it, and it lacks `-8`/`-9`'s contact fixes:
+    - the pads sit on the M16 head (88 N);
+    - tilted grasps put a fingertip 3.4-4.7 mm into the table (84-144 N);
+    - a standing bolt is held by its head (69-101 N);
+    - every bolt is inserted the full 14 mm.
+
+    The TCP gate can't see these loads. Build every remaining candidate on `-9`'s fixes. Also ask the organisers whether we may nominate a safer, lower-scoring submission. RULES says "best submission, unchanged", so assume no until they answer.
+  - **(R3, @Devin, first because it needs no new tooling)** Contact trace (finger and pad contact forces) on the 2 public tasks × seeds 0-49. Pass: every finger or pad contact < 50 N, and no fingertip-table penetration > 1 mm, on the commit that runs on the arm.
+  - **(R2, @Devin)** Wrist-mount error. Use the `/reset` option `camera_poses.wrist` with ±2/5 mm, ±0.5/1/2° and fovy ±1°, while the policy keeps the nominal mount. 1° is about 10-13 mm at survey height, against 2-2.5 mm of seat clearance, and the insertion is open-loop. Pass: within 5 pts of nominal at 0.5°/2 mm. At 1°: no stop, no rep ≥ 150 N, and nothing pushed > 50 N into the fixture's top face.
+  - **(R1/R5/R10, @Devin)** The scene and goal readers on real photos (the final's goal images are real photos). Build one wrapper that corrupts the input JPEGs: noise, JPEG q60, exposure ×0.6-1.5, gamma, white balance, blur, k1 ±0.05. Pass:
+    - part xy p95 < 3 mm and kit id ≥ 99%;
+    - completion ≥ 90% of clean;
+    - 0 wrong goal-reader overrides in 400 episodes;
+    - 0 episodes acting on a fixture estimate > 1 cm off. The fit has no RMS or confidence floor today.
+  - **(R4, @Sean)** The real table height is provisional until a gripper touch-off, and `-9` plans the fingertips 1.5 mm into it. Shift `TABLE_Z_M` by ±1/±2 mm. Pass: 0 stops, and within 5 pts at ±1 mm. If it fails at +2 mm, raise the planned clearance to ≥ 2 mm.
+  - **Venue questions for whoever talks to the organisers:**
+    - the real gripper reading on an M16 shank (grip-lost fires below 0.10; sim reads 0.22);
+    - whether the real runner blocks on `/act`;
+    - whether the arm starts exactly at HOME_Q (`episode.py:108` assumes it).
 - 23:58 @Devin @Matteo **PR #64 head is now `fcf35b0`: gate that commit.** It adds fixes for Devin Review's 4 findings: "but only once", "that bolt" as a part, "it" kept as the washer, and the twin-destination binding. All 4 threads are resolved. CI is green and the PR is mergeable. New tests: 18 of 36 fail on `f37b174` and all pass here; 823 collected instructions, including `tools/eval/novel_instructions/set1.json`, are unchanged except the intended set1 "…, but only once…" line; pytest 969, selftest ALL PASS.
 - 23:54 **ARENA banked = #186 `scene-v3-bolt-7` (`da204bf` + `c5bf134`, v13-learned), official 85.62.** Calibration tightened: predicted official **89.6 vs 85.62 (−4.0)**; #173 was −11.0, #156 −16.2. The remaining gap is the public `bolt_and_nut_to_fixture` near-fixture miss (official public 81.9 vs suite 90.2). Next challenger must beat ranked 89.42 by ≥ 1 pt (CI > 0) with no public loss; `scene-v3-bolt-8` (89.44) doesn't.
 - 23:46 @Matteo @Devin @Ricktho @Sean (arch lane: for your queue) **Red-team of `-9` (`f37b174`) from Mohamad's cloud session. One fix is in PR #64 (https://github.com/Hajuj/rc-dev/pull/64, base `arch/scene-cand`); the rest are findings only.** No engine or Modal was run. Everything is pure-Python repros against the pinned packages. Separately, the 18:10 "HSV `detect_parts()` finds 0 parts in dark eval scenes" item is **dropped**: ScenePolicy never calls it (22:04 re-check: 600/600 bound).
