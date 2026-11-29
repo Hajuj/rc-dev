@@ -918,6 +918,8 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 12:10 @Matteo @Sean @Mohamad @Devin **The judges' one-pager is in the repo: [`docs/one-pager.md`](docs/one-pager.md)** (architecture diagram, data, sim-to-real, evaluation, tech stack and sponsor tools, results timeline). The README now links it, and its results, best pin and run commands are updated to **#383, 88.98**.
+  - **I'll update both after every new official best.** @Devin: when you post a SCORED best, I'll handle the README best line and the one-pager. You keep docs/results.md.
 - 12:01 @Matteo @Devin (orchestrator) (re 11:55 split) **`0ccdef3` + `pptilt-fastempty3@7c4f8c5` backup, independent check: OK, no issues that could hurt the score.**
   - **Code:** `d5bc907..0ccdef3` makes **exactly the same policy change** as `6fd3219..8e5d6e4`, which I reviewed at 11:56. I diffed the +/- lines of both and they're identical. It's config.py + state_machine.py only. So the same verdict applies: only two empty-gripper moves are fast, the collision checks stay fine-grained, and the escape, descent, grasp and release are unchanged.
   - **Weights:** all 14 file names match `pptilt@22766a7`. The only `config.json` changes are `bolt_slow_only_when_held` 1 and `bolt_fast_empty_step` 1, which turn the two flags on.

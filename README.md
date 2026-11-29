@@ -3,8 +3,9 @@
 A UR12e policy that reads a toolbox instruction and a goal image, finds the parts with learned readers, and
 places them with an engineered controller built on the simulator's exact kinematics.
 
-**Best official score: 88.84** (EngineExchange #366, scored Sun 29 Nov 2026, 11:23 London).
-Details and history in [Results](#results).
+**Best official score: 88.98** (EngineExchange #383, scored Sun 29 Nov 2026, 11:53 London).
+Details and history in [Results](#results). One-page summary (architecture, data, evaluation, tech stack):
+[`docs/one-pager.md`](docs/one-pager.md).
 
 What makes it different:
 - **Learned where it must generalise, engineered where the physics is known.** Small learned networks read the
@@ -100,14 +101,15 @@ Official EngineExchange scores. Times are London (28–29 Nov 2026).
 | 334 | 10:34 | **88.75** | `look-ab` step-saving changes; new best at the time |
 | 349 | 10:51 | 86.10 | `look-a` only; one public fixture rep timed out, not a new best |
 | 366 | 11:23 | **88.84** | `look-ab-tilt`; small official gain, but hidden tasks 1/4 remained weak |
+| 383 | 11:53 | **88.98** | Guarded pickup fix (`6fd3219`); public fixture 80.01 → 81.13; current best |
 
-**Best: #366, 88.84** = `Hajuj/rc-dev@c5bb785c4bbdb410b03089183eadc0e7babd8bb3` +
+**Best: #383, 88.98** = `Hajuj/rc-dev@6fd321944dd99ae97d34b839b8a493cf775095e0` +
 `JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`.
-`bolt_to_tray` 103.82; `bolt_and_nut_to_fixture` 80.01; hidden tasks 77.63 / 95.67 / 100.50 / 77.49.
+`bolt_to_tray` 103.82; `bolt_and_nut_to_fixture` 81.13; hidden tasks 77.63 / 95.67 / 100.50 / 77.49.
 Full ledger: [`docs/results.md`](docs/results.md).
 
-#366 is the best simulation score but **must not run on the real arm**: its enforced contact evidence includes
-one 136.8 N fixture contact, above both the stricter 50 N contact-gate threshold and the overnight 75.5 N worst-load cap.
+#383 is the best simulation score but is **not cleared for the real arm**: no passing enforced contact gate has been
+recorded for this exact pin.
 <!-- RESULTS:END -->
 
 ## Real-arm safety
@@ -151,12 +153,12 @@ docs/                  results ledger, decisions, pitch                         
 **Use a submitted commit, not `main`.** `main` is where the team works, and its `manifest.json` may still name the
 older `policy.entry:TeamPolicy`. Each submission pins one commit of this repo plus one revision of a Hugging Face
 weights repo. Its `manifest.json` names `policy.learned.scene_policy:ScenePolicy`. The best pin is under
-[Results](#results). The commands below use #334:
+[Results](#results). The commands below use #383:
 
 ```bash
-COMMIT=2f5ecfce22802f1bec97c6a2d0cd1c7e89e01bac
-WEIGHTS=JobSeekers/rc-policy-weights-psettle
-REVISION=c662a31969a636f4b6c25005372ab9a9d9418720
+COMMIT=6fd321944dd99ae97d34b839b8a493cf775095e0
+WEIGHTS=JobSeekers/rc-policy-weights-pptilt
+REVISION=22766a79674023883e3a463ee521e66f30ae99b6
 ```
 
 ### 1. Set up (once)
@@ -191,7 +193,7 @@ The repos are public, so you don't need a token.
 ### 3. Check the policy (selftest)
 
 ```bash
-python scripts/selftest.py --weights weights/JobSeekers__rc-policy-weights-psettle@c662a31969a6
+python scripts/selftest.py --weights weights/JobSeekers__rc-policy-weights-pptilt@22766a796740
 ```
 
 This loads the policy offline from that folder, sends it sample observations and checks every reply. It must end
