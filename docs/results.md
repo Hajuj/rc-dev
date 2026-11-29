@@ -92,3 +92,13 @@ Both: `JobSeekers/rc-policy-weights-lean30@8a17eaa`, pack `a4979fcf`, `v13-learn
 |---|---|---|---|---|---|
 | Sun 01:49 | `f37b174` | 19/20 | 0.826 | 200 | **86.66**; limits M16 bolt position ×6, M30 nut position ×3. 0 stops, clamps, policy failures or ≥150 N TCP reps; 83.76 N peak. /act p95 191.7 ms, max 2.524 s/rep. |
 | Sun 01:49 | `da204bf` | 20/20 | 0.798 | 338 | **89.84**; limits M16 bolt position ×6, M30 nut position ×4. 0 stops, clamps, policy failures or ≥150 N TCP reps; 83.76 N peak. /act p95 271.0 ms, max 2.798 s/rep. |
+
+### #213, lean30 and heldoff — matched judged public seeds 0–9
+
+`bolt_to_tray` and `bolt_and_nut_to_fixture`, public profile, `v13-learned`, pack `a4979fcf`. All three recorded 0 protective stops, 0 clamped reps and 0 reps at or above 150 N TCP force. Peak TCP force was 83.76 N and peak memory was unmeasured.
+
+| When (London) | Code | Weights | Completed | Mean Q | Median steps | Result |
+|---|---|---|---|---|---|---|
+| Sun 02:34 | `41e0f94` | `rc-policy-weights@c5bf134` | 20/20 | 0.82 | 338 | **89.94**. Fixture position limits: bolt ×5, nut ×5. /act p95 166.2 ms, max 3.2 s/rep. |
+| Sun 02:34 | `41e0f94` | `rc-policy-weights-lean30@8a17eaa` | 19/20 | 0.83 | 200 | **86.64**. Fixture seed 6 scored 7.50. Fixture position limits among completions: bolt ×6, nut ×3. /act p95 71.4 ms, max 2.2 s/rep. |
+| Sun 02:34 | `a4fbe52` | `rc-policy-weights-heldoff@69bc5b9` | 20/20 | 0.85 | 338 | **90.40**. Fixture position limits: bolt ×3, nut ×7. /act p95 157.7 ms, max 3.2 s/rep. |
