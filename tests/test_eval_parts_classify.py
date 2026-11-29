@@ -3,6 +3,9 @@ from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+pytest.importorskip("mujoco")
 
 ROOT = Path(__file__).resolve().parents[1]
 

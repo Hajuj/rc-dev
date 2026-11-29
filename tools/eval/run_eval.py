@@ -229,9 +229,10 @@ class PolicyServer:
     """Our policy through the SDK server (`python -m rc_sdk`), like the class entry point is served."""
 
     def __init__(self, weights: Path, python: str = sys.executable, port: int = POLICY_PORT,
-                 log_path: Path | None = None) -> None:
+                 log_path: Path | None = None, module_args: tuple[str, ...] = ("rc_sdk",)) -> None:
         # One server per engine: the policy keeps one episode's state at a time (policy/episode.py).
         self.weights, self.python, self.port, self.log_path = weights, python, port, log_path
+        self.module_args = module_args
         self.proc: subprocess.Popen[bytes] | None = None
         self._log: Any = None
 
@@ -244,7 +245,8 @@ class PolicyServer:
                "PYTHONPATH": os.pathsep.join([str(REPO_ROOT / "rc_sdk"), str(REPO_ROOT)])}
         if self.log_path is not None:  # many servers in one container: keep their per-request lines out of stdout
             self._log = self.log_path.open("wb")
-        self.proc = subprocess.Popen([self.python, "-m", "rc_sdk", "--port", str(self.port)], cwd=REPO_ROOT, env=env,
+        self.proc = subprocess.Popen([self.python, "-m", *self.module_args, "--port", str(self.port)],
+                                     cwd=REPO_ROOT, env=env,
                                      stdout=self._log, stderr=subprocess.STDOUT if self._log else None)
         deadline = time.monotonic() + READY_TIMEOUT_S
         while time.monotonic() < deadline:
