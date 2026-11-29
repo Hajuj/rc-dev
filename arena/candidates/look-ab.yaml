@@ -1,0 +1,8 @@
+name: look-ab
+owner: Matteo
+branch: matteo/look-return
+sha: 2f5ecfce22802f1bec97c6a2d0cd1c7e89e01bac
+weights_repo: JobSeekers/rc-policy-weights-psettle
+revision: c662a31969a636f4b6c25005372ab9a9d9418720
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "A+B: look-a, and the first pick is planned from the survey pose instead of HOME (bind at step 19 instead of 38)."

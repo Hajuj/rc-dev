@@ -1,0 +1,8 @@
+name: look-a
+owner: Matteo
+branch: matteo/look-return
+sha: 400f93a06316801b250c8b82c82505544e7f44eb
+weights_repo: JobSeekers/rc-policy-weights-psettle
+revision: c662a31969a636f4b6c25005372ab9a9d9418720
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "A only: psettle-arm, no camera settle after the move back from a look (bind at step 32 instead of 38)."
