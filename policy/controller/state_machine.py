@@ -33,7 +33,7 @@ from policy.controller.standing_tray import (bolt_near_tip_grasp, standing_bolt_
 from policy.controller.washer_place import (
     bore_centre, supports_bore, washer_closure, washer_grasp, washer_hold, washer_opening, washer_release)
 from policy.controller.washer_stack import bolt_stack_grasp, bolt_stack_motion, stack_kind, washer_on_bolt
-from policy.kinematics import CLEARANCE_MARGIN_M, Kinematics, Pose, joints_in_safety_ranges
+from policy.kinematics import CLEARANCE_MARGIN_M, Kinematics, Pose, joints_in_safety_ranges, wrist_branch
 from policy.safety import FLANGE_SPEED_PLAN_MPS, SAFETY_BOX_MARGIN_M, joint_delta
 
 OPEN, CLOSED = 1.0, 0.0
@@ -634,17 +634,40 @@ class Controller:
         retries = st.retries + st.bore_retries
         if len(yaws) > 2 and retries:  # symmetric part missed: close across a different chord
             yaws = tuple(y + retries * np.pi / 8 for y in yaws)
+        found = self._reach_grasp(scene, part, placement, target, grasp, yaws, above)
+        lead: list[np.ndarray] = []
+        if found is None and wrist_branch(target) != wrist_branch(HOME_Q):
+            try:
+                lead = self._home_branch_path(target)
+            except PlanningError:
+                lead = []
+            else:
+                found = self._reach_grasp(scene, part, placement, lead[-1], grasp, yaws, above)
+        if found is not None:
+            path, yaw = found
+            st.grasp, st.grasp_yaw = grasp, yaw
+            st.axial_grasp = part.kit.kind == PartKind.BOLT and len(grasp.yaws) == 2
+            self._push(lead + path, self._pregrasp_opening())
+            st.phase = Phase.DESCEND
+            return
+        raise PlanningError(f"no reachable grasp for {part.track_id}")
+
+    def _reach_grasp(self, scene: SceneEstimate, part: PartEstimate, placement: Placement, start: np.ndarray,
+                     grasp: GraspCandidate, yaws: tuple[float, ...],
+                     above: np.ndarray) -> tuple[list[np.ndarray], float] | None:
+        """Checked approach from `start` to the first yaw whose pregrasp and grasp poses solve on start's wrist
+        branch, with that yaw; None when no yaw does."""
         for yaw in yaws:
             rotation = tcp_rotation(yaw)
             if part.kit.kind == PartKind.WASHER:
-                down = self.kin.solve_ik(Pose(grasp.position, rotation), target, preserve_wrist_branch=True)
+                down = self.kin.solve_ik(Pose(grasp.position, rotation), start, preserve_wrist_branch=True)
                 if not down.ok:
                     continue
                 result = self.kin.solve_ik(Pose(above, rotation), down.q, local=True, preserve_wrist_branch=True)
                 if result.ok and not self._washer_descent_clear(scene, result.q, down.q, grasp, rotation):
                     continue
             else:
-                result = self.kin.solve_ik(Pose(above, rotation), target, preserve_wrist_branch=True)
+                result = self.kin.solve_ik(Pose(above, rotation), start, preserve_wrist_branch=True)
                 if not result.ok:
                     continue
                 down = self.kin.solve_ik(Pose(grasp.position, rotation), result.q, local=True,
@@ -652,16 +675,28 @@ class Controller:
             if not result.ok or not down.ok:
                 continue
             try:
-                path = self._checked_approach(scene, target, result.q, self._pregrasp_opening(),
-                                              self._into_hex(placement))
+                return self._checked_approach(scene, start, result.q, self._pregrasp_opening(),
+                                              self._into_hex(placement)), yaw
             except PlanningError:
                 continue
-            st.grasp, st.grasp_yaw = grasp, yaw
-            st.axial_grasp = part.kit.kind == PartKind.BOLT and len(grasp.yaws) == 2
-            self._push(path, self._pregrasp_opening())
-            st.phase = Phase.DESCEND
-            return
-        raise PlanningError(f"no reachable grasp for {part.track_id}")
+        return None
+
+    def _home_branch_path(self, target: np.ndarray) -> list[np.ndarray]:
+        """Straight up from where the TCP is, then a joint move to HOME_Q. An earlier move can leave the arm on
+        the other wrist branch, from which a part may have no grasp IK at all; this crosses back high above the
+        table. Raises PlanningError unless every waypoint keeps table clearance, the safety box and joint ranges."""
+        p, step = self.params, self._joint_step()
+        start = self.kin.tcp(target)
+        height = max(start.position[2], TABLE_Z_M + p.carry_height_m) + p.approach_transit_lift_m
+        lift = cartesian_line(self.kin, target, Pose(np.array([*start.position[:2], height]), start.rotation),
+                              p.cart_speed_mps, step)
+        path = lift + joint_move(lift[-1] if lift else target, HOME_Q, step)
+        for q in path:
+            clearance, _ = self.kin.table_clearance(q)
+            if (clearance < CLEARANCE_MARGIN_M or self.kin.safety_box_margin(q) < SAFETY_BOX_MARGIN_M
+                    or not joints_in_safety_ranges(q)):
+                raise PlanningError("no clear move back to the home wrist branch")
+        return path
 
     def _checked_approach(self, scene: SceneEstimate, target: np.ndarray, goal: np.ndarray, opening: float,
                           check: bool, tail: list[np.ndarray] | None = None) -> list[np.ndarray]:
