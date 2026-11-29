@@ -3,7 +3,7 @@
     python -m tools.eval.arena list                      # registered candidates and their state on the current suite
     python -m tools.eval.arena register --name N --branch B --weights-repo R --revision REV --owner O [--merge-main]
     MODAL_PROFILE=<you> python -m tools.eval.arena eval [NAME ...] [--gpus 10] [--image v13-learned]
-    python -m tools.eval.arena gate NAME [--skip-tests] [--image IMAGE]  # pytest + selftest + ee probe + safety
+    python -m tools.eval.arena gate NAME --arm-sweep FILE [--arm-sweep FILE ...] [--image IMAGE]
     python -m tools.eval.arena board                     # rewrite arena/ARCH_LEADERBOARD.md
     python -m tools.eval.arena select [--image IMAGE]  # best gated candidate vs banked (auto after gate PASS)
     python -m tools.eval.arena official NAME --score S --id ID [--image IMAGE]  # record an official result
@@ -17,6 +17,7 @@ The leaderboard is `arena/ARCH_LEADERBOARD.md`.
 
 Ranking is by mean judged points over the proxy and wider splits (public is reported, not ranked). Promotion needs
 the paired bootstrap 95% CI of (candidate - banked) points over shared episodes to be above 0 and the gate to PASS.
+Supply the pinned Modal sweep JSONL from tools.eval.modal_arm_sweep to gate (original and table runs can be separate).
 """
 from __future__ import annotations
 
@@ -33,6 +34,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from tools.eval.arm_sweep import ARM_CHECKS, POLICY_EXCEPTION, TCP_LIMIT_N, arm_checks, force_sample
 
 try:  # tools/run_meta.py (per-workspace GPU cap) may not be on this commit yet
     from tools.run_meta import max_gpus
@@ -90,6 +93,7 @@ CI_LEVEL = 0.95
 REQUIRED_FIELDS = ("name", "owner", "branch", "sha", "weights_repo", "revision")
 # Rep-ending failures on the policy's side (the judge shows them per hidden task: EE #38/#93 had policy_timeout).
 POLICY_FAILURES = ("policy_timeout", "policy_crashed", "policy_error", "act_budget_exceeded")
+REQUIRED_SAFETY_CHECKS = ("stops", "tcp_force", "exceptions", *ARM_CHECKS)
 SAFE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
@@ -248,6 +252,7 @@ def compact(row: dict[str, Any], profile: str) -> dict[str, Any]:
             "points": round(estimated_points(row), 3), "steps": int(row.get("steps") or MAX_STEPS),
             "quality": row.get("quality"), "limit": row.get("quality_limit"), "end": row.get("end_reason"),
             "failure": row.get("failure_code"), "clamps": _count(row.get("clamps")),
+            "held": _count(row.get("held")), "protective_stop": bool(row.get("protective_stop")),
             "act_s": round(float(row.get("policy_seconds") or act.get("total_s") or 0.0), 3),
             "act_p95_ms": act.get("p95_ms"), "peaks": row.get("safety_peaks") or {}}
 
@@ -277,7 +282,7 @@ def split_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "limits": ", ".join(f"{k} ×{v}" for k, v in limits.most_common(2)) or "–",
         "median_steps": statistics.median(r["steps"] for r in done) if done else None,
         "median_seconds": statistics.median(r["steps"] for r in done) / 20.0 if done else None,  # 20 Hz control
-        "protective_stops": sum(1 for r in rows if r.get("end") == "protective_stop"),
+        "protective_stops": sum(1 for r in rows if r.get("end") == "protective_stop" or r.get("protective_stop")),
         "policy_failures": sum(1 for r in rows if r.get("failure") in POLICY_FAILURES),
         "over_safety_peaks": over,
         "clamped_reps": sum(1 for r in rows if r.get("clamps")),
@@ -510,13 +515,14 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
         episodes += [compact(r, profile) for r in rows]
         infra[profile] = {"run": str(run.relative_to(REPO_ROOT)), "missing": len(wanted) - len(rows),
                           "errors": len(payload.get("errors") or []), "source": payload.get("meta", {}),
+                          "policy_exception_lanes": sum(bool(POLICY_EXCEPTION.search(log))
+                                                        for log in (payload.get("policy_logs") or {}).values()),
                           "renderers": payload.get("renderers"), "wall_seconds": payload.get("wall_seconds")}
     expected = len(tasks) * len(seeds) * len(SUITE["profiles"])
     data = {"name": cand.name, "owner": cand.owner, "branch": cand.branch, "sha": sha, "weights_repo":
             cand.weights_repo, "revision": cand.revision, "suite_version": SUITE["version"], "pack": pack, "image": image,
             "evaluated": time.strftime("%a %H:%M"), "expected": expected, "complete": len(episodes) >= 0.95 * expected,
-            "runs": infra, "metrics": summarize(episodes), "episodes": episodes,
-            "gate": (load_result(cand, image) or {}).get("gate")}
+            "runs": infra, "metrics": summarize(episodes), "episodes": episodes}
     save_result(cand, data)
     m = data["metrics"]["ranked"]
     print(f"[arena] {cand.name}: ranked {m['mean_points']:.2f} pts, {m['completed']}/{m['n']} done, "
@@ -583,7 +589,8 @@ def check_renderer(payload: dict[str, Any], run: Path) -> None:
 
 # ---------------------------------------------------------------- gate
 
-def gate(cand: Candidate, skip_tests: bool = False, image: str = "scripted") -> dict[str, Any]:
+def gate(cand: Candidate, skip_tests: bool = False, image: str = "scripted",
+         arm_sweep_paths: tuple[Path, ...] = ()) -> dict[str, Any]:
     """Pass/fail checks required for submission. Writes the verdict into the selected result."""
     result = load_result(cand, image)
     if result is None:
@@ -595,6 +602,7 @@ def gate(cand: Candidate, skip_tests: bool = False, image: str = "scripted") -> 
     checks["selftest"] = run_prepare(tree, cand)
     checks["ee_probe"] = run_ee_probe(tree, cand)
     checks.update(safety_checks(result))
+    checks.update(arm_sweep_checks(result, arm_sweep_paths))
     checks["judged_image"] = judged_image_check(cand, sha)
     checks["on_origin"] = ({"status": "PASS", "detail": ", ".join(on_origin(sha)[:3])} if on_origin(sha) else
                            {"status": "FAIL", "detail": "commit is on no origin branch: push it"})
@@ -667,27 +675,65 @@ def run_ee_probe(tree: Path, cand: Candidate) -> dict[str, Any]:
     return {"status": status, "detail": _tail(proc.stdout + proc.stderr, 1, prefer="EE_PROBE")}
 
 
+def arm_sweep_checks(result: dict[str, Any], paths: tuple[Path, ...]) -> dict[str, dict[str, Any]]:
+    identity = {"commit": result.get("sha"), "weights_repo": result.get("weights_repo"),
+                "revision": result.get("revision"), "pack": result.get("pack"), "image": "v13-learned",
+                "smoke": False}
+    try:
+        if not paths:
+            raise ValueError("supply full enforced sweep JSONL via --arm-sweep")
+        if any(not identity[key] or len(identity[key]) != 40 for key in ("commit", "revision")):
+            raise ValueError("arena result must carry full policy and weights SHAs")
+        shards = []
+        for path in paths:
+            with path.open() as stream:
+                meta = json.loads(next(stream, "null"))
+                if not isinstance(meta, dict) or any(meta.get(k) != v for k, v in identity.items()):
+                    raise ValueError(f"{path}: sweep must match policy, weights, pack and learned image (no smoke)")
+                rows = [json.loads(line) for line in stream]
+                if any(row.get("condition") not in meta["conditions"] for row in rows):
+                    raise ValueError(f"{path}: unexpected condition")
+                shards.extend(rows)
+        return arm_checks(shards)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        return {name: {"status": "FAIL", "detail": str(exc)} for name in ARM_CHECKS}
+
+
 def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """From the suite episodes: protective stops and safety peaks no worse than banked, /act within the budget."""
+    """Absolute stop, force and exception bars, in addition to the Arena regression checks."""
     m = result["metrics"]["all"]
     banked = load_banked()
     base = (banked or {}).get("metrics", {}).get("all", {})
-    stops, base_stops = m["protective_stops"], base.get("protective_stops", 0)
+    rows = result["episodes"]
+    stops = sum(bool(r.get("protective_stop") or r.get("end") == "protective_stop") for r in rows)
+    tcp = [(r.get("peaks") or {}).get("tcp_force_n") for r in rows]
+    missing_tcp = sum(not force_sample(v) for v in tcp)
+    excess_tcp = sum(force_sample(v) and v >= TCP_LIMIT_N for v in tcp)
+    failures = sum(bool(r.get("failure") or r.get("held") or r.get("end") in POLICY_FAILURES) for r in rows)
+    runs = result.get("runs") or {}
+    infra_errors = sum(run["errors"] for run in runs.values())
+    policy_logs = sum(run.get("policy_exception_lanes", 0) for run in runs.values())
+    missing_exception_data = (any("held" not in r for r in rows)
+                              or any("policy_exception_lanes" not in run for run in runs.values())
+                              or not runs)
     peaks, base_peaks = m["over_safety_peaks"], base.get("over_safety_peaks", 0)
     out = {
-        "stops": {"status": "PASS" if stops <= base_stops else "FAIL",
-                  "detail": f"{stops} protective stops (banked {base_stops}); ended by {m['ended_by']}"},
+        "stops": {"status": "FAIL" if stops else "PASS", "detail": f"{stops} protective stops"},
+        "tcp_force": {"status": "FAIL" if excess_tcp or missing_tcp else "PASS",
+                      "detail": f"{excess_tcp} reps ≥150 N; {missing_tcp} missing/invalid TCP samples"},
+        "exceptions": {"status": "FAIL" if failures or infra_errors or policy_logs or missing_exception_data else "PASS",
+                       "detail": f"{failures} failed/held reps, {infra_errors} runner errors, "
+                                 f"{policy_logs} lanes with logged exceptions; missing telemetry={missing_exception_data}"},
         "safety_peaks": {"status": "PASS" if peaks <= base_peaks else "FAIL",
                          "detail": f"{peaks} reps over force/momentum/power limits (banked {base_peaks})"},
         "act_budget": {"status": "PASS" if m["act_s_max_rep"] <= ACT_GATE_S else "FAIL",
                        "detail": f"max {m['act_s_max_rep']:.1f} s /act per rep (gate {ACT_GATE_S:.0f} s, judge "
                                  f"{ACT_BUDGET_S:.0f} s); worst-episode p95 {m['act_p95_ms']} ms"},
         "policy_failures": policy_failure_check(m, base),
-        "complete": {"status": "PASS" if result.get("complete") else "FAIL",
+        "complete": {"status": "PASS" if result.get("complete") and len(keyed(rows)) == len(rows) == result["expected"]
+                     else "FAIL",
                      "detail": f"{m['n']} of {result['expected']} episodes"},
     }
-    if stops:
-        out["stops"]["detail"] += " (WARN: any stop is a stop on the real arm)"
     return out
 
 
@@ -896,7 +942,10 @@ def decide(mode: str, banked: dict[str, Any] | None) -> dict[str, Any]:
     pool = []
     for cand in candidates():
         res = load_result(cand, mode)
-        if res and res.get("complete") and (res.get("gate") or {}).get("verdict") == "PASS":
+        gate_result = (res or {}).get("gate") or {}
+        checks = gate_result.get("checks", {})
+        if (res and res.get("complete") and gate_result.get("verdict") == "PASS"
+                and all(checks.get(name, {}).get("status") == "PASS" for name in REQUIRED_SAFETY_CHECKS)):
             pool.append((res["metrics"]["ranked"]["mean_points"], cand, res))
     if not pool:
         return {**decision, "action": "keep", "reason": f"no evaluated {mode} candidate with gate PASS"}
@@ -1066,6 +1115,8 @@ def main(argv: list[str] | None = None) -> int:
     gt.add_argument("name")
     gt.add_argument("--skip-tests", action="store_true")
     gt.add_argument("--image", choices=IMAGES, default="scripted")
+    gt.add_argument("--arm-sweep", type=Path, action="append", default=[], metavar="FILE",
+                    help="full learned-image sweep JSONL for this policy and weights; repeat for split runs")
     sub.add_parser("board")
     sel = sub.add_parser("select")
     sel.add_argument("--image", choices=IMAGES, help="restrict selection to this image (default: all images)")
@@ -1093,9 +1144,12 @@ def main(argv: list[str] | None = None) -> int:
             evaluate(cand, args.gpus, image=args.image)
         board()
     elif args.cmd == "gate":
-        verdict = gate(by_name(args.name), skip_tests=args.skip_tests, image=args.image)["verdict"]
+        cand = by_name(args.name)
+        verdict = gate(cand, skip_tests=args.skip_tests, image=args.image,
+                       arm_sweep_paths=tuple(args.arm_sweep))["verdict"]
         board()
-        if verdict == "PASS":  # the cooldown is a rolling 60 min, so a gated winner is handed off at once
+        handoff = json.loads(NEXT.read_text()) if NEXT.is_file() else {}
+        if verdict == "PASS" or (handoff.get("candidate"), handoff.get("image")) == (cand.name, args.image):
             select(image=args.image)
     elif args.cmd == "board":
         print(board())

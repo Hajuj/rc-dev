@@ -7,6 +7,12 @@ import math
 import pytest
 
 from tools.eval import arena
+from tools.eval.arm_sweep import CAMERA_CONDITIONS, ENVIRONMENT_CONDITIONS, STRESSES, TABLE_CONDITIONS
+from tools.eval.shards import PUBLIC_TASKS
+
+
+def passed_safety_checks():
+    return {name: {"status": "PASS"} for name in arena.REQUIRED_SAFETY_CHECKS}
 
 
 def ep(task: str, seed: int, profile: str, points: float, success: bool = False, steps: int = 1200,
@@ -95,7 +101,8 @@ def test_gate_and_select_use_requested_result(tmp_path, monkeypatch, flags, imag
     for check in ("run_prepare", "run_ee_probe", "judged_image_check"):
         monkeypatch.setattr(arena, check, lambda *args: {"status": "PASS"})
     checked = []
-    monkeypatch.setattr(arena, "safety_checks", lambda result: checked.append(result["image"]) or {})
+    monkeypatch.setattr(arena, "safety_checks", lambda result: checked.append(result["image"]) or passed_safety_checks())
+    monkeypatch.setattr(arena, "arm_sweep_checks", lambda *args: {})
 
     assert arena.main(["gate", cand.name, "--skip-tests", *flags]) == 0
     assert checked == [image]
@@ -117,6 +124,7 @@ def test_unrestricted_select_and_official_use_learned_winner(tmp_path, monkeypat
     cand = arena.Candidate("candidate", "Devin", "branch", "abcdef1", "JobSeekers/model", "abcdef2")
     base = {"name": cand.name, "sha": cand.sha, "weights_repo": cand.weights_repo, "revision": cand.revision,
             "suite_version": arena.SUITE["version"], "complete": True, "gate": {"verdict": "PASS"}, "episodes": []}
+    base["gate"]["checks"] = passed_safety_checks()
     scripted = {**base, "metrics": {"ranked": {"mean_points": 5.0}}}
     if has_scripted:
         arena.save_result(cand, scripted)
@@ -273,7 +281,8 @@ def _result(cand, image, points, gate="PASS"):
     eps = [ep(t, s, "public", points if t in arena.SUITE["proxy_tasks"] else 50.0) for t in tasks for s in range(3)]
     arena.save_result(cand, {"name": cand.name, "sha": cand.sha, "revision": cand.revision, "weights_repo": "O/w",
                              "suite_version": arena.SUITE["version"], "image": image, "complete": True,
-                             "metrics": arena.summarize(eps), "episodes": eps, "gate": {"verdict": gate}})
+                             "metrics": arena.summarize(eps), "episodes": eps,
+                             "gate": {"verdict": gate, "checks": passed_safety_checks()}})
 
 
 def test_bank_needs_an_image_when_both_exist_and_saves_it(tmp_path, monkeypatch):
@@ -314,3 +323,103 @@ def test_select_uses_the_banked_candidates_row_on_the_challengers_image(tmp_path
     decision = arena.select()
     assert decision["action"] == "submit" and decision["image"] == "v13-learned"
     assert decision["banked_points"] == pytest.approx(20.0) and not decision["cross_image"]
+
+
+@pytest.mark.parametrize("check", [None, "stops", "tcp_force", "exceptions", "arm_r2", "arm_r3", "arm_r4"])
+def test_select_blocks_legacy_pass_or_failed_safety_check(tmp_path, monkeypatch, check):
+    _arena_tmp(tmp_path, monkeypatch)
+    cand = _register(tmp_path, "unsafe")
+    _result(cand, "v13-learned", 99.0)
+    result = arena.load_result(cand, "v13-learned")
+    if check is None:
+        del result["gate"]["checks"]
+    else:
+        result["gate"]["checks"][check]["status"] = "FAIL"
+    arena.save_result(cand, result)
+    assert arena.select("v13-learned")["action"] == "keep"
+
+
+def test_failed_gate_withdraws_existing_submission_handoff(tmp_path, monkeypatch):
+    _arena_tmp(tmp_path, monkeypatch)
+    cand = _register(tmp_path, "unsafe")
+    _result(cand, "v13-learned", 99.0)
+    assert arena.select("v13-learned")["action"] == "submit"
+
+    def fail_gate(candidate, **kwargs):
+        assert kwargs["arm_sweep_paths"] == (tmp_path / "original.jsonl",)
+        _result(candidate, "v13-learned", 99.0, gate="FAIL")
+        return {"verdict": "FAIL"}
+
+    monkeypatch.setattr(arena, "gate", fail_gate)
+    monkeypatch.setattr(arena, "board", lambda: None)
+    assert arena.main(["gate", cand.name, "--image", "v13-learned",
+                       "--arm-sweep", str(tmp_path / "original.jsonl")]) == 0
+    assert json.loads(arena.NEXT.read_text())["action"] == "keep"
+
+
+@pytest.mark.parametrize(("patch", "failing"), [
+    ({}, None),
+    ({"protective_stop": {"limit": "force"}}, "stops"),
+    ({"peaks": {"tcp_force_n": 150}}, "tcp_force"),
+    ({"peaks": {"tcp_force_n": math.nan}}, "tcp_force"),
+    ({"peaks": {}}, "tcp_force"),
+    ({"failure": "infra_error"}, "exceptions"),
+    ({"end": "act_budget_exceeded"}, "exceptions"),
+    ({"held": 1}, "exceptions"),
+])
+def test_arena_safety_limits_are_absolute(monkeypatch, patch, failing):
+    monkeypatch.setattr(arena, "load_banked", lambda: {"metrics": {"all": {"protective_stops": 1}}})
+    row = ep("bolt_to_tray", 0, "public", 80, True, peaks={"tcp_force_n": 149.99}, held=0)
+    row.update(patch)
+    checks = arena.safety_checks({"episodes": [row], "metrics": {"all": arena.split_metrics([row])}, "expected": 1,
+                                  "complete": True, "runs": {"public": {"errors": 0, "policy_exception_lanes": 0}}})
+    for name in ("stops", "tcp_force", "exceptions"):
+        assert checks[name]["status"] == ("FAIL" if name == failing else "PASS")
+
+
+def sweep_shard(condition):
+    return {"condition": condition, "episodes": [
+        {"task": task, "seed": seed, "success": True, "safety_peaks": {"tcp_force_n": 149.9},
+         "protective_stop": None, "notes": [], "steps": 100, "last_moving_step": 80, "failure_code": None, "held": {},
+         "last_gripper": 1,
+         "finger_contact_n": 49.9, "table_penetration_m": 0.001, "fixture_top_n": 50}
+        for task in PUBLIC_TASKS for seed in range(STRESSES[condition].seed_count)
+    ]}
+
+
+def write_sweep(path, meta, shards):
+    path.write_text("".join(json.dumps(row) + "\n" for row in
+                            [{**meta, "conditions": [s["condition"] for s in shards]}, *shards]))
+    return path
+
+
+def test_arm_sweep_requires_pinned_complete_evidence_and_blocks_r2_r3_r4(tmp_path):
+    meta = {"commit": "a" * 40, "weights_repo": "O/w", "revision": "b" * 40, "pack": "a4979fcf",
+            "image": "v13-learned", "smoke": False}
+    result = {**meta, "sha": meta["commit"]}
+    original = {cond: sweep_shard(cond) for cond in ("real_cell", *CAMERA_CONDITIONS, *ENVIRONMENT_CONDITIONS)}
+    table = {cond: sweep_shard(cond) for cond in TABLE_CONDITIONS}
+    paths = (write_sweep(tmp_path / "original.jsonl", meta, original.values()),
+             write_sweep(tmp_path / "table.jsonl", meta, table.values()))
+    assert all(row["status"] == "PASS" for row in arena.arm_sweep_checks(result, paths).values())
+    assert arena.arm_sweep_checks(result, paths[:1])["arm_r4"]["status"] == "FAIL"
+    assert all(row["status"] == "FAIL" for row in arena.arm_sweep_checks(result, ()).values())
+    assert "must match" in arena.arm_sweep_checks({**result, "sha": "c" * 40}, paths)["arm_r2"]["detail"]
+
+    original["wrist_-2deg_-5mm"]["episodes"][0]["safety_peaks"]["tcp_force_n"] = 150
+    original["wrist_-1deg_-5mm"]["episodes"][0]["fixture_top_n"] = 50.01
+    original["wrist_-1deg_-5mm"]["episodes"][1].update(success=False, last_gripper=0)
+    original["real_cell"]["episodes"][0]["finger_contact_n"] = 50
+    original["real_cell"]["episodes"][1]["table_penetration_m"] = 0.00101
+    for row in table["table_+1mm"]["episodes"][:3]:
+        row["success"] = False
+    write_sweep(paths[0], meta, original.values())
+    write_sweep(paths[1], meta, table.values())
+
+    checks = arena.arm_sweep_checks(result, paths)
+    assert {name for name, row in checks.items() if row["status"] == "FAIL"} == {"arm_r2", "arm_r3", "arm_r4"}
+    assert checks["arm_r2"]["fixture_force_failures"] == {"wrist_-1deg_-5mm": 1}
+    assert checks["arm_r2"]["release_failures"] == {"wrist_-1deg_-5mm": 1}
+    assert checks["arm_r2"]["conditions"]["wrist_-2deg_-5mm"]["force_reps"] == 1
+    assert "1 finger ≥50 N, 1 penetration >1 mm" in checks["arm_r3"]["detail"]
+    assert checks["arm_r4"]["completion_failures"] == ["table_+1mm"]
