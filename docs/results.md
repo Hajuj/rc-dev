@@ -220,3 +220,16 @@ Exact candidate `dd2f3b74a3e15468993ba8c5335c03d1bcada33d` with `pptilt@c07f49fb
 | Fixture, ordered bolt/nut, ordered bolts, bolt through washer | 12/12 → 12/12 | 77.84 → 78.81 | .627 → .692 | 711 → 710.5 | M30 bolt position ×7 → ×5, M16 bolt position ×3 both | 202.4 → 169.7 ms |
 
 Zero stops, clamps, or infrastructure errors in either arm. Peak TCP force 44.94 N each. Peak memory unmeasured. Ordered bolt/nut s0 contributed 11.70 points (621 → 610 steps). The full hajuj comparison is recorded under the full-grid owner.
+
+### Jaw-centre + original guarded pickup (`abf4c23`), diagnostic only
+
+Exact `abf4c2331f0a9683d2fbe60523b8ba16c800df9d` + `JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720` on matteo-marelli122; exact `6fd3219+pptilt@22766a7` controls on hajuj. L40S/EGL, learned v13, pack `a4979fcf`, default room; public fixture+tray s0–19 enforced, Arena 31 tasks × s0–2 per profile in measure mode. Q and median steps are for completions; /act p95 pools calls. Peak memory unmeasured.
+
+| Gate | Candidate app | Completed (both) | Points, control → candidate | Q, control → candidate | Median steps, control → candidate | Candidate /act p95 | Candidate top limits |
+|---|---|---:|---:|---:|---:|---:|---|
+| Public fixture | `ap-ehDHV99d3aC6Z4PTyFAlaD` | 20/20 | 80.32 → 80.35 | .789 → .796 | 665.5 → 669 | 180.5 ms | M16 bolt ×12, M30 nut ×6 position |
+| Public tray | same | 20/20 | 103.83 → 103.83 | 1.000 → 1.000 | 168 → 168 | 181.9 ms | — |
+| Arena public | `ap-zNCG6Kf8St9wRiXapA74PD` | 93/93 | 92.67 → 92.63 | .875 → .878 | 286 → 289 | 210.8 ms | M24 bolt ×9, M30 bolt ×9 position |
+| Arena eval | `ap-Y50zD6VskpumMpjvlS4TP8` | 91/93 | 90.39 → 90.42 | .848 → .847 | 290 → 293 | 163.5 ms | M30 bolt ×11, M16 bolt ×8 position |
+
+Ranked shape-balanced **93.890 → 93.942**, **178/180 each**, paired shape-stratified task-bootstrap **+0.052 [−0.122,+0.226]** (rounded control log points). No completion switches over 226 pairs; no candidate infra errors, protective stops, or clamped reps. Look-ab/psettle matched public 39/40, 90.37 vs 40/40, 92.09; the sole fixture s1 gain is already in #383. The available look-ab Arena controls enforce stops and were not used for a matched comparison. Candidate artifacts: `rc-m16-eval/runs/1224-abf4c23-exact-public`, `1229-abf4c23-exact-arena-public`, `1224-abf4c23-exact-arena-eval`. **HOLD** unchanged: the independently reproduced PR #87 guarded-pickup bypass is not cleared by these diagnostic results.
