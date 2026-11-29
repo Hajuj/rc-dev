@@ -112,6 +112,23 @@ def test_review_cases(text: str, nut_first: bool) -> None:
     assert out == (expected[::-1] if nut_first else expected), text
 
 
+@pytest.mark.parametrize("text, nut_first", [
+    ("Put the nut in its pocket, first, and then put the bolt in its hole.", True),
+    ("Put the bolt in its hole, once it is seated put the nut in its pocket.", False),
+    ("Put the nut in its pocket, and after it the bolt in its hole.", True),
+    ("Seat the nut, but first place the bolt.", False),
+    ("Seat the nut, after placing the bolt.", False),
+])
+def test_placement_order_with_comma_modifiers(text: str, nut_first: bool) -> None:
+    scene = _scene({"b16": BOLT_NUT["b16"], "n30": BOLT_NUT["n30"]})
+    spec = parse(text, scene)
+    assert spec.ordered
+    expected = BOLT_THEN_NUT[::-1] if nut_first else BOLT_THEN_NUT
+    assert [part for part, _, _ in _placements(spec)] == [part for part, _, _ in expected]
+    if "in its" in text:
+        assert _placements(spec) == expected
+
+
 def test_pronoun_condition_keeps_its_seat() -> None:
     """ "Once it covers the M24 hole": "it" is the washer, not the previous action."""
     text = ("Start with the washer. Once it covers the M24 hole, push the bolt through it into that hole "

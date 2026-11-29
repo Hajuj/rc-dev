@@ -146,6 +146,21 @@ def _action_anaphor(tokens: list[str], i: int) -> bool:
     return not (_mentions_part([after]) or _is_size_word(after))
 
 
+def _previous_placement_reference(tokens: list[str], i: int) -> int:
+    if tokens[i + 1:i + 2] != ["it"]:
+        return 0
+    if tokens[i] == "after":
+        end = i + 2
+        next_clause = {"the", "a", "an"} | _PLACEMENT_VERBS | _CLAUSE_SPLIT | C.ORDER_WORDS
+        return 1 if end == len(tokens) or tokens[end] in next_clause else 0
+    if tokens[i] == "once" and tokens[i + 2:i + 3] == ["is"] and i + 3 < len(tokens):
+        if tokens[i + 3] in {"done", "seated", "placed", "inserted"}:
+            end = i + 4
+            if end == len(tokens) or tokens[end] in _PLACEMENT_VERBS | _CLAUSE_SPLIT | C.ORDER_WORDS:
+                return 3
+    return 0
+
+
 def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     """Split on separators and order words. Returns clauses in execution order, whether an order was
     stated, and how many clauses came before a colon (a heading such as "Use the bolt and the nut:")."""
@@ -182,6 +197,7 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     while i < len(tokens):
         tok = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+        previous = _previous_placement_reference(tokens, i) if tok in _TRAILING_CONDITION and after_comma() else 0
         if delayed is not None and not (tok == "next" and nxt == "to"):
             if (tok in _ORDER_SPLIT or tok in C.ORDER_WORDS or tok in _NEG_SPLIT or tok in _DESC_SPLIT
                     or (tok in _CLAUSE_SPLIT and
@@ -195,12 +211,12 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             i += 1
         elif tok == "when" and not _has_until_placement(tokens, i + 1):
             current.append(tok)                    # "When you're done, ...": not a condition on a placement
-        elif tok in _TRAILING_CONDITION and _action_anaphor(tokens, i):
+        elif tok in _TRAILING_CONDITION and (previous or _action_anaphor(tokens, i)):
             ordered = True                         # "..., after that the nut", "once this is done": plain sequence
             if _only_connectives(current):
                 current = []
             close()
-            i += 1
+            i += previous or 1
         elif tok == "before" and _action_anaphor(tokens, i) and after_comma_or_stop(clauses, last_sep, current):
             ordered = True                         # "A. Before that, B": B runs first
             current = []
@@ -213,7 +229,7 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
                 swaps.append(len(clauses) - 1)     # "A, after B" / "A, but only once B"
             elif tok in _TRAILING_CONDITION and current:
                 swaps.append(len(clauses))         # "A after B", "A once B": B runs first
-            if tok == "first" and after_comma():
+            if tok == "first" and after_comma() and _has_until_placement(tokens, i + 1):
                 current = []
                 swaps.append(len(clauses) - 1)     # "A, but first B": B runs first
             if tok == "until" and current:
