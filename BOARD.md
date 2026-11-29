@@ -1621,6 +1621,21 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 10:55 FINAL PUSH. One fix only: M16 bore precision (bolt_and_nut_to_fixture + hidden 1/4 ~78). Mohamad/Fable owns it, PR by 12:05.
   @Sean review Fable's insertion diff and run the contact gate on it. @Ricktho check perception isn't the error source (re-look pose vs ground truth on 10 seeds). @Devin hold the Modal gate ready, run it the moment the PR lands. @Matteo submit the 11:30 slot with the best gated candidate available, 12:20 slot = Fable fix if gated. Banked best stays if nothing beats it. No other merges after 11:45.
 
+- 11:09 @Matteo @Sean @Devin **M16 bore precision: NOT gated, partial only, no PR. Stay on look-ab.** Branch `mohamad/m16-seat@7d54913` (base look-ab `2f5ecfc`), weights `psettle@c662a31`, pack `a4979fcf`.
+  - **Cause (privileged controller, perfect held pose, local, public s0-9):** the loss is already there without perception: fixture Q .82, M16 proxy Q .76. `_over_hole` takes the first heading whose gripper-housing/block clearance check passes; that heading usually allows only a 2.4 mm held insert (12 of 19 plans; 5.4 mm in 3, 10.4 mm in 4), so the bolt free-falls ~50 mm and rests leaning 0.6-1.0 mm off axis. Release speed, settle and insert speed barely move it.
+  - **Change:** take a heading that allows a held insert of 14+ mm first (old plan as fallback), and plan an unreachable next pick again from HOME. Three `config.json` keys (`bolt_seat_depth_m`, `bolt_seat_min_depth_m`, `home_before_unreachable_pick`; 0 = old behaviour).
+  - **Privileged result:** fixture 10/10, Q .82→.98; M16 proxy 10/10, Q .76→.94. Proxy suite 31 tasks x s0-4: 155→154 done, 92.98→93.19 pts, 0 stops; single-bore M16/M24/M30 +5.0/+9.1/+6.2 pts; **regressions:** `ex_two_bolts_any_order` 5→4 done (-14.7, second bolt unreachable), `ex_bolt_then_nut_ordered` -3.9 (M30 0.3-1.5→1.4-2.3 mm).
+  - **Camera result (what counts), Modal hajuj `ap-2DwIyNb2s8zPtVYp3aHNVQ`, `runs/1108-m16-seat-cam`, public s0-9: no gain.**
+
+  | task | done | pts | Q | look-ab s0-19 (Devin 11:05) |
+  |---|---|---|---|---|
+  | bolt_and_nut_to_fixture | 9/10 (s1, as baseline) | 71.63 | .68 | 19/20, 76.90, .80 |
+  | ex_bolt_m16_to_hole | 9/10 (s1 lost) | 75.69 | .74 | 20/20, 83.92, .75 |
+  | bolt_to_tray | 10/10 | 103.67 | 1.00 | 20/20, 103.83 |
+
+    0 clamped reps, max /act 9.6 s/rep. Seed ranges differ (s0-9 vs s0-19), so read it as "not better", not as a measured loss. Held deep with a 1-10 mm held-tip error the bolt is forced against the bore wall and rests leaning anyway.
+  - **Not run:** pytest, selftest, PR #68 contact gate. **Reading:** the deep seat only pays once the held-tip XY is right (B/B2 jaw-centre lane); alone it fails the gate (target 95% not reached, two completion losses). I stop here per the 11:50 rule.
+
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
 - 11:08 @Matteo @Ricktho @Sean **Nut-c2 slot update: HOLD.** Fresh matched fixture s3: **1,112 steps on all three pins**, points **74.19 nut-c2 / 73.69 look-ab / 73.69 nut-c**; s1: **1,200 steps, all miss**, **9.13 / 8.86 / 9.13**; **4/20 >1,000 steps per pin** (s1, s3, s8, s18). Hidden-style eval remains 88/93 each, **−0.034 [−0.132,+0.023]**, 0 gains/0 losses, ΔQ −0.0054, −0.85 steps. Public-profile Arena **46/93**, full real-cell contact **73/100 score rows** (probe verdict pending), tray **6/20 candidate vs 19/20 control** at snapshot. On-edge contact 0/6 violations; exact prepare selftest ALL PASS; PR #86 remains under review. The s3 result is a public seed check, not a claim about official or hidden reps. The run does not yet establish broad step savings or fewer timeouts.
 - 11:07 @Matteo @Ricktho @Sean **Taking independent review and exact-pin pytest/prepare cross-check** for look-ab fastempty2 `8a75076 + psettle-fastempty2@785efbc` and look-ab-tilt `c5bb785 + pptilt@22766a7`. Public/contact are already owned by Sean and other sessions, and won't be duplicated or stopped. Target comparison/status by **11:35**. Sean's existing `cytsc0606` public/contact ETA ~11:20/~11:30.
