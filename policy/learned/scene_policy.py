@@ -92,6 +92,7 @@ class Episode:
     returning: bool = False                   # the queued look actions lead back from a look: no frame is read
     lag_since: int = -1
     topple_wait_since: int | None = None
+    laid_settle_until: int = 0
     pick_key: tuple[int, int, int] | None = None
     notes_seen: int = 0                       # controller notes already accounted for
     verify_key: tuple[int, int] | None = None
@@ -266,6 +267,8 @@ class ScenePolicy(Policy):
             if self._queue_drop_look(ep) or self._queue_block_look(ep, DROP_BLOCK_LOOK):
                 return self._pop_look(ep, step)
             self._resolve_drop(ep, found=False)
+        elif self._try_overlap_lay_settle(ep, obs, step):
+            return self._pop_look(ep, step)
         elif (self._needs_verify(ep) and self._queue_block_look(ep, VERIFY_LOOK)) or \
                 (self._needs_relook(ep) and self._queue_relook(ep)):
             return self._pop_look(ep, step)
@@ -291,6 +294,27 @@ class ScenePolicy(Policy):
                 return self._pop_look(ep, step)
         ep.controller.abandon_nut_refresh(ordered=ep.spec.ordered)
         return self._wait(1)
+
+    def _try_overlap_lay_settle(self, ep: Episode, obs: Mapping[str, Any], step: int) -> bool:
+        controller = ep.controller
+        if (not self.controller_params.bolt_overlap_lay_relook_settle or controller is None
+                or ep.spec is None or step < ep.laid_settle_until):
+            return False
+        remaining = controller.pending_lay_settle_steps
+        if not remaining or self.state.gripper != GRIPPER_OPEN or not self._arrived(obs, LAG_TOLERANCE_RAD):
+            return False
+        xy = tuple(controller.state.bolt_laid_xy)
+        tries = ep.hint_tries.get(xy, 0)
+        if ep.relooks >= MAX_RELOOKS or tries >= MAX_HINT_LOOKS:
+            return False
+        ep.laid_settle_until = step + remaining
+        if not self._queue_relook(ep, xy_override=xy):
+            return False
+        controller.skip_lay_settle()
+        ep.hint_tries[xy] = tries + 1
+        ep.pick_key = self._pick_key(controller)
+        ep.notes_seen = len(controller.state.notes)
+        return True
 
     # ------------------------------------------------------------ perception
 
@@ -520,6 +544,8 @@ class ScenePolicy(Policy):
                 ep.look_ready_step, ep.look_deadline_step = step + len(actions), 0
             else:
                 ep.look_ready_step = step + len(actions) + LOOK_SETTLE_STEPS
+                if ep.look_purpose in (PART_LOOK, WIDE_LOOK) and not ep.returning:
+                    ep.look_ready_step = max(ep.look_ready_step, ep.laid_settle_until)
                 ep.look_deadline_step = ep.look_ready_step + LOOK_TIMEOUT_STEPS
             ep.returning = False
         return actions
@@ -605,13 +631,14 @@ class ScenePolicy(Policy):
         return (placement is not None and part is not None and part.kit is not None
                 and part.kit.kind == PartKind.WASHER and supports_bore(placement))
 
-    def _queue_relook(self, ep: Episode, wide: bool = False, opening_from: float | None = None) -> bool:
+    def _queue_relook(self, ep: Episode, wide: bool = False, opening_from: float | None = None,
+                      xy_override: tuple[float, float] | None = None) -> bool:
         """Look at where the current part should be now: from close above it, or from the survey pose when
         `wide`, when no close look is safe, or when the close look is a long way round (the survey sees it too)."""
         _, part = self._current(ep)
         if part is None:
             return False
-        hint = self._refresh_hint(ep.controller)
+        hint = xy_override if xy_override is not None else self._refresh_hint(ep.controller)
         xy = tuple(hint) if hint is not None else part.position[:2]
         back = ep.return_path
         plan = None if wide else self._plan_look(

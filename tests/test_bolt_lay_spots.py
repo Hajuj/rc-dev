@@ -1,6 +1,9 @@
 """Lay-down of a standing bolt: when the usual spot leaves no reachable heading, a spot round the fixture is used."""
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -10,8 +13,9 @@ from policy.common.config import TABLE_Z_M  # noqa: E402
 from policy.common.types import FixtureEstimate, PartEstimate, SceneEstimate  # noqa: E402
 from policy.config import DEFAULT_PARAMS  # noqa: E402
 from policy.controller.motion import PlanningError  # noqa: E402
-from policy.controller.state_machine import CLOSED, Controller, Phase  # noqa: E402
-from policy.kinematics import Kinematics  # noqa: E402
+from policy.controller.state_machine import CLOSED, OPEN, Controller, Phase  # noqa: E402
+from policy.kinematics import Kinematics, Pose  # noqa: E402
+from policy.safety import FLANGE_SPEED_PLAN_MPS  # noqa: E402
 
 # ex_bolt_through_washer seed 1 (public), privileged run of arch/scene-washer@17cc97d at the step the lay-down was
 # planned: the M30x100 bolt is held upright by its shank, the washer already lies over its bore.
@@ -85,3 +89,47 @@ def test_lay_down_still_fails_once_every_spot_is_spent(kin: Kinematics, monkeypa
         controller._lay_bolt(scene, BOLT, TARGET)
     with pytest.raises(PlanningError):
         controller._lay_bolt(scene, BOLT, TARGET)
+
+
+@pytest.mark.parametrize("enabled, slow_retry, clear", [(False, False, True), (True, True, True),
+                                                       (True, False, False), (True, False, True)])
+def test_fast_lay_retreat_requires_open_clear_suffix(monkeypatch, enabled, slow_retry, clear) -> None:
+    kin = SimpleNamespace(flange_position=lambda q: q[:3], tcp=lambda q: Pose(q[:3], np.eye(3)))
+    baseline = Controller(kin)
+    candidate = Controller(kin, replace(DEFAULT_PARAMS, bolt_fast_lay_retreat=int(enabled)))
+    start = np.zeros(6)
+    retreat = tuple(np.array([0.0, 0.0, z, 0.0, 0.0, 0.0]) for z in np.linspace(0.01, 0.1, 10))
+    for controller in (baseline, candidate):
+        controller._plan_start = start
+        controller.state.bolt_hole = True
+        controller.state.lay_exit = retreat
+    candidate.state.slow_retry = slow_retry
+    fast_checked = []
+
+    def check(_scene, path, opening, floor):
+        assert opening == OPEN and floor > 0.115
+        if min(q[2] for q in path) < 0.039:
+            raise PlanningError("fingers not clear")
+        if len(path) > 3:
+            fast_checked.extend(path)
+            if not clear:
+                raise PlanningError("faster path not clear")
+
+    def line(_kin, begin, end, speed, joint_step):
+        assert speed == FLANGE_SPEED_PLAN_MPS and joint_step == DEFAULT_PARAMS.bolt_joint_step_rad
+        return list(np.linspace(begin, np.r_[end.position, [0.0] * 3], 4)[1:])
+
+    monkeypatch.setattr(candidate, "_check_bolt_path", check)
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", line)
+    baseline._push_lay_retreat(_scene(), BOLT)
+    candidate._push_lay_retreat(_scene(), BOLT)
+    actual = [q for q, grip in candidate._queue if grip == OPEN]
+    expected = [q for q, _ in baseline._queue]
+    assert len(actual) == len(candidate._queue)
+    if enabled and not slow_retry and clear:
+        assert len(actual) < len(expected)
+        np.testing.assert_array_equal(actual[:4], expected[:4])
+        np.testing.assert_array_equal(actual[-1], expected[-1])
+        np.testing.assert_array_equal(actual[4:], fast_checked[2::2])
+    else:
+        np.testing.assert_array_equal(actual, expected)
