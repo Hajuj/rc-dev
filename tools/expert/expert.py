@@ -13,7 +13,7 @@ import json
 import math
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import mean, median
 from typing import Any, Callable
@@ -86,8 +86,9 @@ class EpisodeResult:
     quality: float | None
     notes: list[str]
     seconds: float
-    quality_limit: str | None
-    clamps: dict[str, int]
+    quality_limit: str | None = None
+    clamps: dict[str, int] = field(default_factory=dict)
+    protective_stop: dict[str, str | int | float] | None = None
 
 
 def run_episode(task_id: str, seed: int, controller: Controller, max_steps: int = 1200, *,
@@ -106,6 +107,7 @@ def run_episode(task_id: str, seed: int, controller: Controller, max_steps: int 
     spec = task_spec_from_engine(env.task)
     started, step, result = time.perf_counter(), 0, None
     clamps: Counter[str] = Counter()
+    protective_stop = None
     while step < max_steps:
         state.begin_step("expert", step)
         actions = controller.plan(scene_from_engine(env, step), spec, tuple(state.target), state.gripper,
@@ -114,17 +116,19 @@ def run_episode(task_id: str, seed: int, controller: Controller, max_steps: int 
         sent = state.commit("expert", step, action)
         for values, gripper in validate_action(sent):
             result = env.step(JointDelta(tuple(values), gripper))
-            clamps.update((result.limits or {}).get("speed_scaled", {}))
+            limits = result.limits or {}
+            clamps.update(limits.get("speed_scaled", {}))
+            protective_stop = limits.get("protective_stop")
             obs, step = result.obs, step + 1
-            if result.done or step >= max_steps:
+            if protective_stop is not None or result.done or step >= max_steps:
                 break
-        if result is not None and result.done:
+        if protective_stop is not None or (result is not None and result.done):
             break
-    success = bool(result is not None and result.success)
+    success = bool(result is not None and result.success and protective_stop is None)
     quality = None if result is None else result.quality
     return EpisodeResult(seed, success, step, quality, list(controller.state.notes),
                          round(time.perf_counter() - started, 2),
-                         None if result is None else result.quality_limit, dict(clamps))
+                         None if result is None else result.quality_limit, dict(clamps), protective_stop)
 
 
 def pack_catalog(directory: Path) -> Any:
