@@ -126,16 +126,37 @@ def _explicit_seat(ref: SeatRef, kind: SeatKind) -> FixtureSeat | None:
     return None
 
 
-def _seat(ref: SeatRef, part: PartEstimate | None) -> tuple[str, SeatKind | None, float]:
+def _natural_seat_kind(kit: KitPart) -> SeatKind:
+    return SeatKind.HEX_POCKET if kit.kind is PartKind.NUT else SeatKind.HOLE
+
+
+def _seat(ref: SeatRef, part: PartEstimate | None, scene: SceneEstimate | None = None) -> tuple[str, SeatKind | None, float]:
     """(seat id, kind, confidence) for one part."""
     if ref.kind == SEAT_TRAY:
         return "tray", SeatKind.TRAY, 1.0
     wanted = {SEAT_HOLE: SeatKind.HOLE, SEAT_POCKET: SeatKind.HEX_POCKET}.get(ref.kind)
-    if wanted is not None:
-        explicit = _explicit_seat(ref, wanted)
+    kit = part.kit if part else None
+    if ref.match_part is not None and scene is not None:
+        owner = _pick(ref.match_part, scene, set())
+        if owner.part is not None and owner.part.kit is not None:
+            owner_seat = matching_seat(owner.part.kit.part_id)
+            if owner_seat is not None:
+                conf = owner.confidence if (wanted is None or wanted is owner_seat.kind) else min(owner.confidence, C.AMBIGUOUS_CONFIDENCE)
+                return owner_seat.seat_id, owner_seat.kind, conf
+    if ref.offset != 0 and kit is not None:
+        base = _washer_hole(kit) if kit.kind is PartKind.WASHER else matching_seat(kit.part_id)
+        if base is not None:
+            kind = wanted or base.kind
+            seats = sorted((s for s in SEATS.values() if s.kind is kind), key=lambda s: s.size)
+            if base in seats:
+                idx = seats.index(base) + ref.offset
+                if 0 <= idx < len(seats):
+                    return seats[idx].seat_id, seats[idx].kind, 1.0
+    explicit_kind = wanted or (_natural_seat_kind(kit) if kit is not None and ref.explicit else None)
+    if explicit_kind is not None:
+        explicit = _explicit_seat(ref, explicit_kind)
         if explicit is not None:
             return explicit.seat_id, explicit.kind, 1.0
-    kit = part.kit if part else None
     if kit is None:
         return "", wanted, C.UNRESOLVED_CONFIDENCE
     seat = _washer_hole(kit) if kit.kind is PartKind.WASHER else matching_seat(kit.part_id)
@@ -162,6 +183,7 @@ def resolve(program: Program, scene: SceneEstimate) -> TaskSpec:
     notes: list[str] = []
     confidence = 1.0 if program.steps else 0.0
     used: set[str] = set()
+    placed_seat: dict[str, tuple[str, SeatKind | None]] = {}
     excluded: list[str] = []
     for ref in program.avoid:                  # "the nut stays put": never pick it
         avoided = _pick(ref, scene, used, avoid=True)
@@ -187,10 +209,17 @@ def resolve(program: Program, scene: SceneEstimate) -> TaskSpec:
                 confidence = min(confidence, on_pick.confidence)
             if step.on is not None and not step.seat.kind and not step.seat.match:
                 seat_id, seat_kind, seat_conf = "", None, 1.0     # washer onto a standing bolt
+            elif (step.on is not None and part is not None and part.kit is not None
+                  and part.kit.kind is PartKind.BOLT and not step.seat.explicit
+                  and on_id in placed_seat and placed_seat[on_id][1] is SeatKind.HOLE):
+                seat_id, seat_kind = placed_seat[on_id]           # bolt through a washer already placed over a hole
+                seat_conf = 1.0
             else:
-                seat_id, seat_kind, seat_conf = _seat(step.seat, part)
+                seat_id, seat_kind, seat_conf = _seat(step.seat, part, scene)
             confidence = min(confidence, pick.confidence, seat_conf)
             pose = POSE_STANDING if step.pose == POSE_STANDING else ""
+            if part is not None and seat_id:
+                placed_seat[part.track_id] = (seat_id, seat_kind)
             placements.append(Placement(part.track_id if part else "", seat_id, seat_kind, on=on_id, pose=pose))
     return TaskSpec(tuple(placements), ordered=program.ordered, instruction=program.text,
                     confidence=confidence, notes=tuple(notes), excluded=tuple(excluded))

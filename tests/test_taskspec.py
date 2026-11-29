@@ -77,6 +77,10 @@ S_BOLT_NUT = scene_of({"bolt_m16x50": ("bolt_m16x50", (0.70, -0.30)), "nut_m30":
                        "c0": ("washer_m12", CLUTTER_XY[0])})
 S_WASHER_BOLT = scene_of({"washer_m33": ("washer_m33", (0.80, -0.25)), "bolt_m30x100": ("bolt_m30x100", (0.70, -0.12)),
                           "c0": ("nut_m16", CLUTTER_XY[0])})
+S_WASHER_BOLT24 = scene_of({"washer_m33": ("washer_m33", (0.80, -0.25)), "bolt_m24x70": ("bolt_m24x70", (0.70, -0.12)),
+                            "c0": ("nut_m16", CLUTTER_XY[0])})
+S_NUTS_24_30 = scene_of({"nut_m24": ("nut_m24", (0.85, -0.10)), "nut_m30": ("nut_m30", (0.75, -0.30)),
+                         "c0": ("washer_m12", CLUTTER_XY[0])})
 S_NUTS_BOLT = scene_of({"nut_m24": ("nut_m24", (0.85, -0.10)), "nut_m36": ("nut_m36", (0.75, -0.30)),
                         "bolt_m24x70": ("bolt_m24x70", (0.65, -0.20))})
 
@@ -175,6 +179,40 @@ PARAPHRASES: list[tuple[str, SceneEstimate, list[tuple[str, str, str, str]], boo
      [(B24, "bore_m24", "", ""), (N36, "hex_m36", "", "")], True),
     ("Put the larger nut in its pocket, then the other nut in the tray", S_TWO_NUTS,
      [(N36, "hex_m36", "", ""), (N24, "tray", "", "")], True),
+    # nut into a larger pocket (explicit size, anaphoric "one", colon heading, offset, negated matching seat)
+    ("Drop the M24 nut into the biggest hex pocket", one(N24), [(N24, "hex_m36", "", "")], False),
+    ("Set the nut in the 60 mm socket, not the one that matches it", one(N24), [(N24, "hex_m36", "", "")], False),
+    ("Place the nut one pocket size up", one(N24), [(N24, "hex_m30", "", "")], False),
+    ("Put the M24 nut into the next larger pocket", one(N24), [(N24, "hex_m30", "", "")], False),
+    ("Put the smaller nut in the tray. Next larger nut goes in its pocket.", S_TWO_NUTS,
+     [(N24, "tray", "", ""), (N36, "hex_m36", "", "")], True),
+    ("In its spot the larger nut stays put; move the nuts into the tray.", S_TWO_NUTS,
+     [(N24, "tray", "", "")], False),
+    ("Seat each nut one size up", S_NUTS_24_30, [(N24, "hex_m30", "", ""), (N30, "hex_m36", "", "")], False),
+    ("Seat the nut in the largest one", one(N24), [(N24, "hex_m36", "", "")], False),
+    ("Put the bigger nut into the largest hex pocket and the smaller nut into the middle one", S_NUTS_24_30,
+     [(N30, "hex_m36", "", ""), (N24, "hex_m30", "", "")], False),
+    ("Move both nuts one size up: the small nut in the 51 mm pocket, the big nut in the largest one", S_NUTS_24_30,
+     [(N24, "hex_m30", "", ""), (N30, "hex_m36", "", "")], False),
+    ("Each nut goes one pocket size up.", S_NUTS_24_30,
+     [(N24, "hex_m30", "", ""), (N30, "hex_m36", "", "")], False),
+    # bolt into a larger hole
+    ("Drive the M24 bolt into the 35 mm bore", one(B24), [(B24, "bore_m30", "", "")], False),
+    ("Put the bolt into the largest bore, not the matching one", one(B24), [(B24, "bore_m30", "", "")], False),
+    ("Put the bolt into the largest bore, not the one that matches the bolt", one(B24), [(B24, "bore_m30", "", "")], False),
+    ("Drop the bolt one hole size up", one(B16), [(B16, "bore_m24", "", "")], False),
+    # bolt through washer (non-M30 bolt/hole, bolt-matched washer hole, mid-clause order adverb, larger hole)
+    ("Set the washer over the bore that fits the bolt, then drive the bolt through the washer into that bore",
+     S_WASHER_BOLT24, [(W33, "bore_m24", "", ""), (B24, "bore_m24", W33, "")], True),
+    ("Cover the bolt's hole with the washer first, then feed the bolt through the washer",
+     S_WASHER_BOLT24, [(W33, "bore_m24", "", ""), (B24, "bore_m24", W33, "")], True),
+    ("Place the washer on the 28 mm bore first; the M24 bolt then passes through it",
+     S_WASHER_BOLT24, [(W33, "bore_m24", "", ""), (B24, "bore_m24", W33, "")], True),
+    ("Put the washer over the 35 mm hole first, then push the M24 bolt through it",
+     S_WASHER_BOLT24, [(W33, "bore_m30", "", ""), (B24, "bore_m30", W33, "")], True),
+    # washer over a non-M30 hole
+    ("Rest the washer flat over the M16 hole", one(W33), [(W33, "bore_m16", "", "")], False),
+    ("Place the washer over the 28 mm bore", one(W33), [(W33, "bore_m24", "", "")], False),
 ]
 
 

@@ -47,10 +47,12 @@ class SeatRef:
     size: str = ""                 # "min" | "max" | "mid" over the seats of that kind
     metric: int | None = None      # "the M16 hole"
     size_mm: float | None = None   # "the 20 mm hole", "the 51 mm hex pocket"
+    match_part: PartRef | None = None  # "the hole that matches the bolt", "the bolt's own hole"
+    offset: int = 0                # +1 "one size up" / "next larger", -1 "one size down"
 
     @property
     def explicit(self) -> bool:
-        return bool(self.size or self.metric or self.size_mm)
+        return bool(self.size or self.metric or self.size_mm or self.match_part is not None or self.offset)
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,36 @@ def _has_until_placement(tokens: list[str], start: int) -> bool:
             (_has_seat(step) or bool(_PLACEMENT_VERBS.intersection(condition))))
 
 
+def _is_mid_clause_order(current: list[str], tokens: list[str], next_idx: int) -> bool:
+    """True when an order adverb ("the bolt then goes through it") sits between a bare subject and its predicate."""
+    if not current or not _mentions_part(current) or _PLACEMENT_VERBS.intersection(current):
+        return False
+    step = _parse_clause(current)
+    if step is None or _has_seat(step):
+        return False
+    boundary = _CLAUSE_SPLIT | _ORDER_SPLIT | C.ORDER_WORDS | _NEG_SPLIT | _DESC_SPLIT
+    end = next((j for j in range(next_idx, len(tokens)) if tokens[j] in boundary), len(tokens))
+    rest = tokens[next_idx:end]
+    if not rest:
+        return False
+    return not any(
+        _is_part_mention(m) and m.noun not in C.PRONOUNS and not _on_marker_before(rest, m.index)
+        for m in _mentions(rest)
+    )
+
+
+def _is_non_order_next(tokens: list[str], i: int) -> bool:
+    nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+    if nxt in ("to", "size"):
+        return True
+    if (nxt in C.MAX_WORDS or nxt in C.MIN_WORDS) and i > 0 and tokens[i - 1] == "the":
+        nxt2 = tokens[i + 2] if i + 2 < len(tokens) else ""
+        if nxt2 in C.HEX_WORDS:
+            nxt2 = tokens[i + 3] if i + 3 < len(tokens) else ""
+        return nxt2 in C.HOLE_WORDS or nxt2 in C.POCKET_WORDS or nxt2 in C.GENERIC_SEAT_WORDS or nxt2 in ("seat", "one")
+    return False
+
+
 def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     """Split on separators and order words. Returns clauses in execution order, whether an order was
     stated, and how many clauses came before a colon (a heading such as "Use the bolt and the nut:")."""
@@ -153,12 +185,12 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
     while i < len(tokens):
         tok = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
-        if delayed is not None and not (tok == "next" and nxt == "to"):
+        if delayed is not None and not (tok == "next" and _is_non_order_next(tokens, i)):
             if (tok in _ORDER_SPLIT or tok in C.ORDER_WORDS or tok in _NEG_SPLIT or tok in _DESC_SPLIT
                     or (tok in _CLAUSE_SPLIT and
                         (tok not in _COORD_SPLIT or not _has_until_placement(tokens, i + 1)))):
                 finish_prerequisites()
-        if tok == "next" and nxt == "to":
+        if tok == "next" and _is_non_order_next(tokens, i):
             current.append(tok)
         elif tok == "followed" and nxt == "by":
             ordered = True
@@ -185,7 +217,8 @@ def _split_clauses(tokens: list[str]) -> tuple[list[list[str]], bool, int]:
             close()
         elif tok in C.ORDER_WORDS:
             ordered = True
-            close()
+            if not _is_mid_clause_order(current, tokens, i + 1):
+                close()
         elif tok in _NEG_SPLIT:
             close()
             prefix = [_NEG]
@@ -335,6 +368,39 @@ def _strip_standing(clause: list[str]) -> tuple[list[str], bool]:
     return rest, standing
 
 
+_OFFSET_UP = re.compile(
+    r"\b(?:one|a|the\s+next|next)\s+(?:(hex\s+)?(pocket|hole|bore|socket|recess)\s+)?size\s+(?:up|larger|bigger)\b"
+    r"|\bthe\s+next\s+(?:larger|bigger)\b(?=\s+(?:hex\s+)?(?:pocket|hole|bore|socket|recess|seat|one)\b)"
+)
+_OFFSET_DOWN = re.compile(
+    r"\b(?:one|a|the\s+next|next)\s+(?:(hex\s+)?(pocket|hole|bore|socket|recess)\s+)?size\s+(?:down|smaller)\b"
+    r"|\bthe\s+next\s+(?:smaller)\b(?=\s+(?:hex\s+)?(?:pocket|hole|bore|socket|recess|seat|one)\b)"
+)
+
+
+def _strip_seat_offset(clause: list[str]) -> tuple[list[str], int]:
+    """Extract relative seat-size phrases ("one pocket size up", "next larger") while preserving any seat noun."""
+    text = " ".join(clause)
+    for pattern, delta in ((_OFFSET_UP, 1), (_OFFSET_DOWN, -1)):
+        m = pattern.search(text)
+        if m is not None:
+            kept = " ".join(g.strip() for g in m.groups() if g)
+            text = (text[:m.start()] + " " + kept + " " + text[m.end():]).strip()
+            return text.split(), delta
+    return clause, 0
+
+
+_SEAT_ONE_PREPS = frozenset({"in", "into", "inside", "within"})
+_SKIP_BEFORE_SEAT_ONE = frozenset({"the", "a", "an", "its", "their", "that", "this"})
+
+
+def _seat_one_before(clause: list[str], index: int) -> bool:
+    j = index - 1
+    while j >= 0 and (clause[j] in _SKIP_BEFORE_SEAT_ONE or _Mods().take(clause[j])):
+        j -= 1
+    return j >= 0 and clause[j] in _SEAT_ONE_PREPS
+
+
 def _mentions(clause: list[str]) -> list[_Mention]:
     """Part and seat nouns with the modifiers in front of them (and relative clauses after seats).
     A bare M-size ("the M36", "the M16x50") with no noun after it is a part of unknown kind."""
@@ -353,6 +419,14 @@ def _mentions(clause: list[str]) -> list[_Mention]:
             if j + 1 < len(clause) and clause[j + 1] in features and _is_size_word(clause[j]):
                 out[-1].mods.take(clause[j])
                 skip_through = j + 1
+                continue
+        if tok == "one":
+            adj_match = i > 0 and clause[i - 1] in C.MATCH_WORDS
+            match_rel = (i + 2 < len(clause) and clause[i + 1] in ("that", "which")
+                         and any(t in C.MATCH_WORDS for t in clause[i + 2:i + 5]))
+            if adj_match or match_rel or (any(_is_part_mention(m) for m in out) and _seat_one_before(clause, i)):
+                out.append(_Mention("seat", i, pending))
+                pending, relative = _Mods(), False
                 continue
         is_seat = (tok in C.TRAY_WORDS or tok in C.HOLE_WORDS or tok in C.POCKET_WORDS
                    or tok in C.GENERIC_SEAT_WORDS or (tok == "seat" and i > 0))
@@ -430,6 +504,7 @@ def _parse_clause(clause: list[str]) -> Step | None:
     clause = [t for t in clause if not t.startswith("_")]
     clause, near, far = _strip_position(clause)
     clause, standing = _strip_standing(clause)
+    clause, seat_offset = _strip_seat_offset(clause)
     mentions = _mentions(clause)
     parts = [m for m in mentions if _is_part_mention(m)]
     seats = [m for m in mentions if not _is_part_mention(m)]
@@ -468,16 +543,29 @@ def _parse_clause(clause: list[str]) -> Step | None:
     if seats:
         s = seats[0]
         kind = _seat_kind(s)
-        explicit = bool(s.mods.size or s.mods.metric or s.mods.length_mm)
+        match_part: PartRef | None = None
+        if possessor is not None and possessor is not subject_kind:
+            match_part = PartRef(kind=possessor)
+        elif on_ref is None:
+            for m in others:
+                if m.index > s.index and m.noun not in C.PRONOUNS:
+                    between = clause[s.index + 1:m.index]
+                    if s.mods.match or any(t in C.MATCH_WORDS or t in ("for", "of") for t in between):
+                        match_part = _part_ref(m, "", False)
+                        break
+        explicit = bool(s.mods.size or s.mods.metric or s.mods.length_mm or match_part is not None or seat_offset)
         seat = SeatRef(kind=kind, match=(kind != SEAT_TRAY and (s.mods.match or not explicit)),
-                       size=s.mods.size, metric=s.mods.metric, size_mm=s.mods.length_mm)
+                       size=s.mods.size, metric=s.mods.metric, size_mm=s.mods.length_mm,
+                       match_part=match_part, offset=seat_offset)
+    elif seat_offset:
+        seat = SeatRef(offset=seat_offset)
     pose = ""
     bolt_like = subject_kind is PartKind.BOLT or subject.noun in C.PRONOUNS
     if standing and bolt_like and on_ref is None and seat.kind in ("", SEAT_TRAY):
         pose = POSE_STANDING                     # standing is a tray pose; "stand it in its hole" is an insert
         if not seat.kind and not seat.match:
             seat = SeatRef(kind=SEAT_TRAY)
-    if not seat.kind and on_ref is None and verb.startswith(_SEATING_VERBS):
+    if not seat.kind and not seat.explicit and on_ref is None and verb.startswith(_SEATING_VERBS):
         seat = SeatRef(kind="", match=True)
     if not seat.kind and subject_kind is PartKind.BOLT and on_ref is not None:
         seat = SeatRef(kind=SEAT_HOLE, match=True)   # a bolt through a washer always ends in a hole
@@ -490,7 +578,7 @@ _LEADING_PREPOSITIONS = frozenset({"in", "into", "onto", "on", "around", "over",
 
 
 def _has_seat(step: Step) -> bool:
-    return bool(step.seat.kind or step.seat.match or step.on is not None or step.pose)
+    return bool(step.seat.kind or step.seat.match or step.seat.explicit or step.on is not None or step.pose)
 
 
 def _same_part(a: PartRef, b: PartRef) -> bool:
@@ -563,6 +651,25 @@ def _partitive_kind(clause: list[str]) -> PartKind | None:
     return None
 
 
+def _negates_seat_only(clause: list[str]) -> bool:
+    """True when a negative clause negates a seat ("not the one that matches the bolt"), not a part."""
+    clean = [t for t in clause if not t.startswith("_")]
+    clean, _, _ = _strip_position(clean)
+    clean, _ = _strip_standing(clean)
+    clean, _ = _strip_seat_offset(clean)
+    mentions = _mentions(clean)
+    seats = [m for m in mentions if not _is_part_mention(m)]
+    parts = [m for m in mentions if _is_part_mention(m)]
+    if not seats or not parts:
+        return False
+    s = seats[0]
+    linkers = (C.MATCH_WORDS - {"its", "their", "own"}) | {"that", "which", "for", "of"}
+    return all(
+        m.index > s.index and any(t in linkers for t in clean[s.index + 1:m.index])
+        for m in parts
+    )
+
+
 def _parse_text(instruction: str) -> Program:
     tokens = tokenise(instruction)
     text = " ".join(tokens)
@@ -575,7 +682,10 @@ def _parse_text(instruction: str) -> Program:
     kept = [c for c in clauses if c not in avoid_clauses and c not in described]
     partitive = next((k for c in kept if (k := _partitive_kind(c)) is not None), None)
     kept = [c for c in kept if _partitive_kind(c) is None]
-    avoid = tuple(s.part for c in avoid_clauses if (s := _parse_clause(c)) is not None and not s.part.pronoun)
+    avoid = tuple(
+        s.part for c in avoid_clauses
+        if not _negates_seat_only(c) and (s := _parse_clause(c)) is not None and not s.part.pronoun
+    )
 
     steps: list[Step] = []
     heading_steps = 0
@@ -602,9 +712,16 @@ def _parse_text(instruction: str) -> Program:
         steps.append(step)
         if idx < heading:
             heading_steps = len(steps)
-    # "Use the bolt and the nut: the bolt in ..., the nut in ...": seatless heading steps only announce.
+    # "Use the bolt and the nut: ..." or "Each nut goes ...: the smaller nut ..., the larger nut ...":
+    # heading steps before ':' that are seatless or plural summaries only announce the breakdown after ':'.
     if heading_steps and len(steps) > heading_steps:
-        steps = [s for i, s in enumerate(steps) if i >= heading_steps or _has_seat(s)]
+        body_kinds = {s.part.kind for s in steps[heading_steps:] if s.part.kind is not None}
+        steps = [
+            s for i, s in enumerate(steps)
+            if i >= heading_steps or (
+                _has_seat(s) and not (s.part.plural and (s.part.kind is None or s.part.kind in body_kinds))
+            )
+        ]
     # "Both parts go on the fixture: the bolt in ..., the nut in ...": a kindless group is only a heading.
     if any(s.part.kind is not None for s in steps):
         steps = [s for s in steps if s.part.kind is not None or s.part.metric is not None]
