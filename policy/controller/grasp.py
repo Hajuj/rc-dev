@@ -68,7 +68,8 @@ def free_yaws(first: float = 0.0) -> tuple[float, ...]:
     return tuple(first + 2 * math.pi * i / N_FREE_YAWS for i in range(N_FREE_YAWS))
 
 
-def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) -> GraspCandidate:
+def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams, *,
+                    clear_table: bool = False) -> GraspCandidate:
     """TCP position for closing on the part where it rests, and the headings to try."""
     point = np.asarray(part.position, float)
     floor_tcp = TABLE_Z_M + params.min_tcp_height_m
@@ -76,6 +77,8 @@ def grasp_candidate(part: PartEstimate, kit: KitPart, params: ControllerParams) 
     head_raise = 0.0
     if kit.kind == PartKind.BOLT:
         axis = quat_to_matrix(part.orientation)[:, 0]
+        if clear_table and classify_bolt(axis) == StartState.LYING:
+            tcp_z = max(tcp_z, TABLE_Z_M + params.fingertip_clear_tcp_m)
         horizontal = np.array([axis[0], axis[1], 0.0])
         if np.linalg.norm(horizontal) > 0.2:  # lying or leaning: close across the shank
             yaw = math.atan2(horizontal[1], horizontal[0])

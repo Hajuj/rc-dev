@@ -621,7 +621,7 @@ class Controller:
             else:
                 grasp = bolt_near_tip_grasp(part, p) if st.bolt_upend else bolt_near_head_grasp(part, part.kit, p)
         else:
-            grasp = grasp_candidate(part, part.kit, p)
+            grasp = grasp_candidate(part, part.kit, p, clear_table=placement.seat == "tray")
         if self.visual_recovery and not st.bolt_hole and grasp_override is None:
             grasp = retry_grasp(part, grasp, st.retries, p)
         if st.bolt_upend and not st.bolt_lay and self._plan_upend_grasp(scene, target, grasp):
