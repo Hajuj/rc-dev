@@ -631,7 +631,7 @@ def test_nut_pregrasp_returns_to_home_wrist_branch(kin: Kinematics, monkeypatch,
     placement = Placement("nut", "hex_m30")
     assert wrist_branch(target) != wrist_branch(HOME_Q)
     if not home_branch:
-        def blocked(_target):
+        def blocked(*_args):
             raise PlanningError("blocked")
         monkeypatch.setattr(controller, "_home_branch_path", blocked)
         with pytest.raises(PlanningError, match="no reachable grasp"):
@@ -660,7 +660,7 @@ def test_nut_topple_returns_to_home_wrist_branch(kin: Kinematics, monkeypatch, h
     placement = Placement("nut", "hex_m30")
     assert wrist_branch(target) != wrist_branch(HOME_Q)
     if not home_branch:
-        def blocked(_target):
+        def blocked(*_args):
             raise PlanningError("blocked")
         monkeypatch.setattr(controller, "_home_branch_path", blocked)
         with pytest.raises(PlanningError, match="no reachable push"):
@@ -669,3 +669,35 @@ def test_nut_topple_returns_to_home_wrist_branch(kin: Kinematics, monkeypatch, h
     controller._topple(scene, nut, placement, target)
     assert controller.state.phase == Phase.PREGRASP
     assert any(np.allclose(q, HOME_Q) for q, _grip in controller._queue)
+
+
+@pytest.mark.parametrize("skill", ["grasp", "topple"])
+@pytest.mark.parametrize("blocked_at", ["start", "home"])
+def test_home_wrist_branch_fallback_refuses_a_path_without_bolt_clearance(
+    kin: Kinematics, monkeypatch, skill: str, blocked_at: str,
+) -> None:
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate
+    from policy.controller import Controller
+    from policy.controller.bolt_clearance import BoltClearance
+    from policy.controller.motion import PlanningError
+
+    target = np.array([-3.547, -1.934, -2.462, -2.1, 3.528, 0.194])
+    controller = Controller(kin)
+    orientation = (0.7071068, 0.7071068, 0.0, 0.0) if skill == "topple" else (1.0, 0.0, 0.0, 0.0)
+    nut = PartEstimate("nut", "nut_m30", (0.8168, -0.2232, -0.17 if skill == "topple" else -0.1742), orientation)
+    scene = SceneEstimate(FixtureEstimate((0.6, 0.0, -0.187), 0.0), (nut,))
+    placement = Placement("nut", "hex_m30")
+    checked: list[float] = []
+
+    def clear(self, path, fixture, opening, *args, **kwargs):
+        checked.append(opening)
+        blocked = np.allclose(path[0], target) if blocked_at == "start" else any(np.allclose(q, HOME_Q) for q in path)
+        return not blocked
+
+    monkeypatch.setattr(BoltClearance, "clear", clear)
+    with pytest.raises(PlanningError, match="no reachable push" if skill == "topple" else "no reachable grasp"):
+        if skill == "topple":
+            controller._topple(scene, nut, placement, target)
+        else:
+            controller._pregrasp(scene, nut, placement, target)
+    assert checked

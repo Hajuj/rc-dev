@@ -185,6 +185,7 @@ class Controller:
         """Return 1-16 joint_delta actions (within the action boundary)."""
         target = np.asarray(target_q, float)
         self._plan_start = target
+        self._plan_gripper = gripper
         # Still holding it? Checked on every call while a closed gripper carries a part to its seat, not only
         # when a phase ends (from the drop recovery of arena/scene-b08-recovery).
         if (self.visual_recovery and gripper == CLOSED and not self._carrying_washer(scene, spec)
@@ -571,7 +572,7 @@ class Controller:
         lead: list[np.ndarray] = []
         if found is None and wrist_branch(target) != wrist_branch(HOME_Q):
             try:
-                lead = self._home_branch_path(target)
+                lead = self._home_branch_path(scene, target, CLOSED)
             except PlanningError:
                 lead = []
             else:
@@ -658,7 +659,7 @@ class Controller:
         lead: list[np.ndarray] = []
         if found is None and wrist_branch(target) != wrist_branch(HOME_Q):
             try:
-                lead = self._home_branch_path(target)
+                lead = self._home_branch_path(scene, target, self._pregrasp_opening())
             except PlanningError:
                 lead = []
             else:
@@ -701,21 +702,23 @@ class Controller:
                 continue
         return None
 
-    def _home_branch_path(self, target: np.ndarray) -> list[np.ndarray]:
+    def _home_branch_path(self, scene: SceneEstimate, target: np.ndarray, opening: float) -> list[np.ndarray]:
         """Straight up from where the TCP is, then a joint move to HOME_Q. An earlier move can leave the arm on
         the other wrist branch, from which a part may have no grasp IK at all; this crosses back high above the
-        table. Raises PlanningError unless every waypoint keeps table clearance, the safety box and joint ranges."""
+        table. Crossing a wrist branch can fold the gripper into the forearm, so every waypoint gets the bolt-path
+        checks (fixture, self and finger clearance, table, safety box, joint ranges) at the gripper's current
+        opening and at `opening`, the one it moves to on the way; raises PlanningError otherwise."""
         p, step = self.params, self._joint_step()
         start = self.kin.tcp(target)
         height = max(start.position[2], TABLE_Z_M + p.carry_height_m) + p.approach_transit_lift_m
         lift = cartesian_line(self.kin, target, Pose(np.array([*start.position[:2], height]), start.rotation),
                               p.cart_speed_mps, step)
         path = lift + joint_move(lift[-1] if lift else target, HOME_Q, step)
-        for q in path:
-            clearance, _ = self.kin.table_clearance(q)
-            if (clearance < CLEARANCE_MARGIN_M or self.kin.safety_box_margin(q) < SAFETY_BOX_MARGIN_M
-                    or not joints_in_safety_ranges(q)):
-                raise PlanningError("no clear move back to the home wrist branch")
+        for grip in dict.fromkeys((getattr(self, "_plan_gripper", opening), opening)):
+            try:
+                self._check_bolt_path(scene, [target, *path], grip)
+            except PlanningError as exc:
+                raise PlanningError(f"no clear move back to the home wrist branch: {exc}") from exc
         return path
 
     def _checked_approach(self, scene: SceneEstimate, target: np.ndarray, goal: np.ndarray, opening: float,
