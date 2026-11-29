@@ -119,11 +119,15 @@ def _run_lane(engine_url: str, policy_url: str, jobs: list[Job], settings: dict[
               secrets=[modal.Secret.from_name("huggingface")], include_source=False,
               retries=modal.Retries(max_retries=SHARD_RETRIES, initial_delay=1.0))
 def eval_shard(jobs: list[Job], weights_repo: str, revision: str | None, settings: dict[str, Any]) -> dict[str, Any]:
+    import os
+
     from tools.eval.packs import build_task_packs
     from tools.eval.run_eval import PolicyServer
     from tools.hf_pull import pull
 
     started = time.perf_counter()
+    if settings.get("safety_stop"):
+        os.environ["RC_SAFETY_STOP"] = str(settings["safety_stop"])
     weights, sha = pull(weights_repo, revision or None, out_dir="/tmp/weights")
     packs = build_task_packs("/tmp/rc-packs")
     work = lanes([tuple(job) for job in jobs], settings["pairs"])
@@ -160,7 +164,7 @@ def _local_meta(weights_repo: str, sha: str) -> dict[str, str]:
 def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str = "default", seeds: str = "0-3",
          profile: str = "public", room: str = "", pairs: int = 4, shard_size: int = 8, act_budget: float = 60.0,
          max_steps: int = 0, label: str = "modal-eval", record: bool = False, note: str = "",
-         budget_usd: float = 5.0) -> None:
+         budget_usd: float = 5.0, safety_stop: str = "") -> None:
     from tools.eval.run_eval import EvalConfig, save_run
     from tools.hf_pull import resolve_repo_id
 
@@ -177,7 +181,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit(f"planned ${planned:.2f} for {episodes} episodes is over --budget-usd {budget_usd:.2f}; "
                          "cut tasks/seeds or raise the budget (and register it on BOARD)")
     settings = {"profile": config.profile, "room": config.room, "act_budget_s": config.act_budget_s,
-                "max_steps": config.max_steps, "pairs": pairs}
+                "max_steps": config.max_steps, "pairs": pairs, "safety_stop": safety_stop}
     print(f"[modal_eval] {len(config.tasks)} tasks x {len(config.seeds)} seeds = "
           f"{episodes} episodes (planned <= ${planned:.2f}) in {len(shards)} containers ({pairs} pairs each, "
           f"GPU {' > '.join(GPUS) if GPUS else 'none'})", flush=True)
