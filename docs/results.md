@@ -196,3 +196,16 @@ Control `6fd321944dd99ae97d34b839b8a493cf775095e0` and candidate `d7c96346759a8c
 | Arena eval, 31 tasks, measure | 0–2 | 91/93 → 89/93 | 90.445 → 88.933 | −7.90 | .849 | 285 | M30 bolt position ×11, M24 bolt position ×6 | 153.9 ms |
 
 Ranked Arena shape-balanced score **93.889 → 93.494**, with **178/180 → 176/180** completions and paired task-bootstrap delta **−0.390 [−1.399, +0.342]**. Candidate timed out on eval `ex_longer_bolt_to_hole` s1 (control 670 steps) and `ex_two_bolts_any_order` s1 (control 1,186 steps). Both losses were reproduced against the same-workspace control. Candidate recorded zero stops, clamped reps and reps at or above 150 N, with 44.90 N peak TCP. Candidate apps `ap-noNFmnbD4OUOIZBrtZZzHU`, `ap-uP52IHy0b4aU2g3jNPvOm9`, `ap-m7c8YNZEyW3DsXLGRtPtse`. Control apps `ap-vPvq0bMo6FByX77DtOzM82`, `ap-TO1VHYSZtOVTxEyhdPKjFE`, `ap-UWfA311VmRRE1RmetkFc1F`.
+
+### Staged nut release (`dd2f3b7`), full grids
+
+Candidate `dd2f3b74a3e15468993ba8c5335c03d1bcada33d` + `JobSeekers/rc-policy-weights-pptilt@c07f49fbe007e46d8e5d32b01c8e8a08c124b81e` vs exact `6fd3219` + `pptilt@22766a7`. All gates: hajuj, L40S/EGL, learned v13, pack `a4979fcf`, default room. Public s0–19 enforced; Arena 31 tasks × s0–2 per profile, measure. Q and median steps use completed reps; p95 pools calls. Peak memory was not measured.
+
+| Gate | Candidate app | Complete (both) | Points, control → candidate | Q, control → candidate | Median steps, control → candidate | Candidate /act p95 | Candidate top limits |
+|---|---|---:|---:|---:|---:|---:|---|
+| Public fixture | `ap-uUSqmk9CRXoZl0PArqnsmY` | 20/20 | 80.32 → 79.93 | .789 → .762 | 665.5 → 666.5 | 195.6 ms | M16 bolt ×11, M30 nut ×7 position |
+| Public tray | same | 20/20 | 103.83 → 103.83 | 1.000 → 1.000 | 168 → 168 | 179.9 ms | — |
+| Arena public | `ap-fLqlQnh8EQ3yKhzXdFbRqB` | 93/93 | 92.67 → 92.46 | .875 → .867 | 286 → 286 | 167.0 ms | M24 bolt ×9, M30 bolt ×7 position |
+| Arena eval | `ap-SP3j1aG9paKLVNUgnIUURv` | 91/93 | 90.39 → 90.34 | .848 → .847 | 290 → 290 | 165.7 ms | M30 bolt ×9, M24 bolt ×6 position |
+
+Ranked shape-balanced **93.890 → 93.864**, **178/180 both**, shape-stratified paired task-bootstrap **−0.023 [−0.227,+0.198]** (rounded control log scores). No completion switches across 226 pairs; no candidate infra errors, stops or clamped reps. Fixture s19 fell 83.30 → 75.50 (93% bolt-position limited → 38% nut-position limited; still completed). Arena eval's two misses were unchanged from the control, but M24-hole s1 reached 1,200 steps instead of /act timeout, with the same 1.61 points. Control app IDs: `ap-vPvq0bMo6FByX77DtOzM82`, `ap-TSolVabv0tIA19Mo5jMec9`, `ap-m54M0o9GJTviBpIkmbXn0z`. Candidate artifacts: `rc-m16-eval/runs/1210-release-fix-6fd-public`, `1213-release-fix-6fd-arena-public`, `1211-release-fix-6fd-arena-eval`.
