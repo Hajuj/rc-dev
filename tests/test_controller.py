@@ -642,3 +642,30 @@ def test_nut_pregrasp_returns_to_home_wrist_branch(kin: Kinematics, monkeypatch,
     queued = [q for q, _grip in controller._queue]
     assert any(np.allclose(q, HOME_Q) for q in queued)
     assert wrist_branch(queued[-1]) == wrist_branch(HOME_Q)
+
+
+@pytest.mark.parametrize("home_branch", [True, False])
+def test_nut_topple_returns_to_home_wrist_branch(kin: Kinematics, monkeypatch, home_branch: bool) -> None:
+    from policy.common.types import FixtureEstimate, PartEstimate, Placement, SceneEstimate
+    from policy.controller import Controller
+    from policy.controller.motion import PlanningError
+    from policy.controller.state_machine import Phase
+    from policy.kinematics import wrist_branch
+
+    target = np.array([-3.547, -1.934, -2.462, -2.1, 3.528, 0.194])
+    controller = Controller(kin)
+    edge = (0.7071068, 0.7071068, 0.0, 0.0)  # nut axis horizontal: standing on a flat
+    nut = PartEstimate("nut", "nut_m30", (0.8168, -0.2232, -0.17), edge)
+    scene = SceneEstimate(FixtureEstimate((0.6, 0.0, -0.187), 0.0), (nut,))
+    placement = Placement("nut", "hex_m30")
+    assert wrist_branch(target) != wrist_branch(HOME_Q)
+    if not home_branch:
+        def blocked(_target):
+            raise PlanningError("blocked")
+        monkeypatch.setattr(controller, "_home_branch_path", blocked)
+        with pytest.raises(PlanningError, match="no reachable push"):
+            controller._topple(scene, nut, placement, target)
+        return
+    controller._topple(scene, nut, placement, target)
+    assert controller.state.phase == Phase.PREGRASP
+    assert any(np.allclose(q, HOME_Q) for q, _grip in controller._queue)
