@@ -788,7 +788,6 @@ class ScenePolicy(Policy):
         measured_tip_tcp = baseline_tip_tcp if tilted else tip_tcp
         measured_axis_tcp = axis_tcp if tilted else baseline_axis_tcp
         controller.set_inhand_measurement(measured_tip_tcp, measured_axis_tcp)
-        st.phase = Phase.ALIGN_BOLT  # one measured correction cycle before insertion
         _log(f"{ep.episode_id}: in-hand reader accepted ({disagreement * 1000:.2f} mm, "
              f"{axis_disagreement:.2f} deg from controller estimate)")
 

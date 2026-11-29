@@ -1210,11 +1210,14 @@ class Controller:
         """Lower the measured tip as far as the pads, IK and retreat clearance allow."""
         st, p = self.state, self.params
         part = scene.part(placement.part_track_id)
-        position, head_dir = self._held_bolt(scene, part, self.kin.tcp(target))
+        tcp = self.kin.tcp(target)
+        position, head_dir = self._held_bolt(scene, part, tcp)
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
-        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, st.release_rot)
+        release_rot = self._bolt_upright(tcp.rotation.T @ head_dir, st.release_yaw)
+        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, release_rot)
         self._push(path + hold_for(path[-1], p.settle_before_release_steps), CLOSED)
+        st.release_rot = release_rot
         st.release = GraspCandidate(insert, (st.release_yaw,), st.grasp.drop_m)
         st.lay_exit = tuple(retreat)
         st.phase = Phase.RELEASE
