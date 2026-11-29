@@ -263,6 +263,37 @@ def test_bolt_grasp_keeps_the_pads_off_the_head_and_the_tip_span(kit_id, length_
     assert bolt_axis_points(kit)["under_head"] - grasp_along_axis == pytest.approx(expected_gap_m)
 
 
+@pytest.mark.parametrize(("visual_recovery", "retries", "lay", "narrow_first"), [
+    (True, 1, False, True),
+    (True, 0, False, False),
+    (False, 1, False, False),
+    (True, 1, True, False),
+])
+def test_bolt_regrasp_prefers_narrow_opening_only_when_lying(
+    kin: Kinematics, monkeypatch, visual_recovery: bool, retries: int, lay: bool, narrow_first: bool,
+) -> None:
+    from policy.controller.grasp import bolt_near_head_grasp
+    from policy.controller.pads import opening_for_gap
+
+    controller = Controller(kin, visual_recovery=visual_recovery)
+    controller.state.retries = retries
+    controller.state.bolt_lay = lay
+    bolt = PartEstimate("bolt", "bolt_m16x50", (0.55, -0.3, -0.17), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.6, -0.3, -0.187), 0.0), (bolt,))
+    grasp = bolt_near_head_grasp(bolt, bolt.kit, DEFAULT_PARAMS)
+    widths = []
+
+    def try_grasp(_scene, _target, _grasp, opening, _raises, _rotations, **_checks):
+        widths.append(opening)
+        return opening == 1.0
+
+    monkeypatch.setattr(controller, "_try_bolt_grasp", try_grasp)
+    controller._plan_bolt_grasp(scene, bolt, np.asarray(HOME_Q), grasp)
+    narrow = opening_for_gap(bolt.kit.shank_diameter / 1000 + 2 * DEFAULT_PARAMS.bolt_narrow_pregrasp_margin_m,
+                             DEFAULT_PARAMS)
+    assert widths == ([narrow, 1.0] if narrow_first else [1.0])
+
+
 def test_bolt_clearance_blocks_arm_through_fixture(kin: Kinematics) -> None:
     from policy.common.config import TABLE_Z_M
     from policy.common.types import FixtureEstimate

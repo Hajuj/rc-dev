@@ -869,6 +869,8 @@ class Controller:
         narrow = opening_for_gap(shank + 2 * p.bolt_narrow_pregrasp_margin_m, p)
         if st.bolt_lay or p.bolt_narrow_pregrasp_margin_m <= 0.0 or narrow >= opening:
             attempts = [(opening, rotations)]
+        elif self.visual_recovery and st.retries:
+            attempts = [(narrow, rotations), (opening, rotations)]
         elif p.bolt_upright_grasp_first:
             attempts = [(width, [rotation]) for rotation in rotations for width in (opening, narrow)]
         else:
