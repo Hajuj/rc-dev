@@ -76,6 +76,7 @@ New backlog rows: propose them in your section; Matteo adds them.
   - Sun 08:08 [Ricktho] model `JobSeekers/rc-policy-weights-pps20` @ `17f23786d4a0efdd2f15c68c088f8f5cd8e9e624`: psettleprec variant pps20 (https://huggingface.co/JobSeekers/rc-policy-weights-pps20/tree/17f23786d4a0efdd2f15c68c088f8f5cd8e9e624)
   - Sun 08:08 [Ricktho] model `JobSeekers/rc-policy-weights-pph75` @ `912d1a3a57e801417ff8111d06bf67c0208cec4b`: psettleprec variant pph75 (https://huggingface.co/JobSeekers/rc-policy-weights-pph75/tree/912d1a3a57e801417ff8111d06bf67c0208cec4b)
   - Sun 08:08 [Ricktho] model `JobSeekers/rc-policy-weights-ppt50` @ `2e912f6d93414bd88ccbe7029c27311184e9787a`: psettleprec variant ppt50 (https://huggingface.co/JobSeekers/rc-policy-weights-ppt50/tree/2e912f6d93414bd88ccbe7029c27311184e9787a)
+  - Sun 08:13 [Ricktho] model `JobSeekers/rc-policy-weights-pptilt` @ `22766a79674023883e3a463ee521e66f30ae99b6`: psettleprec, straight-down offsets 0 (tilt-only) (https://huggingface.co/JobSeekers/rc-policy-weights-pptilt/tree/22766a79674023883e3a463ee521e66f30ae99b6)
 
 ## Decisions
 - 08:03 [Matteo] **The submission cutoff is 13:00 London, not 12:30. We have 5 submissions left.** Matteo confirmed this in chat. It replaces the 12:30 cutoff in older messages. The 10:00 contact check doesn't change.
