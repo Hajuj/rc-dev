@@ -630,6 +630,10 @@ def test_hex_nut_reachability_failure_resets_to_home_once(kin: Kinematics) -> No
     assert not controller._reset_reach_for_hex_nut(scene, nut, placement, target, error)  # noqa: SLF001
     assert len(calls) == 1
 
+    loaded = Controller(kin, visual_recovery=True)
+    loaded.state.phase = Phase.OVER_SEAT
+    assert not loaded._reset_reach_for_hex_nut(scene, nut, placement, target, error)  # noqa: SLF001
+
     washer = PartEstimate("washer", "washer_m16", (0.8, -0.2, -0.185), (1.0, 0.0, 0.0, 0.0))
     other = Controller(kin, visual_recovery=True)
     assert not other._reset_reach_for_hex_nut(scene, washer, placement, target, error)  # noqa: SLF001

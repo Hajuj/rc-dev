@@ -457,8 +457,9 @@ class Controller:
         HOME branch once lets the ordinary planner try the same pose again without loosening any limit.
         """
         st = self.state
-        if (st.retries or part is None or part.kit is None or part.kit.kind != PartKind.NUT
-                or not self._into_hex(placement) or "no reachable" not in str(error)):
+        if (st.phase != Phase.PREGRASP or st.retries or part is None or part.kit is None
+                or part.kit.kind != PartKind.NUT or not self._into_hex(placement)
+                or "no reachable" not in str(error)):
             return False
         home = np.asarray(HOME_Q, float)
         if float(np.max(np.abs(target - home))) < 0.2:
