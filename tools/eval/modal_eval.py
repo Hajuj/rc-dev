@@ -107,7 +107,7 @@ def _run_lane(engine_url: str, policy_url: str, jobs: list[Job], settings: dict[
     errors: list[str] = []
     for i, (task, seeds) in enumerate(by_task(jobs)):
         config = EvalConfig([task], seeds, settings["profile"], settings["room"], settings["act_budget_s"],
-                            settings["max_steps"])
+                            settings["max_steps"], settings.get("safety_stop") or "measure")
         try:
             rows += run_episodes(engine_url, policy_url, config, warmup_acts=WARMUP_ACTS if i == 0 else 0)
         except BaseException as exc:  # noqa: BLE001 - SystemExit from the runner too; reported, never silent
@@ -173,7 +173,8 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
     if profile not in ("public", "eval"):
         raise SystemExit(f"--profile must be public or eval, got {profile!r}")
     repo = resolve_repo_id(weights_repo)
-    config = EvalConfig(resolve_tasks(tasks), parse_seeds(seeds), profile, room or None, act_budget, max_steps or None)
+    config = EvalConfig(resolve_tasks(tasks), parse_seeds(seeds), profile, room or None, act_budget,
+                        max_steps or None, safety_stop or "measure")
     shards = shard_jobs(config.tasks, config.seeds, shard_size)
     episodes = sum(map(len, shards))
     planned = planned_cost_usd(episodes)
@@ -181,7 +182,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit(f"planned ${planned:.2f} for {episodes} episodes is over --budget-usd {budget_usd:.2f}; "
                          "cut tasks/seeds or raise the budget (and register it on BOARD)")
     settings = {"profile": config.profile, "room": config.room, "act_budget_s": config.act_budget_s,
-                "max_steps": config.max_steps, "pairs": pairs, "safety_stop": safety_stop}
+                "max_steps": config.max_steps, "pairs": pairs, "safety_stop": config.safety_stop}
     print(f"[modal_eval] {len(config.tasks)} tasks x {len(config.seeds)} seeds = "
           f"{episodes} episodes (planned <= ${planned:.2f}) in {len(shards)} containers ({pairs} pairs each, "
           f"GPU {' > '.join(GPUS) if GPUS else 'none'})", flush=True)

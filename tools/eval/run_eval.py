@@ -57,6 +57,7 @@ class EvalConfig:
     room: str | None = None
     act_budget_s: float = ACT_BUDGET_S
     max_steps: int | None = None
+    safety_stop: str = "measure"
 
     def episode_options(self) -> dict[str, Any] | None:
         options: dict[str, Any] = {}
