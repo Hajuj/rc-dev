@@ -163,6 +163,10 @@ class ControllerParams:
     washer_tray_clearance_m: float = 0.034
     washer_bore_clearance_m: float = 0.003     # washer underside above the top face at release: it lands flat
     washer_on_bolt_clearance_m: float = 0.008  # washer underside above a standing bolt's bearing face at release
+    # A bolt on its head stands free only when it is upright, so a base bolt read as leaning further than this
+    # (downward component of its head direction) is taken as upright when a washer goes onto it: the read lean
+    # of a standing bolt is noise there. Reads inside it keep the read axis. 1.0 = always upright.
+    washer_base_upright_min_down: float = 0.98
     washer_bore_position_tol_m: float = 0.005  # venue WASHER_CENTRE_TOL
     washer_bore_max_retries: int = 2
     stack_cart_speed_mps: float = 0.08
