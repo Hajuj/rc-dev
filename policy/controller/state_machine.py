@@ -1036,7 +1036,9 @@ class Controller:
         st, p = self.state, self.params
         part = scene.part(placement.part_track_id)
         tcp = self.kin.tcp(target)
-        position, head_dir = self._held_bolt(scene, part, tcp)
+        # Replan the coarse upright carry with the controller estimate: the one-shot wrist measurement is for
+        # the final alignment/insertion correction, and using it here can make a reachable retry look impossible.
+        position, head_dir = self._held_bolt(scene, part, tcp, measured=False)
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         tip_in_tcp = tcp.rotation.T @ (tip - tcp.position)
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
@@ -1144,8 +1146,9 @@ class Controller:
         self.state.inhand_tip_tcp = None
         self.state.inhand_axis_tcp = None
 
-    def _held_bolt(self, scene: SceneEstimate, part: PartEstimate, tcp: Pose) -> tuple[np.ndarray, np.ndarray]:
-        if self.state.inhand_tip_tcp is not None and self.state.inhand_axis_tcp is not None:
+    def _held_bolt(self, scene: SceneEstimate, part: PartEstimate, tcp: Pose,
+                   measured: bool = True) -> tuple[np.ndarray, np.ndarray]:
+        if measured and self.state.inhand_tip_tcp is not None and self.state.inhand_axis_tcp is not None:
             axis = tcp.rotation @ self.state.inhand_axis_tcp
             tip = tcp.position + tcp.rotation @ self.state.inhand_tip_tcp
             return tip - axis * bolt_axis_points(part.kit)["tip"], axis
