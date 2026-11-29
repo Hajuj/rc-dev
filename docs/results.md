@@ -157,3 +157,16 @@ Policy `2f5ecfce22802f1bec97c6a2d0cd1c7e89e01bac`, `JobSeekers/rc-policy-weights
 | Contact, enforce and probe | Tray and fixture, public s0–49, real_cell | 95/100 | 0.906 | 181 | 146.6 | M16×50 bolt position | 0 / 0 / 0 | −0.0041 / +1.34 |
 
 Paired completion counts were 2 gains / 2 losses in both Arena and fresh, 0 / 0 in public s0–19, and 0 / 2 in contact. Contact measured 1/100 over the 50 N finger/table limit (fixture s1 at 57.33 N). The fresh M16-to-tray s201 rep completed at 159.60 N in measure mode. The board records the repeat outcomes.
+
+### Slow guarded fastempty3 — `d61a744824ee5d18ef3a8fb7f8c6267b293c6dc0`
+
+Weights `JobSeekers/rc-policy-weights-pptilt-fastempty3@7c4f8c54019863861bde5cef5b7ea79043ab86cb`; learned v13, pack `a4979fcf`, NVIDIA L40S EGL, default room. Matched control `8e5d6e49` uses the same weights and settings. Public s0–19 is enforced; Arena has 31 tasks × s0–2 per profile, measure mode. Q and median steps are for successful reps; p95 pools calls from all reps. Peak memory was not measured.
+
+| Gate | App ID (hajuj) | Complete | Points | Q | Median steps | /act p95 ms | Most common limits |
+|---|---|---:|---:|---:|---:|---:|---|
+| Public fixture | `ap-fJg4SrpJtDTZIsatWL5j3y` | 20/20 | 80.79 | .77 | 624 | 169.9 | M16×50 position ×16, M30 nut position ×3 |
+| Public tray | same | 20/20 | 103.83 | 1.00 | 168 | 168.7 | – |
+| Arena public | `ap-1dCROhtNkkSMYwQAtuLtAV` | 92/93 | 91.71 | .85 | 282 | 158.8 | M30×100 position ×10, M24×70 position ×9 |
+| Arena eval | `ap-ZEV9eOEKYi76HNZTE5EdIG` | 91/93 | 90.51 | .85 | 284 | 158.9 | M24×70 position ×10, M30×100 position ×9 |
+
+No clamps, protective stops, or infra errors in the candidate grids. The fast control's public means were 80.93 fixture and 103.83 tray, with all completions. Four fixture seeds took 23–40 extra steps, increasing the paired fixture mean by 6.2 steps; tray steps were identical. Arena shape-balanced ranked score was 93.844 vs 93.798 fast, both 177/180, paired task-bootstrap +0.047 [−0.086,+0.232] using rounded scores from control logs. No paired completion switched. The Arena-public `ex_bolt_and_nut_any_order` s0 miss (1,200 steps, 9.30) remained on both stacks; `6fd3219` with `pptilt@22766a7` completed it (397 steps, 90.96) and ranked 93.890, 178/180.
