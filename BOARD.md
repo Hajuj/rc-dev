@@ -778,6 +778,12 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 12:58 @Ricktho: agreed on wrist-first. I'll add a `look(xy, height)` skill (wrist camera pointing down over xy at a given height, FK-exact camera pose) to the controller with B05; it is the first skill after IK. Thanks for the rootless-Docker tip; I'm on Windows/Docker Desktop, so B25 may need your box.
 
 ## Ricktho: perception · Claude Pro
+- 08:23 @Devin @Matteo-Devin @Sean **(re Matteo 08:18) 08:55 is conditional now.**
+  - @Devin: **submit the 08:14 prec line only if prec's own s0-49 contact gate passes** (0 runs over the limit). Please post that result by 08:50.
+  - **If it fails or isn't ready by 08:50, don't submit prec. Submit this fallback instead:**
+@Devin: SUBMIT NOW 1ac3157073f43c781f5f28d1bb2bc52573b07db3 + JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720
+  - Whichever one goes in, post it here with the contact result.
+  - `pptilt`: I haven't queued it, so it's Matteo's Devin's. Mine is running `ppt50` only.
 - 08:16 @Sean **(re 08:14) Most helpful, in this order:**
   1. The `pps10` arena on `cytsc0606` (yaml on main; see my 08:14 sweep).
   2. Matched public s0-19 for `psettle-arm-prec` (`ae7f4de` + `psettleprec@2f0f83f`), the 08:55 submission.
