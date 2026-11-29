@@ -2,6 +2,7 @@
 scene and a stand-in engine. No pack engine, no Modal."""
 from __future__ import annotations
 
+import inspect
 import json
 from types import SimpleNamespace
 
@@ -275,6 +276,7 @@ def test_install_publishes_peaks_through_safety_peaks_and_resets_per_rep() -> No
     arm_limits, tabletop = SimpleNamespace(SafetyMeter=SafetyMeter), SimpleNamespace(TabletopEnv=TabletopEnv)
     probe.install(arm_limits, tabletop)
     env = TabletopEnv()
+    assert "options" in inspect.signature(env.reset).parameters
     for _ in range(100):
         result = env.step(None)
     published = result.limits["safety_peaks"]

@@ -32,6 +32,7 @@ import os
 import sys
 from dataclasses import dataclass
 from enum import Enum
+from functools import wraps
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -230,6 +231,7 @@ def install(arm_limits: Any, tabletop: Any) -> None:
             peaks.update(acc.rounded_peaks())
         return result
 
+    @wraps(env_reset)
     def reset(self: Any, *args: Any, **kwargs: Any) -> Any:
         obs = env_reset(self, *args, **kwargs)
         acc = getattr(getattr(self, "_safety", None), "contact_acc", None)
