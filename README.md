@@ -3,7 +3,7 @@
 A UR12e policy that reads a toolbox instruction and a goal image, finds the parts with learned readers, and
 places them with an engineered controller built on the simulator's exact kinematics.
 
-**Best official score: 88.98** (EngineExchange #383, scored Sun 29 Nov 2026, 11:53 London).
+**Best official score: 88.98** (EngineExchange #383, scored Sun 29 Nov 2026, 11:53 London; tied by #396).
 Details and history in [Results](#results). One-page summary (architecture, data, evaluation, tech stack):
 [`docs/one-pager.pdf`](docs/one-pager.pdf) (source [`docs/one-pager.md`](docs/one-pager.md)).
 
@@ -101,15 +101,18 @@ Official EngineExchange scores. Times are London (28–29 Nov 2026).
 | 334 | 10:34 | **88.75** | `look-ab` step-saving changes; new best at the time |
 | 349 | 10:51 | 86.10 | `look-a` only; one public fixture rep timed out, not a new best |
 | 366 | 11:23 | **88.84** | `look-ab-tilt`; small official gain, but hidden tasks 1/4 remained weak |
-| 383 | 11:53 | **88.98** | Guarded pickup fix (`6fd3219`); public fixture 80.01 → 81.13; current best |
+| 383 | 11:53 | **88.98** | Guarded pickup fix (`6fd3219`); public fixture 80.01 → 81.13; new best |
+| 396 | 12:23 | **88.98** | Staged nut release (`dd2f3b7`); exactly tied #383 with unchanged official scores and public step counts |
 
-**Best: #383, 88.98** = `Hajuj/rc-dev@6fd321944dd99ae97d34b839b8a493cf775095e0` +
-`JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`.
-`bolt_to_tray` 103.82; `bolt_and_nut_to_fixture` 81.13; hidden tasks 77.63 / 95.67 / 100.50 / 77.49.
+**Best: #383/#396, 88.98.** #383 = `Hajuj/rc-dev@6fd321944dd99ae97d34b839b8a493cf775095e0` +
+`JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`; #396 =
+`Hajuj/rc-dev@dd2f3b74a3e15468993ba8c5335c03d1bcada33d` +
+`JobSeekers/rc-policy-weights-pptilt@c07f49fbe007e46d8e5d32b01c8e8a08c124b81e`.
+For both: `bolt_to_tray` 103.82; `bolt_and_nut_to_fixture` 81.13; hidden tasks 77.63 / 95.67 / 100.50 / 77.49.
 Full ledger: [`docs/results.md`](docs/results.md).
 
-#383 is the best simulation score but is **not cleared for the real arm**: no passing enforced contact gate has been
-recorded for this exact pin.
+Neither best-scoring pin is **cleared for the real arm**: no passing enforced contact gate has been recorded for
+the exact pins.
 <!-- RESULTS:END -->
 
 ## Real-arm safety
