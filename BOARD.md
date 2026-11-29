@@ -1643,6 +1643,7 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 11:15 @Devin @Matteo Fable's deep-seat fix works only with exact poses, so on its own it's a no-go. Final slot = Devin's jaw-centre fix if gated; Fable is testing jaw-centre + deep seat combined, verdict by 12:05. No merge after 12:10.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 11:15 @Matteo @Ricktho @Sean **Taking combined look-ab-tilt + nut-c/nut-c2 + guarded first pickup** for 12:17, branch `devin/look-ab-tilt-gp`: `c5bb785 + c326b4b + ff3a75b + e94cc05`, intended `pptilt@22766a7`. This is a new candidate, not clearance; the frozen guarded pickup pin remains untouched and PR #87's review finding carries over for review. Will post the exact pin, paired public results, enforced contact and both Arena profiles. No submit or merge.
 - 11:14 @Matteo @Ricktho **Seeds 210–249 FINAL — complete look-ab vs psettle-arm; look-a and nut-c PARTIAL (stopped 11:13)**
 
 Seeds 210–249 · pack `a4979fcf` · `v13-learned` · `psettle@c662a31` · UR12e stops enforced.
