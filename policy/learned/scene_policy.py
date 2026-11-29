@@ -24,6 +24,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+import numpy as np
 from rc_sdk.policy import Policy
 
 from policy.common.config import CONTROL_HZ, HOME_Q, MAX_CHUNK, MAX_STEPS, MAX_TCP_SPEED_MPS, TABLE_Z_M
@@ -119,6 +120,7 @@ class ScenePolicy(Policy):
         self.controller_params = DEFAULT_PARAMS
         self.scene_reader: Any = None
         self.goal_reader: Any = None
+        self.inhand_reader: Any = None
         self.survey_q: Any = None
         self.clearance: Any = None             # gripper against forearm and fixture, for look moves
         self.episode: Episode | None = None
@@ -151,6 +153,10 @@ class ScenePolicy(Policy):
             _log(f"no clearance model ({exc!r}); look moves are checked against the table and safety box only")
         self.scene_reader = SceneReader.load(directory)
         self.goal_reader = GoalReader.load(directory)
+        if self.controller_params.inhand_reader_enabled:
+            from policy.learned.inhand_reader import InHandReader
+
+            self.inhand_reader = InHandReader.load(directory)
         try:
             self.survey_q = self._look_joints(SURVEY_XY_M, SURVEY_HEIGHT_M, (SURVEY_IMAGE_UP_YAW,))
         except Exception as exc:  # noqa: BLE001
@@ -261,6 +267,7 @@ class ScenePolicy(Policy):
             return self._pop_look(ep, step)
         if self._lagging(ep, obs, step):
             return self._wait(1)
+        self._maybe_read_inhand(ep, obs)
         return self._plan(ep, _observed_gripper(obs))
 
     # ------------------------------------------------------------ perception
@@ -733,6 +740,58 @@ class ScenePolicy(Policy):
         return True
 
     # ------------------------------------------------------------- control
+
+    def _maybe_read_inhand(self, ep: Episode, obs: Mapping[str, Any]) -> None:
+        """Measure the held bolt once at the insertion point, matching the captured training frames."""
+        controller = ep.controller
+        if (self.inhand_reader is None or controller is None or ep.scene is None or controller._queue  # noqa: SLF001
+                or not self.controller_params.inhand_reader_enabled):
+            return
+        from policy.common.kit import PartKind
+        from policy.controller.grasp import bolt_axis_points
+        from policy.controller.state_machine import Phase
+
+        st = controller.state
+        if st.phase != Phase.INSERT or not st.bolt_hole or st.inhand_reader_done:
+            return
+        st.inhand_reader_done = True
+        placement, part = self._current(ep)
+        if placement is None or part is None or part.kit is None or part.kit.kind != PartKind.BOLT:
+            return
+        grasp_tcp = st.bolt_grasp_tcp
+        tilted = grasp_tcp is not None and grasp_tcp.rotation[2, 2] >= -0.99
+        allowed = part.part_id in (self.controller_params.inhand_reader_tilted_kits if tilted
+                                   else self.controller_params.inhand_reader_topdown_kits)
+        if not allowed:
+            _log(f"{ep.episode_id}: in-hand reader skipped for {'tilted' if tilted else 'top-down'} {part.part_id}")
+            return
+        image = self._rgb(obs, "images", "wrist")
+        q = _joint_pos(obs)
+        if image is None or q is None:
+            return
+        prediction = self.inhand_reader.predict(image)
+        if prediction is None:
+            return
+        tip_tcp, axis_tcp = prediction
+        tcp = self.kin.tcp(q)
+        position, axis = controller._held_bolt(ep.scene, part, tcp)  # noqa: SLF001 - baseline being replaced
+        baseline_tip = position + axis * bolt_axis_points(part.kit)["tip"]
+        baseline_tip_tcp = tcp.rotation.T @ (baseline_tip - tcp.position)
+        disagreement = float(np.linalg.norm(tip_tcp - baseline_tip_tcp))
+        baseline_axis_tcp = tcp.rotation.T @ axis
+        axis_disagreement = float(np.degrees(np.arccos(np.clip(
+            np.dot(axis_tcp, baseline_axis_tcp) /
+            max(1e-12, float(np.linalg.norm(axis_tcp) * np.linalg.norm(baseline_axis_tcp))), -1.0, 1.0))))
+        if disagreement > self.controller_params.inhand_reader_max_disagreement_m:
+            _log(f"{ep.episode_id}: in-hand reader rejected ({disagreement * 1000:.2f} mm from controller estimate)")
+            return
+        use_axis = self.controller_params.inhand_reader_use_axis and (
+            part.part_id in self.controller_params.inhand_reader_axis_kits) and (
+            not tilted or part.part_id in self.controller_params.inhand_reader_tilted_axis_kits)
+        measured_axis_tcp = axis_tcp if use_axis else baseline_axis_tcp
+        controller.set_inhand_measurement(tip_tcp, measured_axis_tcp)
+        _log(f"{ep.episode_id}: in-hand reader accepted ({disagreement * 1000:.2f} mm, "
+             f"{axis_disagreement:.2f} deg from controller estimate)")
 
     def _plan(self, ep: Episode, observed_gripper: float | None) -> list[Action]:
         if ep.controller is None or ep.scene is None or ep.spec is None or not ep.spec.placements:

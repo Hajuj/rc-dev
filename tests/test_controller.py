@@ -201,9 +201,10 @@ def test_tray_release_clears_fixture_with_gripper_and_part(drop_m: float) -> Non
 
 def test_load_params_overrides_known_keys(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
-    path.write_text('{"carry_height_m": 0.3, "grasp_wait_steps": 12, "unknown": 1}', encoding="utf-8")
+    path.write_text('{"carry_height_m": 0.3, "grasp_wait_steps": 12, "inhand_reader_tilted_kits": ["bolt_m24x70"], "unknown": 1}', encoding="utf-8")
     params = load_params(path)
     assert params.carry_height_m == 0.3 and params.grasp_wait_steps == 12
+    assert params.inhand_reader_tilted_kits == ("bolt_m24x70",)
     assert load_params(tmp_path / "missing.json") == DEFAULT_PARAMS
 
 
@@ -438,6 +439,16 @@ def test_held_bolt_transforms_camera_pose_but_preserves_privileged_pose(kin: Kin
     pos, axis = controller._held_bolt(SceneEstimate(fixture, privileged=True), part, tcp)
     np.testing.assert_array_equal(pos, part.position)
     np.testing.assert_array_equal(axis, [1.0, 0.0, 0.0])
+
+    # A wrist-reader measurement is stored in the TCP frame, so it moves rigidly with any later TCP pose.
+    from policy.controller.grasp import bolt_axis_points
+
+    controller.set_inhand_measurement(np.array([-0.03, 0.002, 0.13]), np.array([1.0, 0.0, 0.0]))
+    pos, axis = controller._held_bolt(SceneEstimate(fixture), part, tcp)
+    expected_axis = tcp.rotation @ np.array([1.0, 0.0, 0.0])
+    expected_tip = tcp.position + tcp.rotation @ np.array([-0.03, 0.002, 0.13])
+    np.testing.assert_allclose(axis, expected_axis, atol=1e-12)
+    np.testing.assert_allclose(pos + axis * bolt_axis_points(part.kit)["tip"], expected_tip, atol=1e-12)
 
 
 def test_expert_completes_bolt_to_tray(kin: Kinematics, engine_path) -> None:

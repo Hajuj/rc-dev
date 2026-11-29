@@ -182,6 +182,8 @@ def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int
         return False
     if config.get("profile") != profile or config.get("room") or meta.get("pack") != pack:
         return False
+    if (config.get("safety_stop") or "measure") != "measure":
+        return False
     if str(meta.get("commit", "")).endswith("+dirty"):
         return False
     have = len(wanted(payload.get("episodes", []), tasks, seeds))

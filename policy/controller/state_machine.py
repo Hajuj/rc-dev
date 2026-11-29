@@ -103,6 +103,9 @@ class ControllerState:
     lay_spot: int = 0                            # which lay-down spot the next planning call tries
     tray_shift_m: float = 0.0                    # release offset along the tray's long side (nut held on edge)
     bolt_tip_span_m: float | None = None         # grip centre to tip along the shank, as the lying bolt was gripped
+    inhand_tip_tcp: np.ndarray | None = None     # wrist-reader bolt tip in the TCP frame at any current TCP pose
+    inhand_axis_tcp: np.ndarray | None = None    # wrist-reader bolt axis in the TCP frame
+    inhand_reader_done: bool = False             # one inference per placement, accepted or not
 
 
 class Controller:
@@ -223,6 +226,7 @@ class Controller:
         find the part where it fell (`drop_recovery_xy`). Out of retries, fall back to the old handling."""
         st, p = self.state, self.params
         self._queue.clear()
+        self.clear_inhand_measurement()
         if st.phase is Phase.LAY_RELEASE:           # a lay-down that never happened: no laid bolt to wait for
             self.confirm_bolt_regrasp()
             st.lay_exit = ()
@@ -407,10 +411,17 @@ class Controller:
                 elif st.bolt_hole:
                     try:
                         self._insert_bolt(scene, placement, target)
-                    except PlanningError:
-                        if st.bolt_reorient_retries >= p.max_grasp_retries:
+                    except PlanningError as exc:
+                        st.notes.append(f"insert retry: {exc}")
+                        if st.inhand_tip_tcp is not None:
+                            # A measurement that makes the insertion path impossible is worse than the
+                            # less precise controller estimate; do not spend the placement's retries on it.
+                            self.clear_inhand_measurement()
+                            st.notes.append("insert retry: in-hand measurement planner fallback")
+                        elif st.bolt_reorient_retries >= p.max_grasp_retries:
                             raise
-                        st.bolt_reorient_retries += 1
+                        else:
+                            st.bolt_reorient_retries += 1
                         self._over_hole(scene, placement, target)
                 else:
                     settle = p.washer_settle_steps if washer else p.settle_before_release_steps
@@ -453,6 +464,7 @@ class Controller:
 
     def _missed_grasp(self, scene: SceneEstimate, spec: TaskSpec, target: np.ndarray, gripper: float) -> None:
         st, p = self.state, self.params
+        self.clear_inhand_measurement()
         if not st.bolt_hole:
             self._retry(target)
         elif (self.visual_recovery and st.phase in (Phase.LAY_DOWN, Phase.OVER_SEAT)
@@ -1041,7 +1053,9 @@ class Controller:
         st, p = self.state, self.params
         part = scene.part(placement.part_track_id)
         tcp = self.kin.tcp(target)
-        position, head_dir = self._held_bolt(scene, part, tcp)
+        # Replan the coarse upright carry with the controller estimate: the one-shot wrist measurement is for
+        # the final alignment/insertion correction, and using it here can make a reachable retry look impossible.
+        position, head_dir = self._held_bolt(scene, part, tcp, measured=False)
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         tip_in_tcp = tcp.rotation.T @ (tip - tcp.position)
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
@@ -1141,7 +1155,20 @@ class Controller:
         return rotation_for_axis(head_axis_tcp, np.array([0.0, 0.0, 1.0]), hint,
                                  np.array([np.cos(yaw), np.sin(yaw), 0.0]))
 
-    def _held_bolt(self, scene: SceneEstimate, part: PartEstimate, tcp: Pose) -> tuple[np.ndarray, np.ndarray]:
+    def set_inhand_measurement(self, tip_tcp: np.ndarray, axis_tcp: np.ndarray) -> None:
+        self.state.inhand_tip_tcp = np.asarray(tip_tcp, dtype=float).copy()
+        self.state.inhand_axis_tcp = np.asarray(axis_tcp, dtype=float).copy()
+
+    def clear_inhand_measurement(self) -> None:
+        self.state.inhand_tip_tcp = None
+        self.state.inhand_axis_tcp = None
+
+    def _held_bolt(self, scene: SceneEstimate, part: PartEstimate, tcp: Pose,
+                   measured: bool = True) -> tuple[np.ndarray, np.ndarray]:
+        if measured and self.state.inhand_tip_tcp is not None and self.state.inhand_axis_tcp is not None:
+            axis = tcp.rotation @ self.state.inhand_axis_tcp
+            tip = tcp.position + tcp.rotation @ self.state.inhand_tip_tcp
+            return tip - axis * bolt_axis_points(part.kit)["tip"], axis
         position = np.asarray(part.position)
         axis = quat_to_matrix(part.orientation)[:, 0]
         if scene.privileged:
@@ -1156,7 +1183,11 @@ class Controller:
         if self.state.near_head_pick and grasp_tcp.rotation[2, 2] < -0.996:
             held = held + tcp.rotation @ np.array([0.0, p.bolt_held_offset_y_m, p.bolt_held_offset_z_m])
         elif self.state.near_head_pick and abs(grasp_tcp.rotation[2, 2] + np.cos(p.bolt_pick_tilt_rad)) < 0.01:
-            held = held + tcp.rotation @ np.array([0.0, p.bolt_held_tilted_offset_y_m, p.bolt_held_tilted_offset_z_m])
+            # The closing-axis shift follows the tilt direction about the TCP x axis: it was measured on picks
+            # whose closing axis tips down (rotation[2, 1] < 0) and is mirrored for the opposite tilt.
+            side = 1.0 if grasp_tcp.rotation[2, 1] <= 0.0 else -1.0
+            held = held + tcp.rotation @ np.array([0.0, side * p.bolt_held_tilted_offset_y_m,
+                                                   p.bolt_held_tilted_offset_z_m])
         return held, rotation @ axis
 
     def _align_bolt(self, scene: SceneEstimate, placement: Placement, target: np.ndarray) -> None:
@@ -1171,6 +1202,11 @@ class Controller:
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
         if st.align_repeats and axis[2] >= p.bolt_align_axis_tolerance and (
                 np.linalg.norm(tip[:2] - mouth[:2]) <= p.bolt_align_tip_tolerance_m):
+            if p.inhand_reader_enabled and not st.inhand_reader_done:
+                # The policy reads the wrist frame before the next /act; without this barrier plan() would
+                # advance through insertion in the same call, before the measurement can run.
+                self._push(hold_for(target, 1), CLOSED)
+            st.release_rot = self._bolt_upright(tcp.rotation.T @ axis, st.release_yaw)
             st.phase = Phase.INSERT
             return
         if st.align_repeats >= p.bolt_align_repeats:
@@ -1191,11 +1227,17 @@ class Controller:
         """Lower the measured tip as far as the pads, IK and retreat clearance allow."""
         st, p = self.state, self.params
         part = scene.part(placement.part_track_id)
-        position, head_dir = self._held_bolt(scene, part, self.kin.tcp(target))
+        tcp = self.kin.tcp(target)
+        position, head_dir = self._held_bolt(scene, part, tcp)
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
-        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, st.release_rot)
+        release_rot = self._bolt_upright(tcp.rotation.T @ head_dir, st.release_yaw)
+        # The tip moves on a lever arm while the TCP turns upright, so center the rotated tip rather than
+        # adding the pre-rotation correction to the translated TCP.
+        rotated_tip = tcp.position + release_rot @ (tcp.rotation.T @ (tip - tcp.position))
+        insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - rotated_tip, release_rot)
         self._push(path + hold_for(path[-1], p.settle_before_release_steps), CLOSED)
+        st.release_rot = release_rot
         st.release = GraspCandidate(insert, (st.release_yaw,), st.grasp.drop_m)
         st.lay_exit = tuple(retreat)
         st.phase = Phase.RELEASE
@@ -1302,6 +1344,8 @@ class Controller:
         st.drop_xy = None
         st.fixture_pick_track = None
         st.empty_bolt_grasps = 0
+        self.clear_inhand_measurement()
+        st.inhand_reader_done = False
         st.phase = Phase.PREGRASP
 
     def _push(self, path: list[np.ndarray], grip: float) -> None:
