@@ -100,9 +100,10 @@ python -m tools.eval.packs>`.
 
 For comparable local artifacts, start the engine from the same contestant pack with matching task assets and
 settings, add `--with huggingface_hub` to the `uv run` command, and replace `--weights <dir>` with
-`--weights-ref OWNER/REPO@<40-character SHA>`. This runs the policy from the clean checkout with a freshly pulled
-immutable snapshot and records a native-runtime fingerprint from the evaluator's Python/platform/packages and the
-engine's `/readyz` build. Compare local runs against the same native setup, not against Modal images. Existing
+`--weights-ref OWNER/REPO@<40-character SHA>`. The evaluator snapshots the clean checkout's policy, SDK and
+manifest at the recorded commit, pulls the immutable weights, and starts that policy on its own loopback port.
+It records a native-runtime fingerprint from the evaluator's Python/platform/packages and the engine's `/readyz`
+build. Compare local runs against the same native setup, not against Modal images. Existing
 arbitrary `--weights <dir>` or external `--policy URL` smoke runs lack verifiable policy provenance and are not
 feature-gate inputs.
 

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import urllib.request
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -210,16 +212,25 @@ def test_pinned_local_evaluations_produce_comparable_artifacts(tmp_path, monkeyp
     repo, sha = "JobSeekers/rc-policy-weights", "b" * 40
     build = {"mujoco": "4.0.1", "safety_stop": "measure"}
     checkout = "a" * 40
+    expected_source = checkout
     score = 75.0
 
+    def snapshot(commit, source):
+        assert commit == checkout
+        source.mkdir()
+        (source / "source.txt").write_text(commit)
+
     def pull(name, revision, *, out_dir):
+        nonlocal checkout
         assert (name, revision) == (repo, sha)
+        checkout = "e" * 40
         out_dir.mkdir()
         return out_dir, sha
 
-    def policy(weights):
+    def policy(weights, *, source):
         assert weights.is_dir()
-        return nullcontext(SimpleNamespace(url="http://policy"))
+        assert (source / "source.txt").read_text() == expected_source != checkout
+        return nullcontext(SimpleNamespace(url="http://policy", require_running=lambda: None))
 
     def episodes(engine, policy, config, *, engine_identity):
         assert engine == "http://127.0.0.1:8090" and policy == "http://policy"
@@ -231,17 +242,36 @@ def test_pinned_local_evaluations_produce_comparable_artifacts(tmp_path, monkeyp
     monkeypatch.setattr(run_eval, "run_episodes", episodes)
     monkeypatch.setattr(run_eval, "_git_commit", lambda *, full=False: checkout)
     monkeypatch.setattr(run_eval, "_pack_revision", lambda: "a4979fcf")
+    monkeypatch.setattr(run_eval, "_snapshot_policy", snapshot)
     monkeypatch.setattr(run_eval, "_runner", lambda: (SimpleNamespace(parse_seeds=lambda _: [0]),))
     monkeypatch.setattr(run_eval, "REPO_ROOT", tmp_path)
     args = ["--start-policy", "--weights-ref", f"{repo}@{sha}", "--tasks", "a", "--seeds", "0"]
     assert run_eval.main([*args, "--label", "base"]) == 0
     score, checkout = 85.0, "c" * 40
+    expected_source = checkout
     assert run_eval.main([*args, "--label", "cand"]) == 0
     base = next(tmp_path.glob("runs/*-base/episodes.json"))
     cand = next(tmp_path.glob("runs/*-cand/episodes.json"))
     payload = json.loads(cand.read_text())
-    assert payload["meta"]["weights"] == f"{repo}@{sha}" and payload["meta"]["commit"] == checkout
+    assert payload["meta"]["weights"] == f"{repo}@{sha}" and payload["meta"]["commit"] == expected_source
     assert payload["local_runtime"]["engine"]["build"] == build
     assert main(["compare", "--baseline", str(base), "--candidate", f"cand={cand}", "--out", str(tmp_path / "out")]) == 0
     result = json.loads((tmp_path / "out/feature_gate.json").read_text())["comparisons"][0]
     assert result["points"]["delta"] == 10.0 and result["evidence"] == "positive_unvalidated"
+
+
+def test_pinned_policy_uses_its_own_listener(tmp_path, monkeypatch) -> None:
+    source = tmp_path / "source"
+    run_eval._snapshot_policy(run_eval._git_commit(full=True).removesuffix("+dirty"), source)
+    (source / "manifest.json").write_text(json.dumps({
+        "contract": "v0", "schema_version": 3, "entry_point": "test_policy:Policy",
+    }))
+    (source / "test_policy.py").write_text("class Policy:\n    def load(self):\n        pass\n")
+    other_source = tmp_path / "other-source"
+    shutil.copytree(source, other_source)
+    monkeypatch.setattr(run_eval, "READY_TIMEOUT_S", 5.0)
+    with run_eval.PolicyServer(tmp_path, source=other_source) as other:
+        with run_eval.PolicyServer(tmp_path, port=other.port, source=source) as server:
+            assert server.port != other.port
+            with urllib.request.urlopen(f"{server.url}/healthz", timeout=2) as response:
+                assert response.status == 200

@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import importlib
 import importlib.metadata
+import io
 import json
 import os
 import platform
@@ -24,6 +25,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.request
@@ -240,9 +242,11 @@ class PolicyServer:
     """Our policy through the SDK server (`python -m rc_sdk`), like the class entry point is served."""
 
     def __init__(self, weights: Path, python: str = sys.executable, port: int = POLICY_PORT,
-                 log_path: Path | None = None) -> None:
+                 log_path: Path | None = None, *, source: Path | None = None) -> None:
         # One server per engine: the policy keeps one episode's state at a time (policy/episode.py).
         self.weights, self.python, self.port, self.log_path = weights, python, port, log_path
+        self.source = REPO_ROOT if source is None else source
+        self.port_file = None if source is None else source / ".policy-port"
         self.proc: subprocess.Popen[bytes] | None = None
         self._log: Any = None
 
@@ -252,21 +256,34 @@ class PolicyServer:
 
     def __enter__(self) -> PolicyServer:
         env = {**os.environ, "RC_WEIGHTS_DIR": str(self.weights),
-               "PYTHONPATH": os.pathsep.join([str(REPO_ROOT / "rc_sdk"), str(REPO_ROOT)])}
+               "PYTHONPATH": os.pathsep.join([str(self.source / "rc_sdk"), str(self.source)])}
+        command = [self.python, "-m", "rc_sdk", "--port", str(self.port)]
+        if self.port_file is not None:
+            command = [self.python, "-c", PINNED_POLICY_SERVER, "--port", "0"]
         if self.log_path is not None:  # many servers in one container: keep their per-request lines out of stdout
             self._log = self.log_path.open("wb")
-        self.proc = subprocess.Popen([self.python, "-m", "rc_sdk", "--port", str(self.port)], cwd=REPO_ROOT, env=env,
-                                     stdout=self._log, stderr=subprocess.STDOUT if self._log else None)
-        deadline = time.monotonic() + READY_TIMEOUT_S
-        while time.monotonic() < deadline:
-            if self.proc.poll() is not None:
-                raise RuntimeError(f"policy server exited with {self.proc.returncode}")
-            try:
-                with urllib.request.urlopen(f"{self.url}/healthz", timeout=2):
-                    return self
-            except OSError:
-                time.sleep(0.5)
-        raise TimeoutError("policy server not listening")
+        try:
+            self.proc = subprocess.Popen(command, cwd=self.source, env=env, stdout=self._log,
+                                         stderr=subprocess.STDOUT if self._log else None)
+            deadline = time.monotonic() + READY_TIMEOUT_S
+            while time.monotonic() < deadline:
+                self.require_running()
+                try:
+                    if self.port_file is not None:
+                        self.port = int(self.port_file.read_text())
+                    with urllib.request.urlopen(f"{self.url}/healthz", timeout=2):
+                        self.require_running()
+                        return self
+                except OSError:
+                    time.sleep(0.5)
+            raise TimeoutError("policy server not listening")
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def require_running(self) -> None:
+        if self.proc is None or self.proc.poll() is not None:
+            raise RuntimeError(f"policy server exited with {self.proc.returncode if self.proc else 'no process'}")
 
     def __exit__(self, *exc: object) -> None:
         if self.proc is not None:
@@ -275,6 +292,7 @@ class PolicyServer:
                 self.proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                self.proc.wait()
         if self._log is not None:
             self._log.close()
 
@@ -284,6 +302,23 @@ class PolicyServer:
             return ""
         text = self.log_path.read_text(errors="replace").splitlines()
         return "\n".join([line for line in text if not ACCESS_LINE.search(line)][-lines:])
+
+
+PINNED_POLICY_SERVER = """
+from pathlib import Path
+from rc_sdk import server
+
+class LocalPolicyServer(server.PolicyServer):
+    def server_bind(self):
+        self.server_address = ("127.0.0.1", 0)
+        super().server_bind()
+        port = Path(".policy-port.tmp")
+        port.write_text(str(self.server_address[1]))
+        port.replace(".policy-port")
+
+server.PolicyServer = LocalPolicyServer
+server.main()
+"""
 
 
 def _weights_ref(value: str) -> tuple[str, str]:
@@ -303,6 +338,13 @@ def _local_runtime(engine: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _snapshot_policy(commit: str, source: Path) -> None:
+    command = ["git", "archive", commit, "policy", "rc_sdk", "manifest.json"]
+    data = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        archive.extractall(source, filter="data")
+
+
 def _run_pinned_local(engine_url: str, config: EvalConfig, ref: tuple[str, str]
                       ) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, Any]]:
     from tools.hf_pull import pull
@@ -312,12 +354,15 @@ def _run_pinned_local(engine_url: str, config: EvalConfig, ref: tuple[str, str]
         raise SystemExit("--weights-ref requires a clean policy/SDK/manifest and a known contestant pack")
     repo, revision = ref
     engine_identity: dict[str, Any] = {}
-    with tempfile.TemporaryDirectory(prefix="rc-eval-weights-") as directory:
-        weights, resolved = pull(repo, revision, out_dir=Path(directory) / "snapshot")
+    with tempfile.TemporaryDirectory(prefix="rc-eval-local-") as directory:
+        source = Path(directory) / "source"
+        _snapshot_policy(commit, source)
+        weights, resolved = pull(repo, revision, out_dir=Path(directory) / "weights")
         if resolved != revision:
             raise RuntimeError(f"expected weights revision {revision}, resolved {resolved}")
-        with PolicyServer(weights) as server:
+        with PolicyServer(weights, source=source) as server:
             rows = run_episodes(engine_url, server.url, config, engine_identity=engine_identity)
+            server.require_running()
     runtime = _local_runtime(engine_identity)
     fingerprint = hashlib.sha256(json.dumps(runtime, sort_keys=True).encode()).hexdigest()
     meta = {"commit": commit, "pack": pack, "weights": f"{repo}@{revision}", "image": f"local:{fingerprint}"}
