@@ -23,7 +23,7 @@ from policy.controller.grasp import (
     grasp_candidate, head_clear_tcp_z, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, retry_grasp, rotation_for_axis,
     tcp_rotation,
     topple_push, tray_release)
-from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
+from policy.controller.motion import PlanningError, cartesian_line, cartesian_pose_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.nut_on_edge import nut_edge_grasp, tray_slot_offset
 from policy.controller.pads import fingertip_depth, fingertip_low_point, opening_for_gap
 from policy.controller.standing_tray import (bolt_near_tip_grasp, standing_bolt_grasp, standing_in_tray,
@@ -1183,8 +1183,11 @@ class Controller:
         while True:
             insert = tcp.position + correction - [0.0, 0.0, depth]
             try:
-                descent = cartesian_line(self.kin, path[-1], Pose(insert, r), p.insert_speed_mps,
-                                         p.bolt_joint_step_rad)
+                if p.bolt_tilt_insert_enabled:
+                    descent = self._tilt_insert_descent(path[-1], insert, r, depth)
+                else:
+                    descent = cartesian_line(self.kin, path[-1], Pose(insert, r), p.insert_speed_mps,
+                                             p.bolt_joint_step_rad)
                 back = insert - r[:, 2] * p.bolt_retreat_back_m
                 rise = 0.0 if scene.privileged else p.bolt_camera_retreat_rise_m
                 escape = back + [0.0, 0.0, rise]
@@ -1201,6 +1204,43 @@ class Controller:
                 continue
             break
         return insert, path + descent, retreat
+
+    @staticmethod
+    def _rodrigues(axis: np.ndarray, angle: float) -> np.ndarray:
+        axis = axis / np.linalg.norm(axis)
+        x, y, z = axis
+        c, s, c1 = np.cos(angle), np.sin(angle), 1.0 - np.cos(angle)
+        return np.array([[c + x * x * c1, x * y * c1 - z * s, x * z * c1 + y * s],
+                         [y * x * c1 + z * s, c + y * y * c1, y * z * c1 - x * s],
+                         [z * x * c1 - y * s, z * y * c1 + x * s, c + z * z * c1]])
+
+    def _tilt_insert_descent(self, start_q: np.ndarray, insert: np.ndarray, r: np.ndarray,
+                             depth: float) -> list[np.ndarray]:
+        """Enter the first few millimetres tilted, pivot upright about the tip, then finish the descent."""
+        p = self.params
+        tip_in_tcp = self.state.bolt_tip_in_tcp
+        if tip_in_tcp is None:
+            raise PlanningError("missing bolt grip transform for tilted insertion")
+        tilt_depth = min(p.bolt_tilt_insert_depth_m, depth * 0.5)
+        if tilt_depth <= 0.0:
+            return cartesian_line(self.kin, start_q, Pose(insert, r), p.insert_speed_mps,
+                                  p.bolt_joint_step_rad)
+        tilt_r = self._rodrigues(np.array([0.0, 1.0, 0.0]), p.bolt_tilt_insert_angle_rad) @ r
+        hover_insert = insert + [0.0, 0.0, depth]
+        tip_hover = hover_insert + r @ tip_in_tcp
+        tilt_hover = tip_hover - tilt_r @ tip_in_tcp
+        path = cartesian_pose_line(self.kin, start_q, Pose(tilt_hover, tilt_r), p.insert_speed_mps,
+                                   p.bolt_joint_step_rad)
+        tilt_low = tilt_hover - [0.0, 0.0, tilt_depth]
+        path += cartesian_line(self.kin, path[-1], Pose(tilt_low, tilt_r), p.insert_speed_mps,
+                               p.bolt_joint_step_rad)
+        tip_low = tip_hover - [0.0, 0.0, tilt_depth]
+        upright_low = tip_low - r @ tip_in_tcp
+        path += cartesian_pose_line(self.kin, path[-1], Pose(upright_low, r), p.insert_speed_mps,
+                                    p.bolt_joint_step_rad)
+        path += cartesian_line(self.kin, path[-1], Pose(insert, r), p.insert_speed_mps,
+                               p.bolt_joint_step_rad)
+        return path
 
     def _carry_z(self, washer: bool = False) -> float:
         """TCP height that keeps the held part's lowest point above the fixture's top face."""

@@ -669,3 +669,35 @@ def test_tilted_near_head_held_bolt_offset_is_gated(kin: Kinematics) -> None:
     controller.state.near_head_pick = False
     plain, _ = controller._held_bolt(scene, bolt, tcp)  # noqa: SLF001
     np.testing.assert_allclose(plain, np.asarray(bolt.position), atol=1e-9)
+
+
+def test_tilt_insert_descent_pivots_about_tip_and_ends_at_insert(kin: Kinematics, monkeypatch) -> None:
+    from policy.controller.state_machine import Controller
+
+    controller = Controller(kin)
+    controller.state.bolt_tip_in_tcp = np.array([0.01, 0.02, -0.04])
+    insert = np.array([0.5, -0.1, 0.1])
+    rotation = np.eye(3)
+    depth = controller.params.bolt_max_insert_depth_m
+    q = np.asarray(HOME_Q)
+    poses = []
+
+    def record_line(_kin, start, end, *_):
+        poses.append(end)
+        return [np.asarray(start)]
+
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_line", record_line)
+    monkeypatch.setattr("policy.controller.state_machine.cartesian_pose_line", record_line)
+    controller._tilt_insert_descent(q, insert, rotation, depth)  # noqa: SLF001
+
+    p = controller.params
+    v = controller.state.bolt_tip_in_tcp
+    hover_insert = insert + [0.0, 0.0, depth]
+    tip_hover = hover_insert + v
+    tilt_r = controller._rodrigues(np.array([0.0, 1.0, 0.0]), p.bolt_tilt_insert_angle_rad)  # noqa: SLF001
+    tilt_depth = min(p.bolt_tilt_insert_depth_m, depth * 0.5)
+    np.testing.assert_allclose(poses[0].position, tip_hover - tilt_r @ v, atol=1e-9)
+    np.testing.assert_allclose(poses[1].position, poses[0].position - [0.0, 0.0, tilt_depth], atol=1e-9)
+    tip_low = tip_hover - [0.0, 0.0, tilt_depth]
+    np.testing.assert_allclose(poses[2].position, tip_low - v, atol=1e-9)
+    np.testing.assert_allclose(poses[3].position, insert, atol=1e-9)
