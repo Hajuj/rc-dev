@@ -117,3 +117,20 @@ def test_eval_image_installs_every_package_the_policy_imports() -> None:
     third_party = imported - local - set(sys.stdlib_module_names)
     missing = {IMPORT_PACKAGES.get(name, name) for name in third_party} - set(POLICY_PACKAGES)
     assert not missing, f"policy/ imports packages the eval image does not install: {sorted(missing)}"
+
+
+def test_engine_safety_stop_reads_readyz(monkeypatch) -> None:
+    from io import BytesIO
+    import urllib.request
+    from tools.eval.run_eval import engine_safety_stop
+
+    class Response(BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen",
+                        lambda *args, **kwargs: Response(b'{"build":{"safety_stop":"enforce"}}'))
+    assert engine_safety_stop("http://engine") == "enforce"

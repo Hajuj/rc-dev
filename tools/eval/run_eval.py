@@ -68,6 +68,16 @@ class EvalConfig:
         return options or None
 
 
+def engine_safety_stop(engine_url: str) -> str:
+    """The running engine's protective-stop mode, so saved local runs cannot be mistaken for measure-mode runs."""
+    try:
+        with urllib.request.urlopen(engine_url.rstrip("/") + "/readyz", timeout=5.0) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001 - older or unreachable engines are measurement-only for scoring purposes here
+        return "measure"
+    return str((data.get("build") or {}).get("safety_stop") or "measure")
+
+
 def run_episodes(engine_url: str, policy_url: str, config: EvalConfig, warmup_acts: int = 3) -> list[dict[str, Any]]:
     """Every (task, seed) through rc_runner.practice in judged mode; one row per episode (runner fields + raw act_ms)."""
     practice, episode, engine_client, policy_client = _runner()
@@ -301,7 +311,8 @@ def main(argv: list[str] | None = None) -> int:
 
     practice = _runner()[0]
     config = EvalConfig(tasks=[t for t in args.tasks.split(",") if t], seeds=practice.parse_seeds(args.seeds),
-                        profile=args.profile, room=args.room, act_budget_s=args.act_budget, max_steps=args.max_steps)
+                        profile=args.profile, room=args.room, act_budget_s=args.act_budget, max_steps=args.max_steps,
+                        safety_stop=engine_safety_stop(args.engine))
     meta = {"commit": _git_commit(), "pack": _pack_revision(),
             "weights": args.weights.name if args.weights else (args.policy or "running server")}
     if args.start_policy:
