@@ -35,6 +35,7 @@ except ImportError as exc:  # dev-only: Modal is not in the judged image, which 
     raise SystemExit("this dev tool needs the Modal client: pip install modal") from exc
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+CONTACT_PROBE = Path(__file__).with_name("contact_probe.py")
 ENGINE_SRC = Path(os.environ.get("RC_PACK_DIR", REPO_ROOT / "pack")) / "engine" / "rc_engine"
 ENGINE_DIR = "/opt/engine"  # holds the rc_engine package inside the container
 BASE_PORT = 8090
@@ -133,7 +134,9 @@ class EngineProcesses:
         return "\n".join(path.read_text(errors="replace").splitlines()[-lines:]) if path.is_file() else "(no log)"
 
     def _start(self, i: int) -> subprocess.Popen[bytes]:
-        cmd = ["python", "-m", "rc_engine", "--host", self.host, "--port", str(self.base_port + i), *self.extra_args]
+        # RC_CONTACT_PROBE=1: the same engine, started through the contact probe (grip and table loads per rep).
+        entry = [str(CONTACT_PROBE)] if os.environ.get("RC_CONTACT_PROBE") == "1" else ["-m", "rc_engine"]
+        cmd = ["python", *entry, "--host", self.host, "--port", str(self.base_port + i), *self.extra_args]
         log = (self.log_dir / f"engine-{self.base_port + i}.log").open("ab") if self.log_dir else None
         self._logs.append(log)
         return subprocess.Popen(cmd, cwd=ENGINE_DIR, env={**os.environ, "MUJOCO_GL": self.gl}, stdout=log,
