@@ -13,6 +13,9 @@ def _load_rows(root: Path) -> list[dict[str, Any]]:
             rows.extend(json.loads(line) for line in handle if line.strip())
     unique: dict[str, dict[str, Any]] = {}
     for row in rows:
+        # The controller's exact vertical grasps are about -1.0; its tilted near-head picks are about -0.955
+        # (the failure mode this dataset measures), so do not use a loose -0.9 boundary.
+        row["grasp_type"] = "top_down" if float(row["grasp_z_zz"]) < -0.99 else "tilted"
         unique.setdefault(row["frame_id"], row)
     return [unique[key] for key in sorted(unique)]
 
