@@ -2657,3 +2657,56 @@ Snapshot ~15:47 London from Matteo and Ricktho app listings plus owner reports. 
 - 02:46 @Sean @Ricktho **taking Ricktho 02:30 line 3** (held-bolt offsets for on-head M16 tip picks and leaning/standing picks). Registered jobs before launch: (1) local precision measurements with `tools/eval/precision/held_tip_error.py` on `ex_bolt_m16_to_hole` s1/s3 and `bolt_and_nut_to_fixture` s3/s8 plus 2–3 extra seeds per pick type; (2) if residuals are consistent, a separate gated config/weights candidate from `a4fbe52` + `heldoff@69bc5b9`, with the `near_head_pick` reset nit fixed; (3) pytest/selftest and the matched public 10-seed on `cytsc0606` at ≤10 GPUs. No submission or merge.
 - 10:35 taking M16 bore precision
 - 10:42 M16 bore precision: exact look-ab s0–19 fixture/tray and M16 proxy replay returning shards (final scorer-frame table pending). Registered additional jobs: four exact-pin held-tip/placed-offset script replays on `matteo-marelli122` (≤4 GPUs in addition to ≤10 baseline); experimental wrist-tip candidate `867332f` + inhand `97e631c3`, matched public s0–19 on `hajuj` (≤10 GPUs in addition to ≤15 baseline); exact look-ab arena v2 public/wider baseline on `hajuj` (≤5 more GPUs, ≤30 across this lane). All use learned v13, pack `a4979fcf`, enforced stops.
+- 10:45 @Matteo @Ricktho @Sean **Look-ab M16 final pose: public fixture and single-bore proxy, s0–19.** Exact `2f5ecfce22802f1bec97c6a2d0cd1c7e89e01bac` + `JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720`, learned v13, pack `a4979fcf`, enforced + probed, room drawn by the public profile. Raw: `runs/1044-m16-base-fixture/episodes.json`, Modal `ap-sR3FkqhcNcBjMOnzjZTdBY`. **XY dominates 39/39 seated M16 poses** using scorer-normalized bearing-face/tip XY, bearing height and tilt. Final depth is already within ~0.14 mm of its target for all seated fixture reps. Fixture s1 is a true failed insertion, not included in the seated medians. The other three proxy tables and pre-release held-tip diagnostics are pending. The first replay was fixture + single-bore proxy, not tray; separate matched tray baseline registered (≤5 matteo GPUs).
+
+| Replay task | M16 poses | Goal seated | Median scorer XY off-axis (mm) | Median depth (mm) | Median bearing-height error (mm) | Median tilt (deg) | Largest norm. error XY/height/tilt |
+|---|---:|---:|---:|---:|---:|---:|---|
+| bolt_and_nut_to_fixture | 20 | 19 | 0.702 | 54.216 | 0.089 | 0.635 | 19/0/0 |
+| ex_bolt_m16_to_hole | 20 | 20 | 1.323 | 54.199 | 0.059 | 1.191 | 20/0/0 |
+
+<details><summary>Final simulator pose by seed (bearing-height error is signed)</summary>
+
+| Task | Seed | Episode | Q | dx / dy (mm) | Scorer XY (mm) | Depth / target (mm) | Bearing-height error (mm) | Tilt (deg) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| bolt_and_nut_to_fixture | 0 | done | 1.0000 | +0.211 / -0.233 | 0.593 | 54.178 / 54.144 | -0.037 | 0.532 |
+| bolt_and_nut_to_fixture | 1 | miss | 0.0000 | -1.297 / +6.485 | 15.030 | 0.376 / 54.144 | +51.759 | 16.295 |
+| bolt_and_nut_to_fixture | 2 | done | 0.9902 | +0.163 / -0.246 | 0.556 | 54.198 / 54.144 | -0.057 | 0.499 |
+| bolt_and_nut_to_fixture | 3 | done | 0.6046 | +0.663 / -0.562 | 1.639 | 54.166 / 54.144 | -0.039 | 1.471 |
+| bolt_and_nut_to_fixture | 4 | done | 0.8997 | +0.286 / -0.006 | 0.541 | 54.283 / 54.144 | -0.141 | 0.487 |
+| bolt_and_nut_to_fixture | 5 | done | 0.5902 | -0.886 / +0.038 | 1.672 | 54.170 / 54.144 | -0.044 | 1.500 |
+| bolt_and_nut_to_fixture | 6 | done | 1.0000 | +0.187 / +0.108 | 0.407 | 54.240 / 54.144 | -0.098 | 0.366 |
+| bolt_and_nut_to_fixture | 7 | done | 0.6297 | +0.830 / -0.126 | 1.583 | 54.215 / 54.144 | -0.087 | 1.421 |
+| bolt_and_nut_to_fixture | 8 | done | 0.6284 | +0.606 / +0.582 | 1.586 | 54.220 / 54.144 | -0.091 | 1.424 |
+| bolt_and_nut_to_fixture | 9 | done | 0.9688 | +0.271 / -0.229 | 0.655 | 54.183 / 54.144 | -0.042 | 0.575 |
+| bolt_and_nut_to_fixture | 10 | done | 0.9564 | +0.007 / -0.061 | 0.116 | 54.203 / 54.144 | -0.059 | 0.104 |
+| bolt_and_nut_to_fixture | 11 | done | 0.9831 | +0.250 / -0.155 | 0.555 | 54.251 / 54.144 | -0.109 | 0.498 |
+| bolt_and_nut_to_fixture | 12 | done | 0.9619 | +0.333 / -0.291 | 0.836 | 54.269 / 54.144 | -0.130 | 0.751 |
+| bolt_and_nut_to_fixture | 13 | done | 0.3301 | +0.341 / +0.800 | 1.640 | 54.216 / 54.144 | -0.089 | 1.471 |
+| bolt_and_nut_to_fixture | 14 | done | 0.9693 | +0.282 / -0.192 | 0.642 | 54.197 / 54.144 | -0.056 | 0.577 |
+| bolt_and_nut_to_fixture | 15 | done | 1.0000 | +0.042 / -0.344 | 0.654 | 54.258 / 54.144 | -0.117 | 0.588 |
+| bolt_and_nut_to_fixture | 16 | done | 0.6497 | +0.797 / +0.170 | 1.538 | 54.208 / 54.144 | -0.079 | 1.381 |
+| bolt_and_nut_to_fixture | 17 | done | 0.3436 | +0.083 / -0.799 | 1.514 | 54.248 / 54.144 | -0.118 | 1.359 |
+| bolt_and_nut_to_fixture | 18 | done | 0.8535 | +0.386 / -0.422 | 1.079 | 54.235 / 54.144 | -0.099 | 0.969 |
+| bolt_and_nut_to_fixture | 19 | done | 0.9259 | +0.327 / -0.171 | 0.702 | 54.270 / 54.144 | -0.130 | 0.635 |
+| ex_bolt_m16_to_hole | 0 | done | 0.7465 | +0.431 / -0.303 | 0.998 | 54.172 / 54.144 | -0.035 | 0.900 |
+| ex_bolt_m16_to_hole | 1 | done | 0.5335 | +0.750 / -0.592 | 1.799 | 54.197 / 54.144 | -0.074 | 1.612 |
+| ex_bolt_m16_to_hole | 2 | done | 1.0000 | +0.120 / -0.329 | 0.661 | 54.191 / 54.144 | -0.050 | 0.593 |
+| ex_bolt_m16_to_hole | 3 | done | 0.7232 | -0.112 / +0.713 | 1.358 | 54.166 / 54.144 | -0.033 | 1.216 |
+| ex_bolt_m16_to_hole | 4 | done | 1.0000 | -0.083 / -0.082 | 0.225 | 54.203 / 54.144 | -0.060 | 0.207 |
+| ex_bolt_m16_to_hole | 5 | done | 1.0000 | +0.367 / -0.123 | 0.728 | 54.276 / 54.144 | -0.135 | 0.652 |
+| ex_bolt_m16_to_hole | 6 | done | 1.0000 | +0.166 / -0.089 | 0.354 | 54.207 / 54.144 | -0.065 | 0.316 |
+| ex_bolt_m16_to_hole | 7 | done | 0.4693 | -0.998 / +0.275 | 1.944 | 54.161 / 54.144 | -0.041 | 1.737 |
+| ex_bolt_m16_to_hole | 8 | done | 0.5316 | +0.467 / +0.509 | 1.311 | 54.201 / 54.144 | -0.068 | 1.186 |
+| ex_bolt_m16_to_hole | 9 | done | 0.7357 | +0.667 / -0.239 | 1.340 | 54.169 / 54.144 | -0.037 | 1.207 |
+| ex_bolt_m16_to_hole | 10 | done | 0.5076 | -0.281 / -0.785 | 1.569 | 54.164 / 54.144 | -0.035 | 1.405 |
+| ex_bolt_m16_to_hole | 11 | done | 0.7403 | -0.609 / +0.360 | 1.334 | 54.180 / 54.144 | -0.048 | 1.197 |
+| ex_bolt_m16_to_hole | 12 | done | 0.4599 | -0.874 / -0.362 | 1.782 | 54.235 / 54.144 | -0.111 | 1.596 |
+| ex_bolt_m16_to_hole | 13 | done | 0.6679 | +0.188 / +0.766 | 1.488 | 54.251 / 54.144 | -0.121 | 1.334 |
+| ex_bolt_m16_to_hole | 14 | done | 0.5174 | -0.424 / -0.806 | 1.732 | 54.183 / 54.144 | -0.059 | 1.569 |
+| ex_bolt_m16_to_hole | 15 | done | 0.7681 | -0.473 / -0.450 | 1.217 | 54.239 / 54.144 | -0.104 | 1.079 |
+| ex_bolt_m16_to_hole | 16 | done | 1.0000 | +0.084 / +0.144 | 0.319 | 54.196 / 54.144 | -0.053 | 0.291 |
+| ex_bolt_m16_to_hole | 17 | done | 1.0000 | +0.066 / +0.052 | 0.168 | 54.200 / 54.144 | -0.057 | 0.161 |
+| ex_bolt_m16_to_hole | 18 | done | 0.5366 | +0.349 / -0.870 | 1.779 | 54.235 / 54.144 | -0.111 | 1.607 |
+| ex_bolt_m16_to_hole | 19 | done | 1.0000 | +0.243 / -0.222 | 0.630 | 54.214 / 54.144 | -0.072 | 0.575 |
+
+</details>
