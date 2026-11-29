@@ -19,9 +19,10 @@ from policy.common.types import PartEstimate, Placement, SceneEstimate, StartSta
 from policy.config import DEFAULT_PARAMS, ControllerParams
 from policy.controller.bolt_clearance import BoltClearance
 from policy.controller.grasp import (
-    GraspCandidate, bolt_axis_points, bolt_near_head_grasp, bolt_standing_grasp, bolt_tip_grasp, classify_bolt, classify_nut,
-    grasp_candidate, head_clear_tcp_z, hole_mouth, nut_grasp, pocket_release, quat_to_matrix, retry_grasp, rotation_for_axis,
-    tcp_rotation,
+    GraspCandidate, bolt_axis_points, bolt_fixture_gap, bolt_near_head_grasp, bolt_standing_grasp, bolt_tip_grasp,
+    classify_bolt, classify_nut,
+    grasp_candidate, head_clear_tcp_z, hole_mouth, leaning_bolt_needs_edge_grasp, nut_grasp, pocket_release,
+    quat_to_matrix, retry_grasp, rotation_for_axis, tcp_rotation,
     topple_push, tray_release)
 from policy.controller.motion import PlanningError, cartesian_line, hold_for, joint_move, limit_flange_speed
 from policy.controller.nut_on_edge import nut_edge_grasp, tray_slot_offset
@@ -667,13 +668,25 @@ class Controller:
             if not scene.privileged and st.bolt_laid_xy is not None:
                 raise PlanningError(f"no fresh pose after laying down {part.track_id}")
             st.bolt_laid_xy = None
-            st.bolt_lay = classify_bolt(quat_to_matrix(part.orientation)[:, 0]) != StartState.LYING
+            axis = quat_to_matrix(part.orientation)[:, 0]
+            st.bolt_lay = classify_bolt(axis) != StartState.LYING
             if st.bolt_lay:
                 if st.retries >= p.max_grasp_retries:
                     raise PlanningError(f"could not lay down {part.track_id}")
+                st.bolt_pick_opening = p.bolt_standing_preopen
+                if (self.visual_recovery and st.bolt_hole and not st.bolt_upend and not placement.on
+                        and st.retries == 0 and st.fixture_pick_track is None
+                        and leaning_bolt_needs_edge_grasp(part, scene.fixture, axis, p)):
+                    # Use the same clearance-aware grasp as a fixture-side relook on the first attempt.
+                    st.fixture_pick_track = part.track_id
+                    guarded = bolt_standing_grasp(part, part.kit, scene.fixture, p, beside_fixture=True)
+                    try:
+                        self._plan_bolt_grasp(scene, part, target, guarded)
+                        return
+                    except PlanningError:
+                        st.fixture_pick_track = None
                 grasp = bolt_standing_grasp(part, part.kit, scene.fixture, p,
                                             beside_fixture=part.track_id == st.fixture_pick_track)
-                st.bolt_pick_opening = p.bolt_standing_preopen
             else:
                 grasp = bolt_near_tip_grasp(part, p) if st.bolt_upend else bolt_near_head_grasp(part, part.kit, p)
             st.near_head_pick = not st.bolt_lay and not st.bolt_upend
