@@ -1,7 +1,7 @@
 """Modal datagen for wrist-camera in-hand bolt pose labels (a4979fcf).
 
-    modal run tools/datagen/wrist_inhand_modal.py --mode capture --seeds 0-49 [--smoke]
-    modal run tools/datagen/wrist_inhand_modal.py --mode package
+    modal run tools/datagen/wrist_inhand_modal.py::main --mode capture --seeds 0-49 [--smoke]
+    modal run tools/datagen/wrist_inhand_modal.py::main --mode package
 
 `prepare_weights` is called automatically by capture. One local entrypoint selects the mode because Modal
 re-imports multi-entrypoint modules and then rejects duplicate local entrypoint names.
