@@ -411,9 +411,15 @@ class Controller:
                         self._insert_bolt(scene, placement, target)
                     except PlanningError as exc:
                         st.notes.append(f"insert retry: {exc}")
-                        if st.bolt_reorient_retries >= p.max_grasp_retries:
+                        if st.inhand_tip_tcp is not None:
+                            # A measurement that makes the insertion path impossible is worse than the
+                            # less precise controller estimate; do not spend the placement's retries on it.
+                            self.clear_inhand_measurement()
+                            st.notes.append("insert retry: in-hand measurement planner fallback")
+                        elif st.bolt_reorient_retries >= p.max_grasp_retries:
                             raise
-                        st.bolt_reorient_retries += 1
+                        else:
+                            st.bolt_reorient_retries += 1
                         self._over_hole(scene, placement, target)
                 else:
                     settle = p.washer_settle_steps if washer else p.settle_before_release_steps
