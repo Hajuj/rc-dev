@@ -3,7 +3,7 @@
 A UR12e policy that reads a toolbox instruction and a goal image, finds the parts with learned readers, and
 places them with an engineered controller built on the simulator's exact kinematics.
 
-**Best official score: 88.75** (EngineExchange #334, scored Sun 29 Nov 2026, 10:34 London).
+**Best official score: 88.84** (EngineExchange #366, scored Sun 29 Nov 2026, 11:23 London).
 Details and history in [Results](#results).
 
 What makes it different:
@@ -97,16 +97,17 @@ Official EngineExchange scores. Times are London (28–29 Nov 2026).
 | 274 | 07:01 | 85.65 | Long settle on all releases; one public fixture rep timed out |
 | 289 | 08:01 | **88.21** | Precise-only release settling (`psettle-213-77`); new best at the time |
 | 307 | 09:03 | 88.20 | `psettle-arm` safety/contact branch; essentially tied with #289 |
-| 334 | 10:34 | **88.75** | `look-ab` step-saving changes; current best |
+| 334 | 10:34 | **88.75** | `look-ab` step-saving changes; new best at the time |
 | 349 | 10:51 | 86.10 | `look-a` only; one public fixture rep timed out, not a new best |
+| 366 | 11:23 | **88.84** | `look-ab-tilt`; small official gain, but hidden tasks 1/4 remained weak |
 
-**Best: #334, 88.75** = `Hajuj/rc-dev@2f5ecfce22802f1bec97c6a2d0cd1c7e89e01bac` +
-`JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720`.
-`bolt_to_tray` 103.82 (4/4); `bolt_and_nut_to_fixture` 79.94 (4/4); hidden tasks 77.63 / 95.67 / 100.50 / 77.05.
-Peak memory 4.4 GiB, `/act` p50/p95 4.0/105.2 ms. Full ledger: [`docs/results.md`](docs/results.md).
+**Best: #366, 88.84** = `Hajuj/rc-dev@c5bb785c4bbdb410b03089183eadc0e7babd8bb3` +
+`JobSeekers/rc-policy-weights-pptilt@22766a79674023883e3a463ee521e66f30ae99b6`.
+`bolt_to_tray` 103.82; `bolt_and_nut_to_fixture` 80.01; hidden tasks 77.63 / 95.67 / 100.50 / 77.49.
+Full ledger: [`docs/results.md`](docs/results.md).
 
-#334 is the best simulation score but is **not yet cleared for the real arm**: its enforced contact evidence includes
-one 57.3 N fixture contact, above the stricter 50 N contact-gate threshold.
+#366 is the best simulation score but **must not run on the real arm**: its enforced contact evidence includes
+one 136.8 N fixture contact, above both the stricter 50 N contact-gate threshold and the overnight 75.5 N worst-load cap.
 <!-- RESULTS:END -->
 
 ## Real-arm safety
