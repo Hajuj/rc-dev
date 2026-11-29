@@ -3,7 +3,7 @@
 A UR12e policy that reads a toolbox instruction and a goal image, finds the parts with learned readers, and
 places them with an engineered controller built on the simulator's exact kinematics.
 
-**Best official score: 85.62** (EngineExchange #186, scored Sat 28 Nov 2026, 23:47 London).
+**Best official score: 87.98** (EngineExchange #213, scored Sun 29 Nov 2026, 01:48 London).
 Details and history in [Results](#results).
 
 What makes it different:
@@ -78,7 +78,7 @@ Every candidate goes through the **arena** ([`arena/README.md`](arena/README.md)
 <!-- RESULTS:START -->
 ## Results
 
-Official EngineExchange scores. Times are London, Sat 28 Nov 2026.
+Official EngineExchange scores. Times are London (28–29 Nov 2026).
 
 | # | Scored | Score | What changed |
 |---|---|---:|---|
@@ -90,10 +90,11 @@ Official EngineExchange scores. Times are London, Sat 28 Nov 2026.
 | 156 | 21:47 | 50.22 | Upright reach for bolt-into-bore; public assembly 42.65; hidden task 4: 79.34 |
 | 173 | 22:48 | 67.95 | Skip a failed bolt, drop recovery, washer grasp fix; public assembly 61.93; hidden task 1: 78.30 |
 | 186 | 23:47 | **85.62** | Standing bolt in tray from a lying start; hidden task 2: 0 → 94.25 |
+| 213 | 01:48 | **87.98** | Leaning-bolt fixture pick and tray release recovery; all public reps succeeded |
 
-**Best: #186, 85.62** = `Hajuj/rc-dev@da204bf` (tag `sub-2344`) + `JobSeekers/rc-policy-weights@c5bf134`.
-`bolt_to_tray` 101.84 (4/4); `bolt_and_nut_to_fixture` 61.93 (3/4); hidden tasks 78.30 / 94.25 / 98.67 / 76.25.
-Load 5.7 s, peak memory 4.4 GiB, `/act` p50/p95 3/18 ms. Full ledger: [`docs/results.md`](docs/results.md).
+**Best: #213, 87.98** = `Hajuj/rc-dev@41e0f94` (tag `sub-0144`) + `JobSeekers/rc-policy-weights@c5bf134`.
+`bolt_to_tray` 101.84 (4/4); `bolt_and_nut_to_fixture` 78.05 (4/4); hidden tasks 78.30 / 94.25 / 98.67 / 78.08.
+Peak memory 4.4 GiB, `/act` p50/p95 4.3/101 ms. Full ledger: [`docs/results.md`](docs/results.md).
 <!-- RESULTS:END -->
 
 ## Real-arm safety
