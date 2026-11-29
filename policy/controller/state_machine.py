@@ -408,8 +408,10 @@ class Controller:
                     st.phase = Phase.LAY_DOWN if st.bolt_lay else Phase.OVER_SEAT
                 else:
                     up = np.array([*st.grasp.position[:2], self._carry_z(washer)])
+                    lift_speed = (carry_speed if washer or st.standing_tray or stacking
+                                  else max(carry_speed, p.free_travel_speed_mps))
                     self._line(target, up, st.grasp_yaw, st.hold_grip,
-                               Phase.REORIENT if stacking == PartKind.BOLT else Phase.OVER_SEAT, speed=carry_speed)
+                               Phase.REORIENT if stacking == PartKind.BOLT else Phase.OVER_SEAT, speed=lift_speed)
                     if stacking == PartKind.BOLT:
                         st.stack_lift_scene_step = scene.step
                         self._push(hold_for(self._queue[-1][0], p.washer_settle_steps), CLOSED)
@@ -501,8 +503,9 @@ class Controller:
                         # Clear the fixture and let the arm catch up before swinging toward the next part.
                         up[2] = max(up[2], TABLE_Z_M + FIXTURE_TOP_Z * MM
                                     + p.fingertip_below_tcp_m + p.carry_clearance_m)
+                    retreat_speed = speed if washer or st.standing_tray else max(speed, p.free_travel_speed_mps)
                     self._line(target, up, st.release_yaw, OPEN, Phase.VERIFY if washer_bore else Phase.PREGRASP,
-                               settle=p.settle_over_seat_steps if between_placements else 0, speed=speed)
+                               settle=p.settle_over_seat_steps if between_placements else 0, speed=retreat_speed)
                     if washer_bore:
                         st.retreat_scene_step = scene.step
                     else:
@@ -1156,11 +1159,30 @@ class Controller:
                     continue
                 st.release_yaw, st.release_rot = yaw, r
                 st.bolt_tip_in_tcp = tip_in_tcp
-                self._push(path + hold_for(path[-1], p.bolt_hover_settle_steps), CLOSED)
+                self._push_bolt_carry(scene, part, target, path, mouth[2])
                 st.align_repeats = 0
                 st.phase = Phase.ALIGN_BOLT
                 return
         raise PlanningError(f"no reachable upright pose over {placement.seat}")
+
+    def _push_bolt_carry(self, scene: SceneEstimate, part: PartEstimate, target: np.ndarray,
+                         path: list[np.ndarray], top_z: float) -> None:
+        p = self.params
+        speed = min(p.free_travel_speed_mps, FLANGE_SPEED_PLAN_MPS)
+        fast = p.bolt_motion_speed_mps < speed and p.bolt_joint_step_rad < p.max_joint_step_rad
+        if fast:
+            quicker = limit_flange_speed(self.kin, target, joint_move(target, path[-1], p.max_joint_step_rad), speed)
+            points = [target, *quicker]
+            midpoints = [(a + b) / 2 for a, b in zip(points, points[1:])]
+            if len(quicker) < len(path) and self._held_bolt_clears_top(scene, part, points, top_z):
+                try:
+                    self._check_bolt_path(scene, points + midpoints, CLOSED)
+                except PlanningError:
+                    pass
+                else:
+                    self._queue.extend((q, CLOSED) for q in quicker + hold_for(path[-1], p.bolt_hover_settle_steps))
+                    return
+        self._push(path + hold_for(path[-1], p.bolt_hover_settle_steps), CLOSED)
 
     def _held_bolt_clears_top(self, scene: SceneEstimate, part: PartEstimate,
                              path: list[np.ndarray], top_z: float) -> bool:

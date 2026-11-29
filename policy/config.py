@@ -21,6 +21,7 @@ class ControllerParams:
     # Motion
     max_joint_step_rad: float = 0.045   # per 50 ms step, under the 0.05 clamp
     cart_speed_mps: float = 0.25        # straight-line moves (descend, lift, lower)
+    free_travel_speed_mps: float = 0.40 # non-precision lift/withdrawal and clearance-checked bolt carry
     approach_height_m: float = 0.12     # pregrasp: above the grasp point
     carry_height_m: float = 0.22        # minimum TCP height while carrying
     carry_clearance_m: float = 0.04     # held part's lowest point above the fixture's top face while carrying

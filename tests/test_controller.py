@@ -79,6 +79,42 @@ def test_cartesian_line_is_straight_and_bounded(kin: Kinematics) -> None:
     np.testing.assert_allclose(kin.tcp(path[-1]).position, end.position, atol=1e-3)
 
 
+@pytest.mark.parametrize("reject", ["held-bolt", "midpoint", None])
+def test_fast_bolt_carry_keeps_clearance_speed_limits_and_hover(
+        kin: Kinematics, monkeypatch: pytest.MonkeyPatch, reject: str | None) -> None:
+    controller = Controller(kin)
+    start = np.asarray(HOME_Q)
+    goal = start + [0, 0, 0, 0, 0, 0.45]
+    controller._plan_start = start
+    controller.state.bolt_hole = True
+    p = controller.params
+    part = PartEstimate("bolt", "bolt_m16x50", (0.5, 0.1, -0.17), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.80, 0.0, -0.187), 0.0), (part,))
+    slow = joint_move(start, goal, p.bolt_joint_step_rad)
+    checks = []
+
+    def clearance(_scene, points, _grip):
+        checks.append(points)
+        if reject == "midpoint":
+            raise PlanningError("path midpoint crosses fixture")
+
+    monkeypatch.setattr(controller, "_held_bolt_clears_top", lambda *_: reject != "held-bolt")
+    monkeypatch.setattr(controller, "_check_bolt_path", clearance)
+    controller._push_bolt_carry(scene, part, start, slow, 0.0)
+
+    targets = [q for q, _ in controller._queue]
+    settle = p.bolt_hover_settle_steps
+    np.testing.assert_allclose(targets[-settle:], np.tile(goal, (settle, 1)))
+    assert (len(targets) < len(slow) + settle) if reject is None else (len(targets) == len(slow) + settle)
+    assert bool(checks) == (reject != "held-bolt")
+    assert np.max(np.abs(np.diff(np.vstack([start, *targets]), axis=0))) <= p.max_joint_step_rad + 1e-12
+    flanges = [kin.flange_position(q) for q in [start, *targets]]
+    assert np.max(np.linalg.norm(np.diff(flanges, axis=0), axis=1)) <= p.free_travel_speed_mps * 0.05 + 1e-12
+    if reject is None:
+        moving = targets[:-settle]
+        np.testing.assert_allclose(checks[0][-len(moving)], (start + moving[0]) / 2)
+
+
 def test_cartesian_line_rejects_a_wrist_flip(kin: Kinematics, monkeypatch: pytest.MonkeyPatch) -> None:
     flipped = np.array([-3.30, -2.14, -1.68, 2.25, 1.5 * np.pi, -0.55])
     end = kin.tcp(flipped)
