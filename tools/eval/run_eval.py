@@ -115,8 +115,10 @@ def record_protective_stops(engine: Any) -> dict[str, dict[str, Any]]:
 
 def record_contact_peaks(engine: Any) -> dict[str, dict[str, float]]:
     """Wrap the engine client's /step so the contact probe's keys in `info.safety_peaks` (tools/eval/contact_probe.py)
-    are kept per episode id; the runner keeps only the engine's own three peaks. Empty when the probe is off."""
-    from tools.eval.contact_probe import CONTACT_KEYS
+    are kept per episode id; the runner keeps only the engine's own three peaks. Empty when the probe is off. A rep
+    whose later replies lose the keys (the probe switched itself off after an error) is marked PROBE_DROPPED: its
+    peaks are a lower bound, never a clearance."""
+    from tools.eval.contact_probe import CONTACT_KEYS, PROBE_DROPPED
 
     peaks: dict[str, dict[str, float]] = {}
     step = engine.step
@@ -125,6 +127,8 @@ def record_contact_peaks(engine: Any) -> dict[str, dict[str, float]]:
         data = step(episode_id, *args, **kwargs)
         seen = (data.get("info") or {}).get("safety_peaks")
         if isinstance(seen, dict):
+            if episode_id in peaks and not any(key in seen for key in CONTACT_KEYS):
+                peaks[episode_id][PROBE_DROPPED] = 1.0
             for key in CONTACT_KEYS:
                 value = seen.get(key)
                 if isinstance(value, (int, float)) and not isinstance(value, bool):

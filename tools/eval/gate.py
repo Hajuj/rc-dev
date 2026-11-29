@@ -186,6 +186,10 @@ def matches(payload: dict[str, Any], arm: Arm, tasks: list[str], seeds: list[int
         return False
     if str(meta.get("commit", "")).endswith("+dirty"):
         return False
+    from tools.eval.shards import engine_env, engine_env_covers
+
+    if not engine_env_covers(meta.get("engine_env"), engine_env()):  # RC_CONTACT_PROBE / RC_SAFETY_STOP asked for now
+        return False
     have = len(wanted(payload.get("episodes", []), tasks, seeds))
     if have < (1 - MAX_CACHED_MISSING) * len(tasks) * len(seeds):
         return False

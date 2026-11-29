@@ -36,8 +36,8 @@ except ImportError as exc:  # dev-only: Modal is not in the judged image, which 
 
 from tools.eval.modal_engine import GPU, EngineProcesses, gl_renderer
 from tools.run_meta import app_tags, max_gpus
-from tools.eval.shards import (POLICY_PACKAGES, Job, by_task, judged_pins, lanes, parse_seeds, planned_cost_usd,
-                               resolve_tasks, shard_jobs)
+from tools.eval.shards import (POLICY_PACKAGES, Job, by_task, engine_env, judged_pins, lanes, parse_seeds,
+                               planned_cost_usd, resolve_tasks, shard_jobs)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACK_DIR = Path(os.environ.get("RC_PACK_DIR", REPO_ROOT / "pack"))
@@ -61,7 +61,7 @@ GPUS: list[str] | None = None if GPU is None else [
 # Score a committed policy (e.g. the last submission, for the pre-submit gate) instead of the working tree.
 SOURCE_COMMIT = os.environ.get("RC_EVAL_COMMIT", "")
 # Engine switches set where `modal run` is typed and needed inside the container (the image env carries them).
-ENGINE_ENV = {name: os.environ[name] for name in ("RC_CONTACT_PROBE", "RC_SAFETY_STOP") if os.environ.get(name)}
+ENGINE_ENV = engine_env()
 POLICY_PATHS = ("policy", "rc_sdk", "manifest.json")
 SKIP = ["**/__pycache__", "**/.pytest_cache"]
 
@@ -225,7 +225,7 @@ def main(revision: str = "", weights_repo: str = "rc-policy-weights", tasks: str
         raise SystemExit("no episodes came back:\n" + "\n".join(errors))
 
     missing = sum(map(len, shards)) - len(rows)
-    meta = _local_meta(repo, min(shas) if shas else "?")
+    meta = {**_local_meta(repo, min(shas) if shas else "?"), "engine_env": ENGINE_ENV}  # gate.matches reads it
     note_text = note or label
     if missing:
         note_text += f"; {missing} episodes lost to infra errors"

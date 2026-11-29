@@ -318,3 +318,107 @@ def test_a_probe_error_never_breaks_the_engine(capsys) -> None:
     assert env.reset(0) == "obs"
     assert env.step(None).limits["safety_peaks"] == {"tcp_force_n": 1.0}  # no probe keys, the step still returns
     assert "[contact_probe] disabled" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- incomplete data, caches and carried verdicts
+
+def test_pass_needs_every_rep_measured_to_its_end() -> None:
+    clean = {"task": "t", "seed": 0, "contact_peaks": peaks(pad_head_force_n=10.0)}
+    unmeasured = {"task": "t", "seed": 1, "contact_peaks": None}
+    dropped = {"task": "t", "seed": 2, "contact_peaks": {**peaks(pad_head_force_n=10.0), probe.PROBE_DROPPED: 1.0}}
+    bad_then_dropped = {"task": "t", "seed": 3,
+                        "contact_peaks": {**peaks(pad_head_force_n=88.0), probe.PROBE_DROPPED: 1.0}}
+
+    partial = gate.contact_check([clean, unmeasured], LIMITS, "enforce")
+    assert partial["status"] == "PENDING" and "1 reps not measured" in partial["detail"]
+    lost_probe = gate.contact_check([clean, dropped], LIMITS, "enforce")
+    assert lost_probe["status"] == "PENDING" and "lost the probe part-way" in lost_probe["detail"]
+    missing_rows = gate.contact_check([clean], LIMITS, "enforce", expected=3)
+    assert missing_rows["status"] == "PENDING" and "2 reps never came back" in missing_rows["detail"]
+    assert gate.contact_check([clean], LIMITS, "enforce", expected=1)["status"] == "PASS"
+    assert gate.contact_check([clean, bad_then_dropped, unmeasured], LIMITS, "enforce")["status"] == "FAIL"
+    assert gate.contact_check([clean, unmeasured], LIMITS, "warn")["status"] == "PASS"  # warn never holds the gate
+    assert gate.contact_check([unmeasured], LIMITS, "enforce", expected=5)["status"] == "SKIP"  # the probe was off
+
+
+def test_cli_does_not_hide_a_failure_behind_missing_data(tmp_path) -> None:
+    def run(name: str, payload: dict) -> str:
+        path = tmp_path / name
+        path.write_text(json.dumps(payload))
+        return str(path)
+
+    bad = run("bad.json", {"episodes": [{"task": "t", "seed": 0, "contact_peaks": peaks(pad_head_force_n=88.0)}]})
+    none = run("none.json", {"episodes": [{"task": "t", "seed": 0}]})
+    short = run("short.json", {"config": {"tasks": ["t"], "seeds": [0, 1]},  # a lost shard: 1 of 2 reps came back
+                               "episodes": [{"task": "t", "seed": 0, "contact_peaks": peaks()}]})
+    assert gate.main([none, bad]) == gate.main([bad, none]) == 1
+    assert gate.main([short]) == 2
+
+
+def test_run_eval_marks_a_rep_whose_probe_stopped() -> None:
+    from tools.eval.run_eval import record_contact_peaks
+
+    replies = iter([
+        {"info": {"safety_peaks": {"tcp_force_n": 10.0, **peaks(pad_head_force_n=20.0)}}},
+        {"info": {"applied": 0, "deadline_expired": True}},  # no step applied: not a probe failure
+        {"info": {"safety_peaks": {"tcp_force_n": 12.0}}},   # the probe switched itself off
+    ])
+    engine = SimpleNamespace(step=lambda episode_id, *a, **k: next(replies))
+    seen = record_contact_peaks(engine)
+    engine.step("ep", 0, {})
+    engine.step("ep", 1, {})
+    assert probe.PROBE_DROPPED not in seen["ep"]
+    engine.step("ep", 2, {})
+    assert seen["ep"][probe.PROBE_DROPPED] == 1.0 and seen["ep"][probe.PAD_HEAD_FORCE] == 20.0
+    assert gate.contact_check([{"task": "t", "seed": 0, "contact_peaks": seen["ep"]}], LIMITS, "enforce")[
+        "status"] == "PENDING"
+
+
+def test_cached_runs_must_cover_the_engine_switches(monkeypatch) -> None:
+    from tools.eval import gate as eval_gate
+    from tools.eval.shards import engine_env, engine_env_covers
+
+    assert engine_env() == {}
+    assert engine_env_covers(None, {}) and engine_env_covers({}, {"RC_SAFETY_STOP": "measure"})
+    assert engine_env_covers({"RC_CONTACT_PROBE": "1"}, {})  # the probe only measures: it serves a plain request
+    assert not engine_env_covers(None, {"RC_CONTACT_PROBE": "1"})  # an old run has no contact data
+    assert not engine_env_covers({}, {"RC_SAFETY_STOP": "enforce"})
+    assert not engine_env_covers({"RC_SAFETY_STOP": "enforce"}, {})
+    assert engine_env_covers({"RC_SAFETY_STOP": "enforce", "RC_CONTACT_PROBE": "1"},
+                             {"RC_SAFETY_STOP": "enforce", "RC_CONTACT_PROBE": "1"})
+
+    arm = eval_gate.Arm("candidate", "c" * 40, "a67a2c5dee192e70")
+    monkeypatch.setattr(eval_gate, "_full_sha", lambda ref: arm.commit)
+    plain = {"config": {"tasks": ["t"], "seeds": [0], "profile": "public", "room": None},
+             "meta": {"commit": "ccccccc", "weights": "rc-policy-weights@a67a2c5", "pack": "a4979fcf"},
+             "episodes": [{"task": "t", "seed": 0}]}
+    probed = {**plain, "meta": {**plain["meta"], "engine_env": {"RC_CONTACT_PROBE": "1"}}}
+    assert eval_gate.matches(plain, arm, ["t"], [0], "public", "a4979fcf")
+    assert eval_gate.matches(probed, arm, ["t"], [0], "public", "a4979fcf")
+    monkeypatch.setenv("RC_CONTACT_PROBE", "1")
+    assert not eval_gate.matches(plain, arm, ["t"], [0], "public", "a4979fcf")  # would give a SKIP: run it again
+    assert eval_gate.matches(probed, arm, ["t"], [0], "public", "a4979fcf")
+    monkeypatch.setenv("RC_SAFETY_STOP", "enforce")
+    assert not eval_gate.matches(probed, arm, ["t"], [0], "public", "a4979fcf")  # measured, not enforced
+
+
+def test_a_carried_gate_verdict_follows_the_new_contact_data() -> None:
+    from tools.eval import arena
+
+    stored = {"verdict": "PASS", "failed": [], "pending": [], "at": "Sun 00:10",
+              "checks": {"pytest": {"status": "PASS", "detail": ""}, "contact_loads": {"status": "SKIP", "detail": ""}}}
+    violating = [{"task": "t", "seed": 0, "profile": "public", "contact": peaks(pad_head_force_n=88.0)}]
+    clean = [{"task": "t", "seed": 0, "profile": "public", "contact": peaks(pad_head_force_n=5.0)}]
+    plain = [{"task": "t", "seed": 0, "profile": "public"}]
+
+    failed = arena.carried_gate(stored, violating)
+    assert failed["verdict"] == "FAIL" and failed["failed"] == ["contact_loads"] and failed["at"] == "Sun 00:10"
+    assert stored["verdict"] == "PASS"  # the stored dict is not edited in place
+    assert arena.carried_gate(stored, clean)["verdict"] == "PASS"
+    assert arena.carried_gate(stored, plain)["verdict"] == "PASS"  # no probe before or after: nothing changes
+    assert arena.carried_gate(failed, plain)["verdict"] == "FAIL"  # a re-run without the probe clears nothing
+    assert arena.carried_gate(failed, clean)["verdict"] == "PASS"  # measured clean episodes do
+    assert arena.carried_gate(None, violating) is None
+    legacy = {"verdict": "FAIL", "failed": ["pytest"], "pending": [],
+              "checks": {"pytest": {"status": "FAIL", "detail": "1 failed"}}}
+    assert arena.carried_gate(legacy, clean)["verdict"] == "FAIL"  # other failed checks stay failed

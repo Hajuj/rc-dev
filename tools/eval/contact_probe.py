@@ -42,6 +42,7 @@ FINGER_TABLE_FORCE = "finger_table_force_n"
 FINGER_TABLE_PENETRATION = "finger_table_penetration_mm"
 CONTACT_KEYS = (PAD_HEAD_FORCE, PAD_PART_FORCE, FINGER_PART_FORCE, FINGER_TABLE_FORCE, FINGER_TABLE_PENETRATION)
 PROBE_ENV = "RC_CONTACT_PROBE"
+PROBE_DROPPED = "probe_dropped"  # set by run_eval in a rep's contact_peaks when the probe stopped part-way through
 
 GRIPPER_PREFIX = "gripper/"  # rc_engine.embodiment.GRIPPER_PREFIX: every gripper body sits under it
 PAD_TOKEN = "pad"  # 2f140.xml: pad collision boxes `left_pad1` / `right_pad1`, pad bodies `left_pad` / `right_pad`

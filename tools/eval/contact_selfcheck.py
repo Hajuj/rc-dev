@@ -107,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[contact_selfcheck] closed gripper lowered onto the table: {fmt(press)}")
     checks = {
         "pad on head read": grip.get(probe.PAD_HEAD_FORCE, 0.0) > MIN_READING_N,
-        "head grip hidden from tcp_force_n": grip.get("tcp_force_n", 0.0) < 0.5 * grip.get(probe.PAD_HEAD_FORCE, 0.0),
+        "head grip hidden from tcp_force_n": (
+            "tcp_force_n" in grip and grip["tcp_force_n"] < 0.5 * grip.get(probe.PAD_HEAD_FORCE, 0.0)),
         "gripper on table read": press.get(probe.FINGER_TABLE_FORCE, 0.0) > MIN_READING_N,
         "table depth read": press.get(probe.FINGER_TABLE_PENETRATION, 0.0) > 0.0,
     }
