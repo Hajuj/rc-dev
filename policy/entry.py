@@ -57,6 +57,24 @@ def _finite(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _load_goal_reader(directory: Path) -> Any:
+    """The goal-image reader from `<weights>/goal_reader/`, warmed up; None when absent or unusable."""
+    try:
+        import numpy as np
+
+        from policy.learned.goal_net import IMAGE_SIZE, VIEWS
+        from policy.learned.goal_reader import GoalReader
+
+        reader = GoalReader.load(directory)
+        if reader is not None:
+            blank = {view: np.zeros((*IMAGE_SIZE, 3), np.uint8) for view in VIEWS}
+            reader.read(blank, blank)
+        return reader
+    except Exception as exc:  # noqa: BLE001 - optional component: the parser alone still works
+        _log(f"goal reader unavailable ({exc!r})")
+        return None
+
+
 def _load_learned_fixture(directory: Path) -> LearnedFixtureEstimator | None:
     for subdir in LEARNED_FIXTURE_WEIGHTS_SUBDIRS:
         folder = directory / subdir
@@ -105,6 +123,7 @@ class EpisodeContext:
     nut_rechecked: bool = False
     fixture_looks: int = 0
     next_fixture_step: int = 0
+    goal_state: Any = None                 # policy.learned.goal_state.GoalState read at step 0, or None
     act_s: float = 0.0
     stage_s: dict[str, float] = field(default_factory=dict)
     fixture_frame: _FixtureFrame | None = None
@@ -158,6 +177,7 @@ class TeamPolicy(Policy):
         self.kin: Any = None
         self.goal_camera: Any = None
         self.fixture_estimator: LearnedFixtureEstimator | None = None
+        self.goal_reader: Any = None           # policy.learned.goal_reader.GoalReader, optional
         self.controller_cls: Any = None
         self.controller_params = DEFAULT_PARAMS
         self.state: Any = None                 # policy.episode.EpisodeState: commanded target, retries
@@ -189,6 +209,7 @@ class TeamPolicy(Policy):
             self.controller_params = DEFAULT_PARAMS
             _log(f"controller config unreadable ({exc!r}); using defaults")
         self.fixture_estimator = _load_learned_fixture(directory)
+        self.goal_reader = _load_goal_reader(directory)
         self._warmup()
         _log(f"loaded in {time.perf_counter() - t0:.2f} s")
 
@@ -292,6 +313,9 @@ class TeamPolicy(Policy):
             return state.commit(ep.episode_id, step, chunk)
         try:
             self._check_act_deadline()
+            if step == 0 and ep.goal_state is None and self.goal_reader is not None:
+                with self._act_stage(ep, "goal_reader", optional=True):
+                    ep.goal_state = self._read_goal(obs)   # arm at HOME: goal and live views are pixel-aligned
             if ep.spec is None:
                 self._survey(ep, obs, step)
             elif self._survey_moved_part(ep, obs, step):
@@ -602,6 +626,13 @@ class TeamPolicy(Policy):
                          f"[{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in spec.placements)}]")
             except Exception as exc:  # noqa: BLE001
                 _log(f"goal cross-check failed: {exc!r}")
+        if ep.goal_state is not None:
+            try:
+                from policy.learned.goal_reader import combine
+
+                spec = combine(spec, ep.goal_state, ep.scene)   # which parts move and where; the parser keeps the order
+            except Exception as exc:  # noqa: BLE001
+                _log(f"goal reader combine failed: {exc!r}")
         ep.spec = spec
         fixture, parts = ep.scene.fixture, ep.scene.parts
         _log(f"{ep.episode_id} step {step}: fixture ({fixture.position[0]:.3f}, {fixture.position[1]:.3f}) "
@@ -610,6 +641,18 @@ class TeamPolicy(Policy):
              f"{len(spec.placements)} placements "
              f"[{', '.join(f'{p.part_track_id}->{p.seat or p.on}' for p in spec.placements)}] "
              f"conf {spec.confidence:.2f}; goal {'ok' if goal is not None else 'missing'}")
+
+    def _read_goal(self, obs: Mapping[str, Any]) -> Any:
+        """Goal state from the three goal views paired with the step-0 live views; None if a view is missing."""
+        frames = {group: {view: decode_jpeg(_view(obs, group, view)) for view in ("wrist", "left", "right")}
+                  for group in ("goal", "images")}
+        if any(frame is None for views in frames.values() for frame in views.values()):
+            return None
+        rgb = {group: {view: frame[:, :, ::-1] for view, frame in views.items()} for group, views in frames.items()}
+        state = self.goal_reader.read(rgb["goal"], rgb["images"])
+        if state is not None:
+            _log(f"goal reader: {state.goals()} conf {state.confidence:.2f}")
+        return state
 
     # ------------------------------------------------------------- control
 

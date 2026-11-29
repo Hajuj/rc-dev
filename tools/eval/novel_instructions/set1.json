@@ -1,0 +1,240 @@
+{
+  "bolt_to_tray#0": [
+    "Hex bolt into the tray, any way up.",
+    "Would you mind lifting the bolt off the table so that it ends up resting inside the tray?",
+    "At the finish, the bolt should be sitting loose in the tray, released and not moving.",
+    "Stow the 100 mm bolt in the parts tray.",
+    "The bolt is to be cleared off the bench into the tray."
+  ],
+  "bolt_to_tray#1": [
+    "Big flat washer: in the tray.",
+    "Please lift the washer from the table and lay it down inside the tray, where it can stay.",
+    "By the time you stop, the washer ought to be resting in the tray.",
+    "Relocate the 60 mm washer to the tray.",
+    "That washer needs tidying away. Pop it in the tray."
+  ],
+  "bolt_and_nut_to_fixture": [
+    "M16 bolt -> 20 mm bore, M30 nut -> 51 mm hex; M24 bolt stays out.",
+    "Could you seat the hex nut in the pocket that suits its size, and also stand whichever bolt is thinner in the round hole it fits?",
+    "When you're finished, the M16 bolt should be standing in its own hole and the M30 nut sitting in its own hex pocket, with the M24 bolt in no hole at all.",
+    "Put the 50 mm bolt in the smallest round hole and the nut in the 51 mm hex pocket; the 70 mm bolt is not used.",
+    "The longer bolt isn't needed. Pop the shorter one in its matching bore and nest the nut in the hex recess that suits it."
+  ],
+  "ex_bolt_and_nut_any_order": [
+    "Bolt in its bore, nut in its hex nest.",
+    "Could you put the bolt in the round hole that suits its diameter, and also place the nut into the hex pocket it fits properly?",
+    "Final arrangement: bolt upright in the round hole sized for it, nut flat in the hex pocket sized for it.",
+    "Stand the 70 mm bolt in the 28 mm hole and drop the nut into the 60 mm hex recess.",
+    "There's one bolt and one nut here. Each goes into the fixture seat that fits it, the bolt into a round hole and the nut into a hex pocket."
+  ],
+  "ex_bolt_m16_to_hole": [
+    "Bolt, smallest bore, head up.",
+    "Would you take the bolt and lower it, shank first, into the hole that its diameter fits?",
+    "The end result should be the M16 bolt standing head-up in the 20 mm hole.",
+    "Plant the 50 mm bolt in the narrowest round hole.",
+    "The bolt goes in point-down. Use the hole that suits an M16."
+  ],
+  "ex_bolt_m16_to_tray": [
+    "Bolt in the tray, whichever way it lands.",
+    "When you get a moment, could you lift the bolt and leave it in the tray?",
+    "The bolt should finish up inside the tray, let go of and still.",
+    "The 50 mm bolt: stash it in the tray.",
+    "Tidy that hex bolt away into the tray, please."
+  ],
+  "ex_bolt_m24_to_hole": [
+    "M24 bolt, own hole, head up.",
+    "Please pick up the bolt and insert it into the round hole that matches its thread size, keeping the head on top.",
+    "Job's finished when the bolt stands head-up in the 28 mm hole.",
+    "The 70 mm bolt wants the 28 mm bore; stand it in there.",
+    "The M24 bolt is to be stood upright in the hole made for it."
+  ],
+  "ex_bolt_m24_to_tray": [
+    "M24 bolt: tray.",
+    "If you could, take the bolt off the bench and leave it wherever it settles in the tray.",
+    "What I want to see: the bolt resting somewhere in the tray.",
+    "Shift the 70 mm bolt into the tray.",
+    "The bolt needs clearing off the table. The tray is where it lives."
+  ],
+  "ex_bolt_m30_to_hole": [
+    "Bolt into the biggest bore, head up.",
+    "Please insert the bolt into the widest round hole so that it stands with its head uppermost.",
+    "Goal state: the M30 bolt upright in the 35 mm bore.",
+    "Slot the 100 mm bolt into the largest-diameter hole.",
+    "Grab the bolt. Stand it, tip first, in the hole an M30 fits."
+  ],
+  "ex_bolt_m30_to_tray_decoy": [
+    "Bolt in tray; washer stays.",
+    "Would you move the bolt to the tray but keep the washer out of it, since only the bolt belongs there?",
+    "When you're done, the tray should hold the bolt and not the washer.",
+    "Stow the 100 mm bolt in the tray and don't touch the 60 mm washer.",
+    "The washer is not to be moved. Only the bolt gets put in the tray."
+  ],
+  "ex_bolt_standing_in_tray#0": [
+    "Bolt: tray, head-down, vertical.",
+    "Please put the bolt into the tray so that it ends up standing vertically on its hex head.",
+    "The M16 bolt should end up upright in the tray, head at the bottom and thread at the top.",
+    "Set the 50 mm bolt in the tray, balanced on its head.",
+    "Don't lay the bolt flat. It has to stand on its head inside the tray."
+  ],
+  "ex_bolt_standing_in_tray#1": [
+    "M24 bolt, tray, head down, upright.",
+    "Would you stand the bolt up in the tray, so that its head is on the tray floor and the tip points at the ceiling?",
+    "End state: bolt vertical in the tray with the head as its base.",
+    "Park the 70 mm bolt in the tray on its hex head, threads pointing skyward.",
+    "The bolt is to be stood on its head in the tray rather than laid down."
+  ],
+  "ex_bolt_standing_in_tray#2": [
+    "Bolt on its head in the tray, please, not lying down.",
+    "Please carry the bolt to the tray and set it down so that it balances upright on its head.",
+    "I want the M30 bolt to finish vertical in the tray, head underneath.",
+    "Upend the 100 mm bolt in the tray, its head taking the weight.",
+    "Get the bolt into the tray. It must end up head-down and upright, not on its side."
+  ],
+  "ex_bolt_then_nut_ordered": [
+    "Step 1: bolt in its round hole. Step 2: nut in its hex pocket.",
+    "Please seat the nut in its hex pocket, but only once you have stood the bolt in its own hole.",
+    "By the end, the bolt should be sitting in its hole and the nut in its hex pocket, with the bolt having gone in first.",
+    "Begin with the 100 mm bolt in the largest round hole; the nut follows into the smallest hex pocket.",
+    "Do the bolt before the nut. Bolt into the round hole that takes it, nut into the hex recess that takes it."
+  ],
+  "ex_bolt_through_washer": [
+    "Washer on the 35 mm bore, then bolt down through it.",
+    "Please lay the washer flat over the bolt's hole first, so that when you then insert the bolt it passes through the washer and its head sits on it.",
+    "Finished assembly: the washer lying over the largest hole and the bolt standing in that hole through it, head on the washer, with the washer placed before the bolt.",
+    "Centre the 60 mm washer on the widest bore, and after that drop the 100 mm bolt through the washer's centre into the bore.",
+    "Start with the washer. Once it covers the M30 hole, push the bolt through it into that hole until the head seats on the washer."
+  ],
+  "ex_larger_nut_to_pocket": [
+    "Big nut, biggest hex pocket; small nut stays.",
+    "Please take whichever nut is bigger and settle it into the hex pocket made for it, as the other nut isn't needed.",
+    "At the finish, the M36 nut should be sitting in its own hex pocket and the M24 nut in none of them.",
+    "Put the heavier nut in the 60 mm hex pocket.",
+    "Pop the M36 nut in its hex recess and don't bother with the M24."
+  ],
+  "ex_longer_bolt_to_hole": [
+    "Long bolt in its hole; short bolt stays out.",
+    "Please stand whichever bolt is longer in the hole that suits its diameter, and leave the shorter one where it is.",
+    "The M24 bolt should end the episode in its own round hole, and the M16 bolt should not be in any hole.",
+    "Insert the 70 mm bolt into the 28 mm hole; ignore the 50 mm one.",
+    "Of the pair of bolts, only the thicker one is used. It belongs in the round hole matching its diameter."
+  ],
+  "ex_nut_m24_to_pocket": [
+    "Nut, smallest hex pocket.",
+    "Could you please seat the nut flat in the hex pocket whose size matches it?",
+    "When we're done, the M24 nut should be sitting fully down in its own hex pocket.",
+    "Line the nut up with the 41 mm hexagonal recess and press it in.",
+    "The hex nut goes into its matching recess on top of the fixture. Make sure the flats line up."
+  ],
+  "ex_nut_m24_to_tray": [
+    "Nut in tray, ta.",
+    "If it's no trouble, please lift the nut and set it inside the tray so it's out of the way.",
+    "The nut ought to be resting in the tray by the end.",
+    "Move the nut that measures 36 mm across the flats into the tray.",
+    "Tidy the nut away. It belongs in the tray."
+  ],
+  "ex_nut_m30_to_pocket": [
+    "Nut into the 51 mm hex.",
+    "Please set the nut into the hex pocket that it fits snugly, not one where it would rattle around.",
+    "Target: the M30 nut seated flat in its own hex recess, flats aligned.",
+    "Seat the nut in the second-largest of the three hex pockets.",
+    "The nut is to be nested in its hex seat. Use the one sized for M30."
+  ],
+  "ex_nut_m30_to_tray": [
+    "M30 nut to the tray, any side down.",
+    "Could you put the nut into the tray, since it doesn't belong on the table?",
+    "By the end the nut should be sitting in the tray, released.",
+    "Pick up the 46 mm hex nut; the tray's where it goes.",
+    "Grab the nut and stash it in the tray."
+  ],
+  "ex_nut_m36_to_pocket": [
+    "Nut, largest hex pocket, flat.",
+    "Please lower the nut into the hex pocket that matches it so that it sits flat with the flats lined up.",
+    "The M36 nut needs to end up in its 60 mm hex pocket.",
+    "Of the three hex pockets, the nut takes the widest one.",
+    "Use the biggest hex pocket on the block. The nut goes in there, flat side down."
+  ],
+  "ex_nut_m36_to_tray": [
+    "Hex nut in the tray please.",
+    "If you've got a minute, could you move the nut from the bench into the tray?",
+    "Expected result: the M36 nut in the tray, let go.",
+    "Load the 55 mm hex nut into the tray.",
+    "The nut's going in the tray. Anywhere inside is fine."
+  ],
+  "ex_shorter_bolt_to_tray": [
+    "Short bolt to the tray, long one stays.",
+    "Please put whichever bolt is shorter into the tray, and make sure the longer one stays out of it.",
+    "At the end, only the M16 bolt should be in the tray, with the M30 bolt kept out.",
+    "Move the slimmer bolt into the tray; the 100 mm one stays put.",
+    "The long bolt isn't wanted in the tray. Put the other bolt in there."
+  ],
+  "ex_smaller_bolt_and_nut": [
+    "M16 bolt in the 20 mm hole, M24 nut in the 41 mm pocket, M30 bolt untouched.",
+    "Could you seat the nut in the hex pocket it fits and also stand the thinner bolt in its matching hole, while the thick bolt stays out of the holes?",
+    "End state: the short bolt upright in its own round hole, the nut flat in its own hex pocket, and the long bolt in none of the holes.",
+    "Put the 50 mm bolt in the smallest round hole and the nut in the smallest hex pocket.",
+    "The 100 mm bolt is a distraction, so don't put it anywhere. The other bolt and the nut each go into their matching seat on the block."
+  ],
+  "ex_smaller_nut_to_tray": [
+    "Little nut to the tray; big nut stays.",
+    "Could you put the nut that is smaller into the tray, given that the bigger one should stay out of it?",
+    "The finished scene has the M30 nut in the tray and the M36 nut anywhere but the tray.",
+    "Of the 46 mm and 55 mm nuts, only the 46 mm one goes in the tray.",
+    "Chuck the M30 nut in the tray; the M36 nut stays out."
+  ],
+  "ex_two_bolts_any_order": [
+    "Two bolts, two matching bores, heads up.",
+    "Please stand each of the bolts in whichever round hole matches its diameter.",
+    "When finished, the M16 bolt should be in the 20 mm hole and the M24 bolt in the 28 mm hole.",
+    "The thinner bolt goes in the smallest hole and the thicker one in the 28 mm hole.",
+    "Neither bolt should remain on the table. Each one gets stood in the hole that fits it."
+  ],
+  "ex_two_bolts_ordered": [
+    "Big bolt first, small bolt after, each in its own hole.",
+    "Please insert the thick bolt into its matching hole before you do anything with the thin one, which then goes into its own hole.",
+    "End result: both bolts in their matching holes, with the M30 bolt having gone in before the M16 bolt.",
+    "Start with the 100 mm bolt in the 35 mm hole; once that's in, put the 50 mm bolt in the 20 mm hole.",
+    "Leave the small bolt until the large bolt is in its hole. Then give the small bolt its own hole."
+  ],
+  "ex_two_nuts_any_order": [
+    "Nuts into their matching hexes, both of them.",
+    "Could you please nest each nut in the hex pocket that fits it snugly, so that neither stays on the table?",
+    "Done looks like this: each of the two nuts sitting flat in its own correctly sized hex recess.",
+    "The bigger nut goes in the biggest hex pocket and the other one in the next size down.",
+    "The M30 and the M36 nuts both get pocketed. Match each to its own hex seat."
+  ],
+  "ex_two_nuts_ordered": [
+    "Small nut first, big nut second, each in its own hex.",
+    "Please make sure the little nut is in its matching hex pocket before you start on the big nut, which goes in its own pocket.",
+    "Finish with both nuts seated in their own hex pockets, the M24 having been placed before the M36.",
+    "Fill the 41 mm hex pocket with its nut first, and after that the 60 mm hex pocket with the other nut.",
+    "The M24 nut goes into its hex pocket first. Afterwards the M36 nut is seated in its own."
+  ],
+  "ex_washer_and_nut_to_tray": [
+    "Washer and nut, both in the tray.",
+    "Could you gather up the washer and the nut so that both of them end up in the tray?",
+    "When you're done, the tray should contain the washer and the nut.",
+    "Both the 46 mm hex nut and the 60 mm washer belong in the tray.",
+    "The pair of them, nut and washer, need popping into the tray."
+  ],
+  "ex_washer_on_standing_bolt": [
+    "Washer over the upright bolt, down onto its head.",
+    "Could you please lower the washer over the bolt that's standing on end, so that the shank goes through its hole and it rests on the head?",
+    "The washer should finish around the shank of the standing bolt, sitting on its head, with the bolt still where it was.",
+    "Take the 60 mm washer and sit it on the head of the vertical bolt, around the shank.",
+    "The bolt stays put. The washer is to be passed over its tip and down onto the head."
+  ],
+  "ex_washer_over_bore_m30": [
+    "Washer, centred on the 35 mm bore.",
+    "Please lay the washer flat on the block so that it sits centred over the hole the M30 bolt would go into.",
+    "When done, the washer should be lying flat on top of the block with the biggest bore showing through its centre.",
+    "Cap the 35 mm hole with the 60 mm washer, nicely centred.",
+    "Find the biggest of the three bores. The washer goes flat over it, centred."
+  ],
+  "ex_washer_to_tray": [
+    "Washer: tray.",
+    "Would you be able to pick up the washer and put it in the tray, as it's in the way on the bench?",
+    "The washer ought to wind up resting inside the tray.",
+    "Stick the 60 mm flat washer in the tray.",
+    "Clear the washer away. It goes in the tray."
+  ]
+}
