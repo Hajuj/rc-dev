@@ -102,3 +102,18 @@ Both: `JobSeekers/rc-policy-weights-lean30@8a17eaa`, pack `a4979fcf`, `v13-learn
 | Sun 02:34 | `41e0f94` | `rc-policy-weights@c5bf134` | 20/20 | 0.82 | 338 | **89.94**. Fixture position limits: bolt ×5, nut ×5. /act p95 166.2 ms, max 3.2 s/rep. |
 | Sun 02:34 | `41e0f94` | `rc-policy-weights-lean30@8a17eaa` | 19/20 | 0.83 | 200 | **86.64**. Fixture seed 6 scored 7.50. Fixture position limits among completions: bolt ×6, nut ×3. /act p95 71.4 ms, max 2.2 s/rep. |
 | Sun 02:34 | `a4fbe52` | `rc-policy-weights-heldoff@69bc5b9` | 20/20 | 0.85 | 338 | **90.40**. Fixture position limits: bolt ×3, nut ×7. /act p95 157.7 ms, max 3.2 s/rep. |
+
+### M16 jaw centring — matched look-ab comparison
+
+Look-ab `2f5ecfc` → jaw centring `9c0de5b`; both `JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720`, pack `a4979fcf`, learned v13 L40S/EGL, enforced stops and contact probe. Peak memory unmeasured. Full reports: `runs/1121-m16-jaw-public`, `runs/1109-m16-jaw-fixture-proxy`, `runs/1122-m16-jaw-arena-public`, and `runs/1123-m16-jaw-arena-eval`.
+
+| Gate | Seeds | Completion | Mean points | Mean Q | Median steps | Candidate limits, clamps and /act p95 |
+|---|---|---:|---:|---:|---:|---|
+| Public fixture | 0–19 | 19/20 → 19/20 | 76.90 → 77.09 | .80 → .82 | 630 → 630 | M16 bolt position ×11, M30 nut position ×6; 0 clamps; 175.8 ms |
+| Public tray | 0–19 | 20/20 → 20/20 | 103.83 → 103.83 | 1.00 → 1.00 | 168 → 168 | No precision limits or clamps; 164.1 ms |
+| Single-bore M16 proxy, public | 0–19 | 20/20 → 20/20 | 83.92 → 84.19 | .75 → .77 | 608 → 604 | M16 bolt position ×13; 0 clamps; 237.2 ms |
+| Arena public, 31 tasks | 0–2 | 88/93 → 90/93 | 89.13 → 90.60 | .91 → .90 | 284 → 286 | M24 bolt position ×8, M30 bolt position ×8; 0 clamps; 155.9 ms |
+| Arena eval, 31 tasks | 0–2 | 88/93 → 91/93 | 88.07 → 90.46 | .86 → .85 | 286 → 293 | M30 bolt position ×11, M16 bolt position ×7; 0 clamps; 172.4 ms |
+| Arena ranked, both profiles | 0–2 | 171/180 → 176/180 | 90.93 → 92.04 | .880 → .871 | 286 → 288 | Paired shape-balanced delta +1.107 [+0.218, +2.163]; 5 gained, 0 lost, 0 stops or clamps |
+
+Neither public-fixture mean scorer XY error (0.974 → 0.986 mm) nor Arena median steps improved. The Arena points gain comes from completions. The A10/A10G contact run remained over limit on one of 100 reps: 136.797 N finger/table, 0.778 mm penetration at fixture seed 1; exact look-ab reproduced both peaks on A10. These results do not establish real-arm safety.
