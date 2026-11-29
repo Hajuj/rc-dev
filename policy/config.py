@@ -77,6 +77,10 @@ class ControllerParams:
     bolt_retreat_back_m: float = 0.06         # back off along -approach after release
     bolt_camera_retreat_rise_m: float = 0.025 # rise while backing off to clear the fixture with open pads
     bolt_motion_speed_mps: float = 0.25
+    # 1 = lift the bolt_motion_speed_mps flange cap only on collision-checked empty-gripper clear moves
+    # (high approach before grasp descent, and retreat after fingers clear the bolt); 0 = slow cap on all
+    # bolt_hole moves (default). Never applies to descent, closing, release wait, first retreat, or slow_retry.
+    bolt_slow_only_when_held: int = 0
     bolt_joint_step_rad: float = 0.025
     bolt_standing_grasp_fraction: float = 0.72
     bolt_lean_min_sin: float = 0.17

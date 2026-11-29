@@ -87,6 +87,7 @@ class ControllerState:
     standing_tray: bool = False
     bolt_upend: bool = False                     # a bolt turned head-down in the hand to stand in the tray
     lay_exit: tuple[np.ndarray, ...] = ()
+    lay_exit_fast: tuple[np.ndarray, ...] = ()
     align_repeats: int = 0
     bolt_tip_in_tcp: np.ndarray | None = None
     bolt_reorient_retries: int = 0
@@ -225,6 +226,7 @@ class Controller:
         if st.phase is Phase.LAY_RELEASE:           # a lay-down that never happened: no laid bolt to wait for
             self.confirm_bolt_regrasp()
             st.lay_exit = ()
+            st.lay_exit_fast = ()
         if st.retries >= p.max_grasp_retries:
             self._missed_grasp(scene, spec, target, gripper)
             return
@@ -426,6 +428,10 @@ class Controller:
             elif st.phase == Phase.RETREAT:
                 if st.bolt_hole:  # slide the open fingers off the bolt before lifting
                     self._push(list(st.lay_exit), OPEN)
+                    if st.lay_exit_fast:
+                        self._push(list(st.lay_exit_fast), OPEN, fast_empty=True)
+                    st.lay_exit = ()
+                    st.lay_exit_fast = ()
                     self._finish_placement()
                     st.topples = 0
                 else:
@@ -902,7 +908,7 @@ class Controller:
                     st.bolt_descent, st.bolt_lift_path = tuple(descent), tuple(lift)
                     st.bolt_grasp_tcp = self.kin.tcp(descent[-1])
                     st.bolt_pick_opening = opening
-                    self._push(path, opening)
+                    self._push(path, opening, fast_empty=True)
                     st.phase = Phase.DESCEND
                     return True
         return False
@@ -944,6 +950,7 @@ class Controller:
             self._push(carry + down, CLOSED)
             self._push(hold_for(down[-1], p.settle_before_release_steps), CLOSED)
             st.lay_exit = tuple(retreat)
+            st.lay_exit_fast = ()
             st.bolt_laid_xy = (float(xy[0]), float(xy[1]))
             st.phase = Phase.LAY_RELEASE
             return
@@ -1110,6 +1117,7 @@ class Controller:
             st.release = GraspCandidate(release, (heading,), st.grasp.drop_m)
             st.release_yaw, st.release_rot = heading, r
             st.lay_exit = tuple(retreat)
+            st.lay_exit_fast = ()
             st.phase = Phase.RELEASE
             return
         raise PlanningError("no reachable head-down pose over the tray")
@@ -1186,9 +1194,11 @@ class Controller:
         tip = position + head_dir * bolt_axis_points(part.kit)["tip"]
         mouth = hole_mouth(scene.fixture, SEATS[placement.seat].xy)
         insert, path, retreat = self._plan_bolt_insert(scene, target, mouth - tip, st.release_rot)
+        escape_len = getattr(self, "_last_retreat_escape_len", len(retreat))
         self._push(path + hold_for(path[-1], self._release_settle(placement)), CLOSED)
         st.release = GraspCandidate(insert, (st.release_yaw,), st.grasp.drop_m)
-        st.lay_exit = tuple(retreat)
+        st.lay_exit = tuple(retreat[:escape_len])
+        st.lay_exit_fast = tuple(retreat[escape_len:])
         st.phase = Phase.RELEASE
 
     def _plan_bolt_insert(self, scene: SceneEstimate, target: np.ndarray, correction: np.ndarray,
@@ -1219,19 +1229,20 @@ class Controller:
                 back = insert - r[:, 2] * p.bolt_retreat_back_m
                 rise = 0.0 if scene.privileged else p.bolt_camera_retreat_rise_m
                 escape = back + [0.0, 0.0, rise]
-                retreat = cartesian_line(self.kin, descent[-1], Pose(escape, r), p.insert_speed_mps,
-                                         p.bolt_joint_step_rad)
-                retreat += cartesian_line(self.kin, retreat[-1], Pose(back + [0.0, 0.0, p.retreat_height_m], r),
-                                          p.cart_speed_mps, p.bolt_joint_step_rad)
+                escape_path = cartesian_line(self.kin, descent[-1], Pose(escape, r), p.insert_speed_mps,
+                                             p.bolt_joint_step_rad)
+                rise_path = cartesian_line(self.kin, escape_path[-1], Pose(back + [0.0, 0.0, p.retreat_height_m], r),
+                                           p.cart_speed_mps, p.bolt_joint_step_rad)
                 self._check_bolt_path(scene, path + descent, CLOSED)
-                self._check_bolt_path(scene, [descent[-1], *retreat], OPEN)
+                self._check_bolt_path(scene, [descent[-1], *escape_path, *rise_path], OPEN)
             except PlanningError:
                 if depth <= min_depth:
                     raise
                 depth = max(min_depth, depth - p.bolt_insert_depth_step_m)
                 continue
             break
-        return insert, path + descent, retreat
+        self._last_retreat_escape_len = len(escape_path)
+        return insert, path + descent, escape_path + rise_path
 
     def _carry_z(self, washer: bool = False) -> float:
         """TCP height that keeps the held part's lowest point above the fixture's top face."""
@@ -1300,12 +1311,15 @@ class Controller:
         st.drop_xy = None
         st.fixture_pick_track = None
         st.empty_bolt_grasps = 0
+        st.lay_exit = ()
+        st.lay_exit_fast = ()
         st.phase = Phase.PREGRASP
 
-    def _push(self, path: list[np.ndarray], grip: float) -> None:
+    def _push(self, path: list[np.ndarray], grip: float, *, fast_empty: bool = False) -> None:
         """Queue a path, subdivided so the flange never exceeds the planning speed (safety box)."""
         start = self._queue[-1][0] if self._queue else self._plan_start
-        slow = self.state.bolt_hole or self.state.slow_retry
+        allow_fast = fast_empty and bool(self.params.bolt_slow_only_when_held)
+        slow = self.state.slow_retry or (self.state.bolt_hole and not allow_fast)
         speed = min(self.params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS) if slow else FLANGE_SPEED_PLAN_MPS
         safe = limit_flange_speed(self.kin, start, list(path), speed)
         self._queue.extend((np.asarray(q, float), grip) for q in safe)

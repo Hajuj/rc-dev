@@ -747,3 +747,117 @@ def test_home_wrist_branch_grasp_skips_a_yaw_whose_descent_hits_the_fixture(kin:
     above = controller.state.grasp.position + np.array([0.0, 0.0, p.approach_height_m])
     grasp = controller.state.grasp
     assert descent_clear(controller.state.grasp_yaw)
+
+
+def test_bolt_slow_only_when_held_config_default_and_load(tmp_path: Path) -> None:
+    assert DEFAULT_PARAMS.bolt_slow_only_when_held == 0
+    cfg = tmp_path / "config.json"
+    cfg.write_text('{"bolt_slow_only_when_held": 1}', encoding="utf-8")
+    loaded = load_params(cfg)
+    assert loaded.bolt_slow_only_when_held == 1
+
+
+@pytest.mark.parametrize("flag", [0, 1])
+def test_bolt_slow_only_when_held_phase_speeds_and_guards(
+    kin: Kinematics, monkeypatch: pytest.MonkeyPatch, flag: int,
+) -> None:
+    """Only collision-checked clear moves (PREGRASP approach + post-escape RETREAT rise) lift the flange cap
+    when bolt_slow_only_when_held=1; descent, close, lift, carry, insert, release, first retreat and slow_retry
+    stay at bolt_motion_speed_mps, and _joint_step() stays unchanged."""
+    from dataclasses import replace
+
+    from policy.common.config import TABLE_Z_M
+    from policy.safety import FLANGE_SPEED_PLAN_MPS
+
+    params = replace(DEFAULT_PARAMS, bolt_slow_only_when_held=flag)
+    controller = Controller(kin, params)
+    survey_q = np.array([-3.211, -1.452, -2.003, -0.865, 1.597, 0.329])
+    fixture = FixtureEstimate((0.60, -0.30, TABLE_Z_M), 0.0)
+    bolt = PartEstimate("part0", "bolt_m16x50", (0.48, -0.05, TABLE_Z_M + 0.012), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (bolt,), step=19, privileged=False)
+    spec = TaskSpec((Placement("part0", "bore_m16"),))
+
+    recorded: list[tuple[Phase, float]] = []
+    real_limit = __import__("policy.controller.state_machine", fromlist=["limit_flange_speed"]).limit_flange_speed
+
+    def spy_limit(k, start, path, speed):
+        recorded.append((controller.state.phase, speed))
+        return real_limit(k, start, path, speed)
+
+    monkeypatch.setattr("policy.controller.state_machine.limit_flange_speed", spy_limit)
+
+    slow_cap = min(params.bolt_motion_speed_mps, FLANGE_SPEED_PLAN_MPS)
+    fast_cap = FLANGE_SPEED_PLAN_MPS
+
+    # 1. PREGRASP: high approach to above-bolt pose
+    controller._plan_start = survey_q.copy()
+    controller._plan_gripper = 1.0
+    controller._advance(scene, spec, survey_q, 1.0, 1.0)
+    assert controller.state.bolt_hole
+    assert controller._joint_step() == params.bolt_joint_step_rad
+    assert recorded[-1] == (Phase.PREGRASP, fast_cap if flag else slow_cap)
+    q_above = controller._queue[-1][0]
+
+    # 2. DESCEND: open gripper near bolt MUST stay slow even when flag=1
+    recorded.clear()
+    controller._queue.clear()
+    controller._plan_start = q_above
+    controller._advance(scene, spec, q_above, 1.0, 1.0)
+    assert recorded and all(spd == slow_cap for _, spd in recorded)
+    q_grasp = controller._queue[-1][0]
+
+    # 3. GRASP + LIFT + OVER_SEAT + ALIGN_BOLT + INSERT + RELEASE: all stay slow (no carryover)
+    q_cur = q_grasp
+    for expected_phase, grip, obs_grip in [
+        (Phase.GRASP, 1.0, 1.0),
+        (Phase.LIFT, 0.0, 0.5),
+        (Phase.OVER_SEAT, 0.0, 0.5),
+        (Phase.ALIGN_BOLT, 0.0, 0.5),
+    ]:
+        assert controller.state.phase == expected_phase
+        recorded.clear()
+        controller._queue.clear()
+        controller._plan_start = q_cur
+        controller._advance(scene, spec, q_cur, grip, obs_grip)
+        assert recorded and all(spd == slow_cap for _, spd in recorded), f"{expected_phase} used {recorded}"
+        q_cur = controller._queue[-1][0]
+    # Second ALIGN_BOLT check transitions to INSERT without pushing
+    while controller.state.phase == Phase.ALIGN_BOLT:
+        recorded.clear()
+        controller._queue.clear()
+        controller._plan_start = q_cur
+        controller._advance(scene, spec, q_cur, 0.0, 0.5)
+        assert all(spd == slow_cap for _, spd in recorded)
+        if controller._queue:
+            q_cur = controller._queue[-1][0]
+    for expected_phase in (Phase.INSERT, Phase.RELEASE):
+        assert controller.state.phase == expected_phase
+        recorded.clear()
+        controller._queue.clear()
+        controller._plan_start = q_cur
+        controller._advance(scene, spec, q_cur, 0.0, 0.5)
+        assert recorded and all(spd == slow_cap for _, spd in recorded), f"{expected_phase} used {recorded}"
+        q_cur = controller._queue[-1][0]
+
+    # 4. RETREAT: first segment (escape off bolt) stays slow; second segment (clear rise) lifts cap when flag=1
+    assert controller.state.phase == Phase.RETREAT
+    assert controller.state.lay_exit and controller.state.lay_exit_fast
+    recorded.clear()
+    controller._queue.clear()
+    controller._plan_start = q_cur
+    controller._advance(scene, spec, q_cur, 1.0, 1.0)
+    assert [spd for _, spd in recorded] == [slow_cap, fast_cap if flag else slow_cap]
+    assert controller.state.lay_exit == ()
+    assert controller.state.lay_exit_fast == ()
+
+    # 5. slow_retry guard: after an empty closure (retries > 0, visual_recovery=True), even PREGRASP stays slow
+    if flag:
+        retry_ctrl = Controller(kin, params, visual_recovery=True)
+        retry_ctrl.state.retries = 1
+        recorded.clear()
+        retry_ctrl._plan_start = survey_q.copy()
+        retry_ctrl._plan_gripper = 1.0
+        retry_ctrl._advance(scene, spec, survey_q, 1.0, 1.0)
+        assert retry_ctrl.state.slow_retry
+        assert recorded and all(spd == slow_cap for _, spd in recorded)
+
