@@ -760,8 +760,10 @@ class ScenePolicy(Policy):
             return
         grasp_tcp = st.bolt_grasp_tcp
         tilted = grasp_tcp is not None and grasp_tcp.rotation[2, 2] >= -0.99
-        if tilted and part.part_id not in self.controller_params.inhand_reader_tilted_kits:
-            _log(f"{ep.episode_id}: in-hand reader skipped for tilted {part.part_id}")
+        allowed = part.part_id in (self.controller_params.inhand_reader_tilted_kits if tilted
+                                   else self.controller_params.inhand_reader_topdown_kits)
+        if not allowed:
+            _log(f"{ep.episode_id}: in-hand reader skipped for {'tilted' if tilted else 'top-down'} {part.part_id}")
             return
         image = self._rgb(obs, "images", "wrist")
         q = _joint_pos(obs)

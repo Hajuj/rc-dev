@@ -140,7 +140,9 @@ class ControllerParams:
     inhand_reader_enabled: int = 0
     # Reject a reader tip more than this far from the controller's rigid-grasp tip estimate in the TCP frame.
     inhand_reader_max_disagreement_m: float = 0.005
-    # Tilted near-head picks the wrist reader is reliable for; top-down picks of every bolt kit use it.
+    # Top-down picks the wrist reader is reliable for.
+    inhand_reader_topdown_kits: tuple[str, ...] = ("bolt_m16x50", "bolt_m24x70", "bolt_m30x100")
+    # Tilted near-head picks the wrist reader is reliable for.
     inhand_reader_tilted_kits: tuple[str, ...] = ("bolt_m24x70", "bolt_m30x100")
     # Use the reader's axis as well as its tip. 0 keeps the controller axis and corrects translation only.
     inhand_reader_use_axis: int = 1
