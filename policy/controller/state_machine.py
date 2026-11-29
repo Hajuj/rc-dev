@@ -643,7 +643,8 @@ class Controller:
                 if st.retries >= p.max_grasp_retries:
                     raise PlanningError(f"could not lay down {part.track_id}")
                 st.bolt_pick_opening = p.bolt_standing_preopen
-                if (self.visual_recovery and st.bolt_hole and not st.bolt_upend and not placement.on
+                if (p.bolt_guarded_first_pick and self.visual_recovery and st.bolt_hole and not st.bolt_upend
+                        and not placement.on
                         and st.retries == 0 and st.fixture_pick_track is None
                         and leaning_bolt_needs_edge_grasp(part, scene.fixture, axis, p)):
                     # Use the same clearance-aware grasp as a fixture-side relook on the first attempt.

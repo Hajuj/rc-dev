@@ -81,6 +81,10 @@ class ControllerParams:
     bolt_standing_grasp_fraction: float = 0.72
     bolt_lean_min_sin: float = 0.17
     bolt_lean_finger_room_m: float = 0.032
+    # 1 = the first pick of a head-down bolt leaning within bolt_lean_finger_room_m of the fixture uses the
+    # fixture-side grasp and swept closure check of a re-look: the ordinary standing grasp closes on it without
+    # lifting it, and the empty try costs 150-300 steps (two-bolt tasks then run out of steps). 0 = ordinary first.
+    bolt_guarded_first_pick: int = 1
     bolt_lean_pad_hold_m: float = 0.0055
     bolt_lean_below_head_m: float = 0.006
     bolt_standing_preopen: float = 0.34
