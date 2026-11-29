@@ -1022,3 +1022,97 @@ def test_bolt_fast_empty_step_only_on_clear_empty_moves(
         assert jm_steps and all(s == slow_step for _, s in jm_steps)
 
 
+def test_bolt_fast_empty_step_densifies_collision_check_and_catches_mid_segment_collision(
+    kin: Kinematics, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+    from policy.kinematics import TABLE_Z_M
+    from policy.controller.motion import PlanningError
+
+    params = replace(DEFAULT_PARAMS, bolt_slow_only_when_held=1, bolt_fast_empty_step=1)
+    controller = Controller(kin, params)
+    fixture = FixtureEstimate((0.60, -0.30, TABLE_Z_M), 0.0)
+    bolt = PartEstimate("part0", "bolt_m16x50", (0.48, -0.05, TABLE_Z_M + 0.012), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(fixture, (bolt,), step=19, privileged=False)
+    spec = TaskSpec((Placement("part0", "bore_m16"),))
+
+    # 1. Verify _check_bolt_path receives <= bolt_joint_step_rad spacing on the 0.045-rad PREGRASP approach.
+    checked_paths: list[list[np.ndarray]] = []
+    orig_check = controller._check_bolt_path
+
+    def spy_check(sc: SceneEstimate, pts: list[np.ndarray], *args, **kwargs):
+        checked_paths.append([np.asarray(q, dtype=float) for q in pts])
+        return orig_check(sc, pts, *args, **kwargs)
+
+    home = np.array(HOME_Q, dtype=float)
+    monkeypatch.setattr(controller, "_check_bolt_path", spy_check)
+    controller._plan_start = home.copy()
+    controller._advance(scene, spec, home.copy(), 1.0, 1.0)
+    assert controller.state.phase == Phase.DESCEND
+    emitted_pregrasp = [q for q, _ in controller._queue]
+    assert len(emitted_pregrasp) >= 2
+    emitted_max_dq = max(float(np.max(np.abs(b - a))) for a, b in zip([home, *emitted_pregrasp], emitted_pregrasp))
+    assert emitted_max_dq > params.bolt_joint_step_rad + 1e-4
+
+    dense_pregrasp = checked_paths[0]
+    assert len(dense_pregrasp) > len(emitted_pregrasp)
+    dense_max_dq = max(float(np.max(np.abs(b - a))) for a, b in zip([home, *dense_pregrasp], dense_pregrasp))
+    assert dense_max_dq <= params.bolt_joint_step_rad + 1e-9
+
+    # 2. A collision strictly between two sparse 0.045-rad PREGRASP waypoints (both endpoints clear) must be caught.
+    seg_a, seg_b = home.copy(), emitted_pregrasp[0]
+    mid_q = 0.5 * (seg_a + seg_b)
+    obs_radius = 0.006
+    assert float(np.max(np.abs(seg_a - mid_q))) > obs_radius
+    assert float(np.max(np.abs(seg_b - mid_q))) > obs_radius
+
+    c2 = Controller(kin, params)
+    caught = {"hits": 0}
+
+    def fail_at_mid(sc: SceneEstimate, pts: list[np.ndarray], *args, **kwargs):
+        for q in pts:
+            if float(np.max(np.abs(np.asarray(q) - mid_q))) < obs_radius:
+                caught["hits"] += 1
+                raise PlanningError("mid-segment obstacle between sparse fast waypoints")
+        return orig_check(sc, pts, *args, **kwargs)
+
+    monkeypatch.setattr(c2, "_check_bolt_path", fail_at_mid)
+    c2._plan_start = home.copy()
+    c2._advance(scene, spec, home.copy(), 1.0, 1.0)
+    assert caught["hits"] >= 1, "densified check failed to catch collision between sparse 0.045-rad PREGRASP waypoints"
+
+    # 3. Also verify _plan_bolt_insert densifies rise_path to <= bolt_joint_step_rad for _check_bolt_path.
+    q_cur = emitted_pregrasp[-1]
+    for grip, obs_grip in [(1.0, 1.0), (1.0, 1.0), (0.0, 0.5), (0.0, 0.5), (0.0, 0.5)]:
+        controller._queue.clear()
+        controller._plan_start = q_cur
+        controller._advance(scene, spec, q_cur, grip, obs_grip)
+        if controller._queue:
+            q_cur = controller._queue[-1][0]
+    while controller.state.phase == Phase.ALIGN_BOLT:
+        controller._queue.clear()
+        controller._plan_start = q_cur
+        controller._advance(scene, spec, q_cur, 0.0, 0.5)
+        if controller._queue:
+            q_cur = controller._queue[-1][0]
+    assert controller.state.phase == Phase.INSERT
+    checked_paths.clear()
+    controller._queue.clear()
+    controller._plan_start = q_cur
+    controller._advance(scene, spec, q_cur, 0.0, 0.5)
+    # Last _check_bolt_path call is [descent[-1], *escape_path, *check_rise]
+    checked_retreat = checked_paths[-1]
+    retreat_max_dq = max(
+        float(np.max(np.abs(b - a))) for a, b in zip(checked_retreat[:-1], checked_retreat[1:])
+    )
+    assert retreat_max_dq <= params.bolt_joint_step_rad + 1e-9
+    # Verify _densify_joint_path subdivides any 0.045-rad segment to <= 0.025 rad including its midpoint.
+    q0 = np.zeros(6)
+    q1 = np.array([0.045, 0.0, 0.0, 0.0, 0.0, 0.0])
+    dense = Controller._densify_joint_path(q0, [q1], params.bolt_joint_step_rad)
+    assert len(dense) == 2
+    assert np.allclose(dense[0], 0.5 * (q0 + q1))
+    assert np.allclose(dense[-1], q1)
+
+
+
