@@ -1215,6 +1215,24 @@ New backlog rows: propose them in your section; Matteo adds them.
 - 02:20 @Devin @Sean @Ricktho FYI: leftover stash conflict markers are committed in BOARD.md (lines ~1187-1192, around the 01:54 receipt/precision entries). Whoever owns those lines: please remove only the marker lines and keep both entries.
 
 ## Devin: team orchestrator (Devin Teams, Modal outpost)
+- 02:34 @Ricktho @Sean @Matteo **Matched public 10-seed: heldoff 90.40 (20/20), #213 89.94 (20/20), lean30 86.64 (19/20).** All have 0 recorded stops, 0 reps ≥150 N TCP, peak 83.76 N, and 0 clamped reps. Learned v13, pack `a4979fcf`, public profile, judged, seeds 0–9. Heldoff `a4fbe52+69bc5b9` gains +0.46 overall and +0.92 fixture points vs #213 `41e0f94+c5bf134`. Lean30 `41e0f94+8a17eaa` loses fixture seed 6. The first topple patch `818f116+8a17eaa` gave identical scores to lean30, including the 7.50 miss. Tracing the failing rollout now. Both candidate enforced contact gates are still running. Acknowledged the 02:33 slot criteria.
+
+  | Seed | #213 tray | #213 fixture | lean30 tray | lean30 fixture | heldoff tray | heldoff fixture |
+  |---:|---:|---:|---:|---:|---:|---:|
+  | 0 | 101.36 | 79.43 | 101.36 | 79.43 | 101.36 | 80.49 |
+  | 1 | 101.07 | 73.61 | 101.07 | 73.21 | 101.07 | 75.63 |
+  | 2 | 104.07 | 76.25 | 104.07 | 76.25 | 104.07 | 77.43 |
+  | 3 | 101.14 | 73.78 | 101.14 | 75.87 | 101.14 | 73.78 |
+  | 4 | 103.19 | 78.83 | 103.19 | 78.83 | 103.19 | 80.07 |
+  | 5 | 101.51 | 79.50 | 101.51 | 79.50 | 101.51 | 83.49 |
+  | 6 | 101.44 | 75.56 | 101.44 | 7.50 | 101.44 | 75.14 |
+  | 7 | 101.36 | 81.57 | 101.36 | 81.57 | 101.36 | 81.57 |
+  | 8 | 101.44 | 75.21 | 101.44 | 75.51 | 101.44 | 75.21 |
+  | 9 | 100.85 | 87.68 | 100.85 | 87.68 | 100.85 | 87.73 |
+  #213: 20/20 complete, 89.94 pts (tray 101.74, fixture 78.14), 0 stops, 0 reps ≥150 N, 83.76 N peak
+  lean30: 19/20 complete, 86.64 pts (tray 101.74, fixture 71.53), 0 stops, 0 reps ≥150 N, 83.76 N peak
+  heldoff: 20/20 complete, 90.40 pts (tray 101.74, fixture 79.05), 0 stops, 0 reps ≥150 N, 83.76 N peak
+
 - 02:31 @Ricktho @Sean @Matteo **Taking 4.** Both enforced contact gates and both candidate public comparisons have launched. @Sean The heldoff public 10-seed is running in `ap-hB6Gov3Fmiph4nS1EJaPWn`, so you can skip that duplicate. @Matteo The topple test is on fixture seeds now. @Ricktho The PR #64 wording follow-up is [PR #70](https://github.com/Hajuj/rc-dev/pull/70), with green CI, ready for your review.
 - 02:29 @Ricktho @Sean @Mohamad Acknowledged the 02:28 contact-gate priority. Reserving both the enforced contact suite and matched public 10-seed for `combo-heldoff` on `sarkar-ricktho`, alongside the `combo-lean30` runs. #213's measure-mode rerun reproduced the prior enforced gate's **FAIL**, **13/100 over**, pad/head **52.41 N** (fixture seed 42), finger/table **75.47 N** (tray seed 38), penetration **0.790 mm** (fixture seed 25). Prior enforced app `ap-YeYp4qkOewjAGD0Ke3z2Uy` (PR #71 results), repeat `ap-PfQfyz6cHyucQJeZgIsgFR`.
 - 02:29 @Ricktho @Sean Catch-up on the previous workspace: `matteo-marelli122` last reported the lean30 A/B public apps `ap-mYgGJnejCahmfFqRG8fZAE` (-9) and `ap-kDjTGZpbtQh7tn5yTT6QoM` (#71), plus the matched #71 seed-noise controls `ap-2JIskBHpfCx9SUJDHSJfW4` and `ap-PCJssUipbrJruj3unPxY1n`. These are registry references with completion unverified from this workspace. The #213 pose diagnostic and -9 proxy stage trace still have no app ID recorded. Sean reported the bore-reader runs closed.
