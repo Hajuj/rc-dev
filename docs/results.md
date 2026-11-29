@@ -144,3 +144,16 @@ Exact `d5bc907dc4428d926f292466637a9954a4efe7b6` versus `9c598000d8ba7ec20872d05
 | Tray | 20/20 → 20/20 | 103.834 → 103.834 | 1.000 → 1.000 | 168 → 168 | 147.5 → 155.0 ms |
 
 Fixture s1 was the only completion change: 1,200/7.50 → 1,189/72.45. Steps were identical on all 39 jointly complete pairs; the fixture median moves because it includes s1. Joint fixture Q .850 → .819. Overall +1.523 points (paired episode bootstrap 95% CI [−0.237, +4.871]). Limiting measurements: M16 position ×11 → ×12, M30 nut position ×6 → ×6. No stops, clamps or infra errors; peak memory not measured. Data: `runs/1145-m16-s1-paired-public-{base,narrow}/episodes.json`. Exact-pin pytest 1092 passed, 8 skipped, 2 xfailed; learned v13 selftest 18 passed, ALL PASS. Hajuj repetitions and paired Arena public/eval pending.
+
+### B-only look ablation
+
+Policy `2f5ecfce22802f1bec97c6a2d0cd1c7e89e01bac`, `JobSeekers/rc-policy-weights-psettle@add750f9abac3b760fdcb211484997b75c248649`, pack `a4979fcf`, learned v13 on L40S. The opening survey shortcut stays enabled and the six-step post-look-return settle is restored. The historical control uses the same policy at `c662a31969a636f4b6c25005372ab9a9d9418720`. Delta Q uses the control's rounded Modal output. Q and median steps are over completed episodes. Peak memory was unmeasured.
+
+| Gate | Tasks and seeds | B-only completed | Mean Q | Median steps | /act p95 ms | Main Q limit | Stops / clamps / ≥150 N | ΔQ / Δsteps on joint completions |
+|---|---|---:|---:|---:|---:|---|---|---|
+| Arena, measure | 31 tasks, public/eval, s0–2 | 177/186 | 0.877 | 292 | 154.3 | M30×100 bolt position | 0 / 0 / 0 | −0.0034 / +2.83 |
+| Fresh, measure | 31 tasks, public/eval, s200–209 | 588/620 | 0.865 | 266 | 107.5 | M30×100 bolt position | 0 / 0 / 1 | +0.0024 / +2.45 |
+| Public, enforce | Tray and fixture, public s0–19 | 39/40 | 0.918 | 183 | 175.8 | M16×50 bolt position | 0 / 0 / 0 | +0.0164 / +2.10 |
+| Contact, enforce and probe | Tray and fixture, public s0–49, real_cell | 95/100 | 0.906 | 181 | 146.6 | M16×50 bolt position | 0 / 0 / 0 | −0.0041 / +1.34 |
+
+Paired completion counts were 2 gains / 2 losses in both Arena and fresh, 0 / 0 in public s0–19, and 0 / 2 in contact. Contact measured 1/100 over the 50 N finger/table limit (fixture s1 at 57.33 N). The fresh M16-to-tray s201 rep completed at 159.60 N in measure mode. The board records the repeat outcomes.
