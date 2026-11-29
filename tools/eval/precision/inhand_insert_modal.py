@@ -53,7 +53,7 @@ def main(revision: str, weights_repo: str = "rc-policy-weights-inhand", tasks: s
     import json
 
     from tools.eval.precision.inhand_insert_eval import write_report
-    from tools.eval.run_eval import parse_seeds
+    from tools.eval.shards import parse_seeds
     from tools.hf_pull import resolve_repo_id
 
     started = time.perf_counter()
