@@ -783,11 +783,7 @@ class ScenePolicy(Policy):
         if disagreement > self.controller_params.inhand_reader_max_disagreement_m:
             _log(f"{ep.episode_id}: in-hand reader rejected ({disagreement * 1000:.2f} mm from controller estimate)")
             return
-        # Use each measurement only where the holdout beats the corrected rigid estimate: translation for
-        # top-down grasps, axis for tilted M24/M30 grasps.
-        measured_tip_tcp = baseline_tip_tcp if tilted else tip_tcp
-        measured_axis_tcp = axis_tcp if tilted else baseline_axis_tcp
-        controller.set_inhand_measurement(measured_tip_tcp, measured_axis_tcp)
+        controller.set_inhand_measurement(tip_tcp, axis_tcp)
         _log(f"{ep.episode_id}: in-hand reader accepted ({disagreement * 1000:.2f} mm, "
              f"{axis_disagreement:.2f} deg from controller estimate)")
 
