@@ -249,3 +249,19 @@ Exact `9087eae8b6722cd0e085abea11a5fef8ff35a7dc` + `JobSeekers/rc-policy-weights
 Shape-balanced ranked: **93.890 / 93.864 / 93.877** at **178/180 each**. Paired shape-stratified task-bootstrap (95% CI): **−0.011 [−0.204,+0.200]** vs #383 (rounded control log points), **+0.012 [−0.045,+0.074]** vs #396. No completion switches in either set of 226 pairs; no candidate protective stops, clamps, or infra errors. Ranked median is 287 steps on all three. Exact pack-backed pytest: 1100 passed, 8 skipped, 2 xfailed. Exact judged v13 prepare selftest: 18 passed, ALL PASS; wrapper exit 1 only for HEAD not on main.
 
 Candidate artifacts: `rc-m16-eval/runs/1238-plural-9087eae-public` (Matteo `ap-toPVkohhJIkINhyrexavjI`), `1239-plural-9087eae-arena-public` (hajuj `ap-ra6pdmMCh79QcwuF9t5aTm`), `1237-plural-9087eae-arena-eval` (Matteo `ap-8iSS9oairekEj6EA5fypuD`).
+
+### Jaw-centre + guarded pickup + sized plurals (`e18e377`)
+
+Exact `e18e377971807495a3a406ba6e65d49f13a22ef7` + `JobSeekers/rc-policy-weights-psettle@c662a31969a636f4b6c25005372ab9a9d9418720` versus #383 (`6fd3219+pptilt@22766a7`). L40S/EGL, learned v13, pack `a4979fcf`, default room, one pair and episode per candidate shard. Public fixture+tray s0–19 enforce; Arena 31 tasks × s0–2 per profile measure. Q and median steps are for completions; /act p95 pools candidate calls. Peak memory unmeasured.
+
+| Gate | Completed (both) | Points, #383 → candidate | Q, #383 → candidate | Median steps, #383 → candidate | Candidate /act p95 | Candidate top limits |
+|---|---:|---:|---:|---:|---:|---|
+| Public fixture | 20/20 | 80.32 → 80.40 | .789 → .802 | 665.5 → 669 | 181.9 ms | M16 bolt ×12, M30 nut ×6 position |
+| Public tray | 20/20 | 103.83 → 103.83 | 1.000 → 1.000 | 168 → 168 | 178.2 ms | — |
+| Public composite | 40/40 | 92.08 → 92.12 | .895 → .901 | 307.5 → 307.5 | 180.5 ms | M16 bolt ×12, M30 nut ×6 position |
+| Arena public | 93/93 | 92.67 → 92.70 | .875 → .880 | 286 → 289 | 170.7 ms | M24 bolt ×8, M30 bolt ×8 position |
+| Arena eval | 91/93 | 90.39 → 90.44 | .848 → .848 | 290 → 293 | 170.0 ms | M30 bolt ×11, M16 bolt ×7 position |
+
+Ranked shape-balanced **93.890 → 93.987**, **178/180 each**; paired shape-stratified task-bootstrap **+0.098 [−0.042,+0.235]** (95% CI, rounded #383 control log points). Ranked median 287→290 steps. No completion switches over 226 pairs and no candidate infra errors, protective stops or clamped reps.
+
+Artifacts: `rc-m16-eval/runs/1244-e18e377-exact-public` (Matteo `ap-VMkE9hb0pD3Vgzn2cbQ3Wz`), `1245-e18e377-exact-arena-public` (hajuj `ap-JF4CTaWMHhNwIjJdRu5OqC`), `1245-e18e377-exact-arena-eval` (Matteo `ap-frSETkz6r63VwM7RxyfnaH`).
