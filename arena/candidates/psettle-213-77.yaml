@@ -1,0 +1,8 @@
+name: psettle-213-77
+owner: Ricktho
+branch: ricktho/213-77-precise-settle
+sha: e88000ddd725dafe7021bc371c39c2302e83d867
+weights_repo: JobSeekers/rc-policy-weights-psettle
+revision: c662a31969a636f4b6c25005372ab9a9d9418720
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: "settle-213-77 code + settle 15 only for bore and hex-pocket releases (Sean 07:02); tray / standing-tray keep 4, so they keep their speed. Weights c5bf134 + settle_before_precise_release_steps 15."
