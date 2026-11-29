@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+from collections import deque
 import io
 import json
 import math
@@ -131,24 +132,35 @@ def run_episode(url: str, task: str, seed: int, profile: str, room: str | None, 
     capture_row: dict[str, Any] | None = None
     act_s = 0.0
     done = bool(reset.get("done", False))
+    outgoing: deque[dict[str, Any]] = deque()
+    capture_now = False
     while step < 1200 and not done:
-        started = time.perf_counter()
-        with contextlib.redirect_stdout(io.StringIO()):
-            action = policy.act({**observation, "episode_id": episode_id, "step": step})
-        act_s += time.perf_counter() - started
-        ep = policy.episode
-        controller = getattr(ep, "controller", None)
-        capture = getattr(controller, "_inhand_eval_capture", None)
-        if capture is not None and capture_row is None:
+        if not outgoing:
+            started = time.perf_counter()
+            with contextlib.redirect_stdout(io.StringIO()):
+                action = policy.act({**observation, "episode_id": episode_id, "step": step})
+            act_s += time.perf_counter() - started
+            outgoing.extend(_actions(action))
+            ep = policy.episode
+            controller = getattr(ep, "controller", None)
+            capture_now = (capture_row is None
+                           and getattr(controller, "_inhand_eval_capture", None) is not None)
+        item = outgoing.popleft()
+        if capture_now:
+            # Freeze the pre-insert state for labelling, but keep the unexecuted insertion command. The extra
+            # zero step is also inserted into the policy's pending runner model, so its target tracker does not
+            # credit the first insertion delta to a step that never happened.
+            outgoing.appendleft(item)
+            if policy.state._pending:  # noqa: SLF001 - this harness is explicitly replaying runner semantics
+                zero = policy.state._pending[0]  # noqa: SLF001
+                policy.state._pending.insert(0, ((0.0,) * 6, zero[1]))  # noqa: SLF001
             response = _step(url, episode_id, step, [0.0] * 6, CLOSED, render_pose=True)
+            capture = getattr(getattr(policy.episode, "controller", None), "_inhand_eval_capture", None)
             capture_row = insert_error(response, capture, kin)
-            observation, step, done = response["observation"], int(response["step"]), bool(response["done"])
-            continue
-        for item in _actions(action):
+            capture_now = False
+        else:
             response = _step(url, episode_id, step, item["values"], item["gripper"])
-            observation, step, done = response["observation"], int(response["step"]), bool(response["done"])
-            if done:
-                break
+        observation, step, done = response["observation"], int(response["step"]), bool(response["done"])
     if response is None:
         raise RuntimeError("episode made no engine steps")
     if capture_row is None:

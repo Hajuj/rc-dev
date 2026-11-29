@@ -29,6 +29,9 @@ def run_shard(jobs: list[tuple[str, int]], weights_repo: str, revision: str, pro
     weights, sha = pull(weights_repo, revision, out_dir="/tmp/weights-inhand-eval")
     os.environ["RC_WEIGHTS_DIR"] = str(weights)
     install_capture_wrapper()
+    import sys
+
+    sys.path.insert(0, "/root/rc_sdk")  # modal_eval mounts the rc_sdk project directory, not its inner package
     from policy.learned.scene_policy import ScenePolicy
 
     policy = ScenePolicy()
