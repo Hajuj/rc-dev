@@ -661,7 +661,7 @@ class Controller:
             except PlanningError:
                 lead = []
             else:
-                found = self._reach_grasp(scene, part, placement, lead[-1], grasp, yaws, above)
+                found = self._reach_grasp(scene, part, placement, lead[-1], grasp, yaws, above, check_descent=True)
         if found is not None:
             path, yaw = found
             st.grasp, st.grasp_yaw = grasp, yaw
@@ -672,10 +672,11 @@ class Controller:
         raise PlanningError(f"no reachable grasp for {part.track_id}")
 
     def _reach_grasp(self, scene: SceneEstimate, part: PartEstimate, placement: Placement, start: np.ndarray,
-                     grasp: GraspCandidate, yaws: tuple[float, ...],
-                     above: np.ndarray) -> tuple[list[np.ndarray], float] | None:
+                     grasp: GraspCandidate, yaws: tuple[float, ...], above: np.ndarray, *,
+                     check_descent: bool = False) -> tuple[list[np.ndarray], float] | None:
         """Checked approach from `start` to the first yaw whose pregrasp and grasp poses solve on start's wrist
-        branch, with that yaw; None when no yaw does."""
+        branch, with that yaw; None when no yaw does. `check_descent` also requires the straight descent and the
+        closure at the bottom to clear the fixture: from another branch's start a yaw can put a finger on it."""
         for yaw in yaws:
             rotation = tcp_rotation(yaw)
             if part.kit.kind == PartKind.WASHER:
@@ -693,12 +694,26 @@ class Controller:
                                          preserve_wrist_branch=True)
             if not result.ok or not down.ok:
                 continue
+            if check_descent and part.kit.kind != PartKind.WASHER:
+                try:
+                    self._check_descent(scene, result.q, grasp.position, rotation)
+                except PlanningError:
+                    continue
             try:
                 return self._checked_approach(scene, start, result.q, self._pregrasp_opening(),
                                               self._into_hex(placement)), yaw
             except PlanningError:
                 continue
         return None
+
+    def _check_descent(self, scene: SceneEstimate, above_q: np.ndarray, position: np.ndarray,
+                       rotation: np.ndarray) -> None:
+        opening = self._pregrasp_opening()
+        path = cartesian_line(self.kin, above_q, Pose(position, rotation), self.params.cart_speed_mps,
+                              self._joint_step())
+        self._check_bolt_path(scene, [above_q, *path], opening)
+        for closing in np.linspace(opening, CLOSED, GRASP_CLOSURE_SAMPLES + 1)[1:]:
+            self._check_bolt_path(scene, path[-1:], float(closing))
 
     def _home_branch_path(self, scene: SceneEstimate, target: np.ndarray, opening: float) -> list[np.ndarray]:
         """Straight up from where the TCP is, then a joint move to HOME_Q. An earlier move can leave the arm on
