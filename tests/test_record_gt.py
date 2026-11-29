@@ -197,7 +197,12 @@ def test_rejects_destination_resolving_outside_output(tmp_path, transcript):
     out = tmp_path / "out"
     out.mkdir()
     outside = tmp_path / "outside"
-    (out / "example_s3_office_public").symlink_to(outside, target_is_directory=True)
+    try:
+        (out / "example_s3_office_public").symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        pytest.skip("creating symlinks on Windows requires Developer Mode or symlink privileges")
     with pytest.raises(ValueError, match="outside the output directory"):
         record_gt.record_episode("http://engine", out, task, 3, "public", None, 3, 1, None)
     assert not outside.exists()
