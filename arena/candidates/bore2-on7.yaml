@@ -1,0 +1,8 @@
+name: bore2-on7
+owner: Sean
+branch: sean/v4-bore-reader
+sha: 467818c6ed838d5ec70a58099dc429e6ee444339
+weights_repo: JobSeekers/rc-policy-weights-bore
+revision: 9e56ccd011381915497c8767dd7dc7f297b6ba2f
+entrypoint: policy.learned.scene_policy:ScenePolicy
+notes: -7 da204bf + bore reader v2; the v4-long fixture estimate places the seats when it agrees with the main reader within 2 cm and 0.05 rad.
