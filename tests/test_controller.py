@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from typing import Any
@@ -112,6 +113,55 @@ def test_retreat_clears_fixture_before_next_placement(kin: Kinematics) -> None:
     assert height >= TABLE_Z_M + FIXTURE_TOP_Z / 1000 + controller.params.carry_clearance_m - 1e-3
     settle = targets[-controller.params.settle_over_seat_steps:]
     np.testing.assert_allclose(settle, np.tile(targets[-1], (len(settle), 1)), atol=1e-9)
+
+
+@pytest.mark.parametrize(("part_id", "seat", "enabled", "expected_gap"), [
+    ("nut_m24", "hex_m24", 1, 0.042),
+    ("nut_m30", "hex_m30", 1, 0.052),
+    ("nut_m30", "hex_m30", 0, None),
+    ("nut_m30", "tray", 1, None),
+])
+def test_staged_nut_release_grip_through_retreat(kin, part_id, seat, enabled, expected_gap) -> None:
+    from policy.common.config import TABLE_Z_M
+    from policy.controller.grasp import GraspCandidate, tcp_rotation
+    from policy.controller.pads import opening_for_gap
+
+    params = replace(DEFAULT_PARAMS, staged_nut_release=enabled)
+    controller = Controller(kin, params)
+    position = np.array([0.60, -0.3, TABLE_Z_M + 0.16])
+    start = kin.solve_ik(Pose(position, tcp_rotation(0.0)), HOME_Q)
+    assert start.ok
+    part = PartEstimate("nut", part_id, tuple(position), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.6, -0.3, TABLE_Z_M), 0.0), (part,))
+    spec = TaskSpec((Placement(part.track_id, seat),))
+    controller.state.phase = Phase.RELEASE
+    controller.state.release = GraspCandidate(position, (0.0,), 0.0)
+    controller._plan_start = start.q
+
+    controller._advance(scene, spec, start.q, 0.0, None)
+    grip = 1.0 if expected_gap is None else opening_for_gap(expected_gap, params)
+    assert [value for _, value in controller._queue] == pytest.approx([grip] * params.release_wait_steps)
+    controller._queue.clear()
+    controller._advance(scene, spec, start.q, grip, None)
+
+    assert controller.state.placement_index == 1
+    assert all(value == pytest.approx(grip) for _, value in list(controller._queue)[:-1])
+    target, value = controller._queue[-1]
+    assert value == 1.0
+    np.testing.assert_allclose(kin.tcp(target).position, position + [0, 0, params.retreat_height_m], atol=1e-3)
+
+
+def test_staged_release_keeps_empty_grasp_retry(kin) -> None:
+    controller = Controller(kin, replace(DEFAULT_PARAMS, staged_nut_release=1))
+    part = PartEstimate("nut", "nut_m30", (0.6, -0.3, -0.17), (1.0, 0.0, 0.0, 0.0))
+    scene = SceneEstimate(FixtureEstimate((0.6, -0.3, -0.187), 0.0), (part,))
+    spec = TaskSpec((Placement(part.track_id, "hex_m30"),))
+    controller.state.phase = Phase.INSERT
+    controller._advance(scene, spec, np.asarray(HOME_Q), 0.0, observed_gripper=0.0)
+    assert controller.state.phase == Phase.PREGRASP
+    assert controller.state.retries == 1
+    assert controller.state.placement_index == 0
+    assert all(value == 1.0 for _, value in controller._queue)
 
 
 @pytest.mark.parametrize("privileged", [False, True])

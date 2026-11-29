@@ -80,6 +80,7 @@ class ControllerState:
     axial_grasp: bool = False
     release: GraspCandidate | None = None
     release_yaw: float = 0.0
+    release_grip: float = OPEN
     nut_yaw_offset: float | None = None  # held nut's flat-normal yaw minus the TCP yaw
     topples: int = 0
     release_rot: np.ndarray | None = None  # TCP rotation for insert / release / retreat
@@ -426,12 +427,16 @@ class Controller:
                     self._line(target, st.release.position, st.release_yaw, st.hold_grip, Phase.RELEASE,
                                settle=settle, speed=speed if precise else carry_speed)
             elif st.phase == Phase.RELEASE:
+                st.release_grip = OPEN
+                if p.staged_nut_release and part.kit.kind == PartKind.NUT and self._into_hex(placement):
+                    st.release_grip = opening_for_gap(part.kit.across_flats * MM + p.staged_nut_release_gap_m, p)
                 if st.bolt_hole or st.standing_tray:      # open slowly: a snap release knocks the bolt over
                     for i in range(1, p.bolt_slow_release_steps + 1):
                         self._push(hold_for(target, 1), i / p.bolt_slow_release_steps)
                 for opening in (washer_opening(part, p) if precise else ()):
                     self._push(hold_for(target, 1), opening)
-                self._push(hold_for(target, p.washer_release_wait_steps if precise else p.release_wait_steps), OPEN)
+                self._push(hold_for(target, p.washer_release_wait_steps if precise else p.release_wait_steps),
+                           st.release_grip)
                 st.phase = Phase.RETREAT
             elif st.phase == Phase.RETREAT:
                 if st.bolt_hole:  # slide the open fingers off the bolt before lifting
@@ -445,8 +450,12 @@ class Controller:
                         # Clear the fixture and let the arm catch up before swinging toward the next part.
                         up[2] = max(up[2], TABLE_Z_M + FIXTURE_TOP_Z * MM
                                     + p.fingertip_below_tcp_m + p.carry_clearance_m)
-                    self._line(target, up, st.release_yaw, OPEN, Phase.VERIFY if washer_bore else Phase.PREGRASP,
-                               settle=p.settle_over_seat_steps if between_placements else 0, speed=speed)
+                    staged = st.release_grip < OPEN
+                    self._line(target, up, st.release_yaw, st.release_grip,
+                               Phase.VERIFY if washer_bore else Phase.PREGRASP,
+                               settle=p.settle_over_seat_steps if between_placements or staged else 0, speed=speed)
+                    if staged:
+                        self._push(hold_for(self._queue[-1][0], 1), OPEN)
                     if washer_bore:
                         st.retreat_scene_step = scene.step
                     else:

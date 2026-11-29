@@ -30,6 +30,8 @@ class ControllerParams:
     min_tcp_height_m: float = 0.105     # lowest TCP height before the pads touch the table
     grasp_wait_steps: int = 10          # gripper closes in about 10 steps
     release_wait_steps: int = 14        # fully open before retreating, or a thin part is dragged out
+    staged_nut_release: int = 0
+    staged_nut_release_gap_m: float = 0.006  # extra clearance between the pads and the nut's flats
     # A closed gripper reading at or below this held nothing
     empty_grip_reading: float = 0.10
     max_grasp_retries: int = 2
