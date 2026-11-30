@@ -21,6 +21,45 @@ jobs:
           python -m pip install --upgrade pip
           pip install numpy==2.2.6 mujoco==4.0.1 mink==1.4.0 daqp==0.11.2 scipy==1.18.1 \
             pillow==13.0.0 opencv-contrib-python-headless==4.13.0.92 safetensors "huggingface_hub>=1.0,<2" pytest
+      - name: Check HF_TOKEN availability
+        id: hf_auth
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -n "${HF_TOKEN:-}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "HF_TOKEN secret not set; skipping contestant pack fetch (engine and import tests will skip)."
+          fi
+      - name: Cache contestant pack zip
+        if: steps.hf_auth.outputs.available == 'true'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/rc-pack-cache
+          key: rc-pack-53385fefd257dff6b2759a8e53eb5b0ca868eca6-practice-a4979fcf.zip
+      - name: Fetch and unpack contestant pack
+        if: steps.hf_auth.outputs.available == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          ZIP="/tmp/rc-pack-cache/practice-a4979fcf.zip"
+          if [ ! -f "$ZIP" ]; then
+            mkdir -p /tmp/rc-pack-cache
+            python -c '
+          import shutil
+          from huggingface_hub import hf_hub_download
+
+          src = hf_hub_download(
+              repo_id="JobSeekers/rc-venue-pack",
+              filename="practice-a4979fcf.zip",
+              revision="53385fefd257dff6b2759a8e53eb5b0ca868eca6",
+              repo_type="dataset",
+          )
+          shutil.copy2(src, "/tmp/rc-pack-cache/practice-a4979fcf.zip")
+          '
+          fi
+          bash tools/get_pack.sh "$ZIP"
       - name: pytest
         run: python -m pytest -q
       - name: selftest (manifest entry point, example weights)
