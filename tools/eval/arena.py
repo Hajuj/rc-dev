@@ -249,7 +249,8 @@ def compact(row: dict[str, Any], profile: str) -> dict[str, Any]:
             "quality": row.get("quality"), "limit": row.get("quality_limit"), "end": row.get("end_reason"),
             "failure": row.get("failure_code"), "clamps": _count(row.get("clamps")),
             "act_s": round(float(row.get("policy_seconds") or act.get("total_s") or 0.0), 3),
-            "act_p95_ms": act.get("p95_ms"), "peaks": row.get("safety_peaks") or {}}
+            "act_p95_ms": act.get("p95_ms"), "peaks": row.get("safety_peaks") or {},
+            **({"contact": row["contact_peaks"]} if row.get("contact_peaks") else {})}  # RC_CONTACT_PROBE=1 runs
 
 
 def _count(value: Any) -> int:
@@ -516,7 +517,8 @@ def evaluate(cand: Candidate, gpus: int, pairs: int = 4, shard_size: int = 8,
             cand.weights_repo, "revision": cand.revision, "suite_version": SUITE["version"], "pack": pack, "image": image,
             "evaluated": time.strftime("%a %H:%M"), "expected": expected, "complete": len(episodes) >= 0.95 * expected,
             "runs": infra, "metrics": summarize(episodes), "episodes": episodes,
-            "gate": (load_result(cand, image) or {}).get("gate")}
+            "gate": None}
+    data["gate"] = carried_gate((load_result(cand, image) or {}).get("gate"), data)
     save_result(cand, data)
     m = data["metrics"]["ranked"]
     print(f"[arena] {cand.name}: ranked {m['mean_points']:.2f} pts, {m['completed']}/{m['n']} done, "
@@ -683,12 +685,50 @@ def safety_checks(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
                        "detail": f"max {m['act_s_max_rep']:.1f} s /act per rep (gate {ACT_GATE_S:.0f} s, judge "
                                  f"{ACT_BUDGET_S:.0f} s); worst-episode p95 {m['act_p95_ms']} ms"},
         "policy_failures": policy_failure_check(m, base),
+        "contact_loads": _contact_check(result),
         "complete": {"status": "PASS" if result.get("complete") else "FAIL",
                      "detail": f"{m['n']} of {result['expected']} episodes"},
     }
     if stops:
         out["stops"]["detail"] += " (WARN: any stop is a stop on the real arm)"
     return out
+
+
+def _contact_check(result: dict[str, Any]) -> dict[str, Any]:
+    """Grip and fingertip-table loads per rep against tools/eval/contact_limits.json: SKIP without probe data,
+    PENDING when part of the suite's reps were not measured, lost reps included. The `complete` check tolerates 5%
+    lost reps for scoring; a contact clearance tolerates none."""
+    from tools.eval.contact_gate import contact_check
+
+    check = contact_check(result.get("episodes") or [], expected=result.get("expected"))
+    return {"status": check["status"], "detail": check["detail"]}
+
+
+CARRIED_FAIL_NOTE = " (kept from the last gate"
+
+
+def carried_gate(gate: dict[str, Any] | None, result: dict[str, Any]) -> dict[str, Any] | None:
+    """A gate verdict carried over a re-evaluation can only get worse. Every check computed from the episodes
+    (`safety_checks`: stops, peaks, /act budget, policy failures, contact loads, completeness) is recomputed on the
+    new result, so a new failure shows at once. A check that had failed stays failed until `arena gate` runs again:
+    the new episodes may come from a run that could not show the failure (no contact probe, protective stops only
+    measured). Checks that do not depend on the episodes (pytest, selftest, ee probe, judged image, origin) are
+    carried."""
+    if not gate:
+        return gate
+    old = gate.get("checks") or {}
+    checks = dict(old)
+    for key, check in safety_checks(result).items():
+        was = old.get(key) or {}
+        if was.get("status") == "FAIL" and check["status"] != "FAIL":
+            kept = str(was.get("detail", "")).split(CARRIED_FAIL_NOTE)[0]
+            check = {"status": "FAIL", "detail": f"{kept}{CARRIED_FAIL_NOTE}; the re-evaluation reads "
+                                                 f"{check['status']}, run `arena gate` to clear it)"}
+        checks[key] = check
+    failed = [k for k, v in checks.items() if v["status"] == "FAIL"]
+    pending = [k for k, v in checks.items() if v["status"] == "PENDING"]
+    return {**gate, "verdict": "FAIL" if failed else ("PENDING" if pending else "PASS"), "failed": failed,
+            "pending": pending, "checks": checks}
 
 
 def fisher_greater(a: int, n1: int, b: int, n2: int) -> float:

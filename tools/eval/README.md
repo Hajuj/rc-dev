@@ -73,3 +73,29 @@ python -m tools.eval.packs>`.
 
 Peak memory is not measured by either path: the judged-image check before every submission is the pack's practice
 tool (`pack/contestants/PRACTICE.md`, B25).
+
+## Contact loads (real-arm check, docs/REAL_ARM_READINESS.md R3)
+
+The engine's TCP-force peak is the net force on the gripper, so a pad pressing on a bolt head or a fingertip pushed into
+the table by the grip does not show in it. `contact_probe.py` starts the unmodified engine with a wrapper that reads
+MuJoCo's contact list every substep and adds per-rep peaks (control-step means, like the engine's own peaks) to
+`info.safety_peaks`; `run_eval.py` keeps them per episode as `contact_peaks`; `contact_gate.py` checks them against
+`contact_limits.json` (50 N on a bolt head, 50 N and 1 mm gripper on table; `pad_part_force_n`, the grip itself, and
+`finger_part_force_n`, a finger link pressing on a part, are report-only until a run shows what normal looks like).
+
+```sh
+RC_CONTACT_PROBE=1 RC_EVAL_COMMIT=<sha> modal run -m tools.eval.modal_eval --revision <model sha> \
+    --tasks public --seeds 0-49 --room real_cell --label contact-<name>
+python -m tools.eval.contact_gate runs/<HHMM>-contact-<name>     # exit 0 PASS, 1 FAIL, 2 no contact data
+```
+
+Before a sweep, and after every pack update: `python -m tools.eval.contact_selfcheck` (seconds, CPU, no rendering). It
+closes the gripper on a bolt head and lowers it onto the table in the pack's own engine and must end `ALL PASS`. On
+the public pack `8eda78f` it reads 50.6 N on the head while `tcp_force_n` reads 2.1 N, and 73.8 N / 0.58 mm on the
+table. So a full-force grip on a head sits at the 50 N limit, and the 1 mm depth limit is only reached far above
+50 N (contacts are soft): the force limits do the work.
+
+Local engine: `cd pack/engine && MUJOCO_GL=cgl .venv/bin/python <repo>/tools/eval/contact_probe.py --task-packs <dir>`.
+`python -m tools.eval.arena gate <name>` runs the same check as `contact_loads` (SKIP when the suite ran without the
+probe; `RC_CONTACT_GATE=warn` reports without failing). `RC_SAFETY_STOP` and `RC_CONTACT_PROBE` set where `modal run`
+is typed now reach the engines in the container.

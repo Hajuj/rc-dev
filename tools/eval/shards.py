@@ -4,6 +4,7 @@ Kept apart from tools/eval/modal_eval.py so tests run without the Modal client.
 """
 from __future__ import annotations
 
+import os
 import re
 from itertools import groupby
 from pathlib import Path
@@ -14,6 +15,28 @@ TASKS_EXTRA = REPO_ROOT / "tools" / "tasks_extra"
 PUBLIC_TASKS = ("bolt_to_tray", "bolt_and_nut_to_fixture")
 
 Job = tuple[str, int]
+# Engine switches a run can be started with; saved in the run's meta so a cached run is not reused for another mode.
+ENGINE_SWITCHES = ("RC_CONTACT_PROBE", "RC_SAFETY_STOP")
+
+
+def engine_env() -> dict[str, str]:
+    """The engine switches set in this process's environment (where `modal run` is typed, and inside the container)."""
+    return {name: os.environ[name] for name in ENGINE_SWITCHES if os.environ.get(name)}
+
+
+def engine_env_covers(recorded: dict[str, str] | None, wanted: dict[str, str]) -> bool:
+    """Whether a saved run's engine switches can stand in for the wanted ones: the same protective-stop mode, and
+    contact data when it is wanted. The probe only measures, so a probed run also serves a request without it. A run
+    saved before the switches were recorded counts as started with none."""
+    recorded = recorded or {}
+
+    def stop(env: dict[str, str]) -> str:
+        return env.get("RC_SAFETY_STOP") or "measure"
+
+    def probed(env: dict[str, str]) -> bool:
+        return env.get("RC_CONTACT_PROBE") == "1"
+
+    return stop(recorded) == stop(wanted) and (probed(recorded) or not probed(wanted))
 
 # What policy/ and the runner import, installed at the judged image's versions (the rest of the lock is not needed).
 # torchvision: the learned readers (fixture, scene, goal) need it; without it they silently fall back (ARENA, 21:25).
