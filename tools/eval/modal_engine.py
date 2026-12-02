@@ -114,11 +114,13 @@ class EngineProcesses:
 
     def __init__(self, count: int = 1, host: str = "127.0.0.1", base_port: int = BASE_PORT,
                  gl: str | None = None, extra_args: tuple[str, ...] = (), log_dir: Path | None = None,
-                 health_timeout_s: float = HEALTH_TIMEOUT_S, restarts: int = 0) -> None:
+                 health_timeout_s: float = HEALTH_TIMEOUT_S, restarts: int = 0,
+                 engine_module: str = "rc_engine") -> None:
         self.count, self.host, self.base_port = count, host, base_port
         self.gl = gl or gl_backend()
         self.extra_args = extra_args
         self.log_dir, self.health_timeout_s, self.restarts = log_dir, health_timeout_s, restarts
+        self.engine_module = engine_module
         self.procs: list[subprocess.Popen[bytes]] = []
         self._logs: list[Any] = []
 
@@ -133,7 +135,8 @@ class EngineProcesses:
         return "\n".join(path.read_text(errors="replace").splitlines()[-lines:]) if path.is_file() else "(no log)"
 
     def _start(self, i: int) -> subprocess.Popen[bytes]:
-        cmd = ["python", "-m", "rc_engine", "--host", self.host, "--port", str(self.base_port + i), *self.extra_args]
+        cmd = ["python", "-m", self.engine_module, "--host", self.host, "--port",
+               str(self.base_port + i), *self.extra_args]
         log = (self.log_dir / f"engine-{self.base_port + i}.log").open("ab") if self.log_dir else None
         self._logs.append(log)
         return subprocess.Popen(cmd, cwd=ENGINE_DIR, env={**os.environ, "MUJOCO_GL": self.gl}, stdout=log,
