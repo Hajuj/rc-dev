@@ -14,6 +14,7 @@ import math
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator, Mapping
 
@@ -193,10 +194,11 @@ class TeamPolicy(Policy):
         _log(f"loaded in {time.perf_counter() - t0:.2f} s")
 
     def _warmup(self) -> None:
-        """Run every step-0 code path once on a blank frame so the first real request is fast."""
+        """Warm up step 0 and import the close-look classifier, which a blank frame cannot reach."""
         import cv2
         import numpy as np
 
+        import_module("policy.perception.parts_classify")
         blank = np.zeros((*WARMUP_IMAGE_HW, 3), np.uint8)
         ok, jpeg = cv2.imencode(".jpg", blank)
         payload = base64.b64encode(jpeg.tobytes()).decode() if ok else ""
