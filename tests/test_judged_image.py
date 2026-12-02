@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -88,3 +90,41 @@ def test_policy_output_drops_runtime_request_lines_only() -> None:
           '[rc_runtime] 127.0.0.1 "POST /act HTTP/1.1" 500 -\nTraceback (most recent call last):'
     assert ji.policy_output(log).splitlines() == [
         "loading model", '[rc_runtime] 127.0.0.1 "POST /act HTTP/1.1" 500 -', "Traceback (most recent call last):"]
+
+
+def test_opt_in_latency_probe_reuses_judged_submission_and_weights(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(ji, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(ji, "IMAGE", ji.image_ref(RELEASE))
+    monkeypatch.setattr(ji, "_runner_launch", lambda: SimpleNamespace(POLICY_ENV=[]))
+    monkeypatch.setattr(ji, "_git", lambda *args: b"code-sha")
+    monkeypatch.setattr(ji, "submission_tar", Mock(return_value=b"submission"))
+    monkeypatch.setattr(ji, "_sample_obs", dict)
+    monkeypatch.setattr(ji, "registry_image_env", lambda image: [])
+    monkeypatch.setattr(ji, "_london_hhmm", lambda: "0000")
+    monkeypatch.setattr(ji, "fetch_weights", SimpleNamespace(remote=Mock(return_value={
+        "ok": True, "sha": "model-sha", "key": "snapshot", "files": 1, "bytes": 1, "cached": True, "seconds": 0,
+    })))
+    runs = Mock(return_value={"gpu": "GPU", "driver": "driver", "env_source": "test", "starts": []})
+    latency = {"returncode": 0, "output": "1 passed"}
+    replay = Mock(return_value=latency)
+    monkeypatch.setattr(ji, "judged_run", SimpleNamespace(remote=runs))
+    monkeypatch.setattr(ji, "judged_latency", SimpleNamespace(remote=replay))
+    result = tmp_path / "runs" / "0000-judged-image" / "result.json"
+
+    ji.main(weights_repo="JobSeekers/rc-act-sean-v2")
+    replay.assert_not_called()
+    assert "act_latency_pytest" not in json.loads(result.read_text())
+
+    ji.main(weights_repo="JobSeekers/rc-act-sean-v2", act_latency_test=True)
+    replay.assert_called_once_with(*runs.call_args.args[:2])
+    assert json.loads(result.read_text())["act_latency_pytest"] == latency
+
+    for code, output in [(1, "1 failed"), (5, "no tests ran")]:
+        replay.return_value = {"returncode": code, "output": output}
+        with pytest.raises(SystemExit) as exc:
+            ji.main(weights_repo="JobSeekers/rc-act-sean-v2", act_latency_test=True)
+        assert exc.value.code == 1
+        report = json.loads(result.read_text())
+        assert report["ok"] is False
+        assert report["errors"] == [f"ACT latency pytest exited with code {code}"]
+        assert report["act_latency_pytest"] == replay.return_value

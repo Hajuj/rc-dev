@@ -197,8 +197,15 @@ weights_image = (
     .add_local_file(REPO_ROOT / "policy" / "__init__.py", "/root/policy/__init__.py")
     .add_local_dir(REPO_ROOT / "policy" / "common", "/root/policy/common", ignore=["**/__pycache__"])
 )
-judged_image = judged_image.add_local_file(REPO_ROOT / "tools" / "__init__.py", "/root/tools/__init__.py") \
-    .add_local_file(REPO_ROOT / "tools" / "eval" / "judged_image.py", "/root/tools/eval/judged_image.py")
+
+
+def _with_probe_source(image: modal.Image) -> modal.Image:
+    return image.add_local_file(REPO_ROOT / "tools" / "__init__.py", "/root/tools/__init__.py").add_local_file(
+        REPO_ROOT / "tools" / "eval" / "judged_image.py", "/root/tools/eval/judged_image.py")
+
+
+latency_image = _with_probe_source(judged_image.pip_install("pytest"))
+judged_image = _with_probe_source(judged_image)
 
 weights_volume = modal.Volume.from_name(WEIGHTS_VOLUME, create_if_missing=True)
 # Tags only matter where the app is created (locally); the container image carries just this file, not run_meta.
@@ -478,6 +485,23 @@ def judged_run(tree_tar: bytes, key: str, obs: dict[str, Any], image_env: list[s
             "weights_bytes": _dir_bytes(Path("/weights"))}
 
 
+@app.function(image=latency_image, gpu=GPUS, cpu=8.0, memory=32768, timeout=900,
+              block_network=True, volumes={VOLUME_DIR: weights_volume.read_only()}, include_source=False)
+def judged_latency(tree_tar: bytes, key: str) -> dict[str, Any]:
+    _prepare_mounts(tree_tar, key)
+    _fresh_scratch()
+    env = {**os.environ, "RC_WEIGHTS_DIR": "/weights", "TMPDIR": "/scratch", "HOME": "/scratch",
+           "XDG_CACHE_HOME": "/scratch/.cache", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+           "RC_LATENCY_ENTRY_POINT": "policy.learned.act_sean:SeanACTPolicy",
+           "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2", "PYTHONDONTWRITEBYTECODE": "1"}
+    result = subprocess.run([sys.executable, "-m", "pytest", "-s", "-q", "-p", "no:cacheprovider",
+                             "tests/test_latency.py", "-k", "SeanACTPolicy"],
+                            cwd="/submission", env=env, capture_output=True, text=True, timeout=600)
+    test_output = (result.stdout + result.stderr)[-5000:]
+    print(test_output, flush=True)
+    return {"returncode": result.returncode, "output": test_output}
+
+
 # ---------------------------------------------------------------- local side
 def _git(*args: str) -> bytes:
     return subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, check=True).stdout
@@ -542,7 +566,7 @@ def _london_hhmm() -> str:
 
 @app.local_entrypoint()
 def main(commit: str = "HEAD", weights_repo: str = "rc-policy-weights", revision: str = "", restarts: int = 6,
-         acts: int = 50, ready_timeout: float = 1800.0) -> None:
+         acts: int = 50, ready_timeout: float = 1800.0, act_latency_test: bool = False) -> None:
     from tools.hf_pull import resolve_repo_id
 
     if IMAGE is None:
@@ -563,7 +587,8 @@ def main(commit: str = "HEAD", weights_repo: str = "rc-policy-weights", revision
         result["weights_files"], result["weights_gib"] = fetched["files"], gib(fetched["bytes"])
         print(f"[judged_image] weights {fetched['key']} ({fetched['files']} files, {gib(fetched['bytes'])} GiB, "
               f"{'cached' if fetched['cached'] else 'downloaded'} in {fetched['seconds']} s)", flush=True)
-        run = judged_run.remote(submission_tar(commit, launch), fetched["key"], _sample_obs(),
+        tree_tar = submission_tar(commit, launch)
+        run = judged_run.remote(tree_tar, fetched["key"], _sample_obs(),
                                 registry_image_env(IMAGE), [list(pair) for pair in launch.POLICY_ENV],
                                 restarts, acts, ready_timeout)
         result.update(gpu=run["gpu"], driver=run["driver"], env_source=run["env_source"], **summarize(run["starts"]))
@@ -571,6 +596,11 @@ def main(commit: str = "HEAD", weights_repo: str = "rc-policy-weights", revision
         result["errors"] += [e for s in run["starts"] for e in s["errors"]]
         result["starts"] = [{k: v for k, v in s.items() if k not in ("act_ms", "log_tail")} for s in run["starts"]]
         result["policy_log_tail"] = run["starts"][-1]["log_tail"][-1500:] if run["starts"] else ""
+        if act_latency_test:
+            replay = judged_latency.remote(tree_tar, fetched["key"])
+            result["act_latency_pytest"] = replay
+            if replay["returncode"]:
+                result["errors"].append(f"ACT latency pytest exited with code {replay['returncode']}")
     else:
         result["offline_ok"] = None
         result["errors"].append(fetched["error"])
